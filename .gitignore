@@ -1,0 +1,54 @@
+# Build output
+.build/
+dist-exe/
+
+# Local backups
+备份-不需要读取和修改/
+参考/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+.narrafork/
+.worktrees/
+
+# Sensitive credentials & keys
+*.pem
+*.key
+*.pfx
+*.p12
+*.pkcs12
+credentials.json
+client_secret*.json
+token.json
+
+# Reasonix files
+.reasonix/
+reasonix.toml
+_gsdata_/
+
+# Temporary browser/debug artifacts
+.tmp-*
+*.kagyv
+quicker_strategy.txt
+recovered_snippet.txt
+
+# Local AI assistant skills (not part of open-source distribution)
+.agents/
+
+# Local full development changelog (kept locally; release notes are published per GitHub Release)
+更新日志.md

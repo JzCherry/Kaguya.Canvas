@@ -1,0 +1,15 @@
+# 默认屏蔽根目录所有文件与目录，防止误发 client_secret.json、开发脚本与工具目录
+*
+
+# 仅放行网页端运行所需的白名单静态资源
+!index.html
+!privacy.html
+!css/
+!css/**
+!js/
+!js/**
+!assets/
+!assets/**
+
+# 排除仅桌面端 Photoshop 联动使用的脚本
+assets/*.jsx

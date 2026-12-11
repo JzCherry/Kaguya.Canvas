@@ -1,0 +1,754 @@
+/* ================== Dock 与右键菜单自定义中心样式 ================== */
+body.dock-customizing {
+    cursor: default;
+}
+
+#dock-bar,
+#canvas-tabs-bar,
+#status-bar,
+#canvas-navigator {
+    touch-action: none;
+}
+
+#dock-bar {
+    max-width: calc(100vw - 40px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+#dock-bar::-webkit-scrollbar {
+    display: none;
+}
+
+#dock-bar .dock-btn,
+#dock-bar .dock-divider,
+#dock-bar .dock-custom-drag-grip {
+    flex: 0 0 auto;
+}
+
+#dock-bar .dock-btn {
+    white-space: nowrap;
+}
+
+body.dock-customizing #dock-bar .dock-btn {
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+#dock-bar.dock-attached-vertical {
+    height: auto;
+    min-height: 40px;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+#dock-bar.dock-attached-vertical .dock-btn {
+    min-height: 34px;
+    height: 34px;
+    width: 100%;
+}
+
+#dock-bar.dock-attached-vertical .dock-divider {
+    width: 18px;
+    height: 1px;
+    margin: 4px auto;
+}
+
+#status-bar.dock-attached-vertical {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 10px 12px;
+    max-width: 240px;
+}
+
+#status-bar.dock-attached-vertical .status-separator {
+    display: block;
+    width: 100%;
+    height: 1px;
+    font-size: 0;
+    line-height: 0;
+    overflow: hidden;
+    background: var(--line);
+    color: transparent;
+}
+
+#status-bar.dock-attached-vertical .status-ai-gen-wrap > .status-separator,
+#status-bar.dock-attached-vertical .status-thumb-wrap > .status-separator {
+    display: none;
+}
+
+#status-bar.dock-attached-vertical.collapsed .status-extra {
+    display: none;
+}
+
+body.dock-labels-hidden #dock-bar .dock-label {
+    display: none;
+}
+
+body.dock-labels-hidden #dock-bar .dock-btn {
+    width: 34px;
+    padding: 0;
+}
+
+#dock-bar .dock-btn-highlighted {
+    background: #fef3c7;
+    color: #92400e;
+    box-shadow: inset 0 0 0 1px #fbbf24, 0 8px 16px rgba(245, 158, 11, 0.14);
+}
+
+#dock-bar .dock-btn-highlighted:hover {
+    background: #fde68a;
+    color: #78350f;
+}
+
+.dock-customize-entry {
+    color: var(--accent);
+}
+
+.dock-btn-expand {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    background: rgba(var(--accent-rgb, 37, 99, 235), 0.06);
+}
+
+.dock-custom-drag-grip {
+    display: none;
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    border: 1px dashed var(--accent-line);
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+    background: rgba(239, 246, 255, 0.86);
+    cursor: grab;
+}
+
+.dock-custom-drag-grip:active {
+    cursor: grabbing;
+}
+
+body.dock-customizing .dock-custom-drag-grip {
+    display: inline-flex;
+}
+
+body.dock-customizing #dock-bar,
+body.dock-customizing #canvas-tabs-bar,
+body.dock-customizing #status-bar,
+body.dock-customizing #canvas-navigator {
+    outline: 1px dashed rgba(37, 99, 235, 0.38);
+    outline-offset: 4px;
+    z-index: 2700;
+}
+
+body.dock-customizing #canvas-navigator {
+    cursor: grab;
+}
+
+body.dock-customizing #canvas-navigator:active {
+    cursor: grabbing;
+}
+
+body.dock-customizing #canvas-navigator .navigator-map {
+    cursor: grab;
+}
+
+body.dock-customizing #canvas-navigator > .dock-custom-drag-grip {
+    margin-bottom: 6px;
+}
+
+body.dock-ui-dragging {
+    cursor: grabbing;
+    user-select: none;
+}
+
+/* ================== 自定义中心弹窗主面板 ================== */
+#dock-customizer-panel {
+    position: fixed;
+    left: 50%;
+    bottom: 76px;
+    transform: translateX(-50%) translateY(14px);
+    width: min(92vw, 920px);
+    max-height: min(80vh, 740px);
+    height: min(80vh, 620px);
+    z-index: 2600;
+    display: none;
+    grid-template-rows: auto 1fr;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xl);
+    background: var(--surface);
+    box-shadow: 0 24px 72px rgba(15, 23, 42, 0.22);
+    backdrop-filter: blur(20px);
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+#dock-customizer-panel.show {
+    display: grid;
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+/* 顶部导航 Header */
+.dock-customizer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-strong);
+}
+
+.dock-customizer-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.dock-customizer-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 750;
+    color: var(--text);
+}
+
+/* Tab 分段选择器 (Segmented Switcher) */
+.dock-customizer-tabs {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+}
+
+.dock-tab-btn {
+    height: 26px;
+    padding: 0 10px;
+    border: none;
+    border-radius: calc(var(--radius-md) - 2px);
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.dock-tab-btn:hover {
+    color: var(--text);
+}
+
+.dock-tab-btn.is-active {
+    background: var(--surface-strong);
+    color: var(--accent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    font-weight: 700;
+}
+
+.dock-customizer-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.dock-customizer-action,
+.dock-customizer-close {
+    height: 30px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-strong);
+    color: var(--text-soft);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 650;
+    transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.dock-customizer-action:hover,
+.dock-customizer-close:hover {
+    background: var(--surface-muted);
+    border-color: var(--line-strong);
+    color: var(--text);
+}
+
+.dock-customizer-action:active,
+.dock-customizer-close:active {
+    transform: scale(var(--press-scale));
+}
+
+/* ================== 双列主体布局 (Two-Column Layout) ================== */
+.dock-customizer-body {
+    min-height: 0;
+    overflow: hidden;
+    padding: 12px;
+    display: grid;
+    grid-template-columns: minmax(280px, 340px) 1fr;
+    gap: 12px;
+}
+
+.dock-custom-section {
+    min-width: 0;
+    height: 100%;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface-soft);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.dock-custom-section-title {
+    height: 36px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 750;
+    flex-shrink: 0;
+    background: var(--surface-strong);
+}
+
+.dock-custom-section-title small {
+    color: var(--text-muted);
+    font-weight: normal;
+    font-size: 11px;
+}
+
+/* 左侧候选池 */
+.dock-palette-section {
+    overflow-y: auto;
+}
+
+.dock-palette-grid {
+    padding: 10px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(95px, 1fr));
+    gap: 8px;
+    align-content: start;
+}
+
+.dock-palette-item {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-strong);
+    color: var(--text-soft);
+    cursor: grab;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px;
+    transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.dock-palette-item:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.dock-palette-item:active {
+    cursor: grabbing;
+    transform: scale(var(--press-scale));
+}
+
+.dock-palette-item b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+
+.dock-palette-item.is-expand-palette {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    background: rgba(var(--accent-rgb, 37, 99, 235), 0.05);
+    grid-column: 1 / -1;
+    justify-content: center;
+}
+
+/* 右侧实时预览与排布区 */
+.dock-preview-section {
+    min-width: 0;
+}
+
+/* 选中项操作工具栏 */
+.dock-layout-toolbar {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--surface-strong);
+    flex-shrink: 0;
+}
+
+.dock-layout-selection {
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.dock-layout-selection strong {
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+}
+
+.dock-layout-toolbar-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dock-layout-toolbar-btn {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-strong);
+    color: var(--text-soft);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 650;
+    transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.dock-layout-toolbar-btn:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: var(--line-strong);
+    color: var(--text);
+}
+
+.dock-layout-toolbar-btn:active:not(:disabled) {
+    transform: scale(var(--press-scale));
+}
+
+.dock-layout-toolbar-btn.danger:hover:not(:disabled) {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #dc2626;
+}
+
+.dock-layout-toolbar-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* 预览列表排布容器（统一单列排布，顺序一目了然） */
+.dock-layout-list {
+    flex: 1;
+    min-height: 0;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 6px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    background: rgba(0, 0, 0, 0.02);
+}
+
+.dock-layout-list.drop-target {
+    background: var(--accent-soft);
+}
+
+/* 排布条目 Item（统一单列整行） */
+.dock-layout-item {
+    width: 100%;
+    flex: 0 0 auto;
+    min-height: 34px;
+    height: 34px;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-strong);
+    color: var(--text);
+    cursor: grab;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    position: relative;
+    user-select: none;
+    transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.dock-layout-item:hover {
+    border-color: var(--accent-line);
+    background: var(--surface-muted);
+}
+
+.dock-layout-item:active {
+    cursor: grabbing;
+}
+
+/* 拖拽精确插入指示线 (Insertion Drop Indicator Line) */
+.dock-layout-item.drag-insert-before::before,
+.dock-layout-item.drag-insert-after::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 3px;
+    background: var(--accent);
+    border-radius: 3px;
+    box-shadow: 0 0 8px rgba(37, 99, 235, 0.6);
+    z-index: 20;
+    pointer-events: none;
+}
+
+.dock-layout-item.drag-insert-before::before {
+    top: -5px;
+}
+
+.dock-layout-item.drag-insert-after::after {
+    bottom: -5px;
+}
+
+.dock-layout-item.drag-insert-before {
+    border-top-color: var(--accent-line);
+}
+
+.dock-layout-item.drag-insert-after {
+    border-bottom-color: var(--accent-line);
+}
+
+.dock-layout-item b {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+
+.dock-item-grip {
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+}
+
+.dock-layout-icon {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    color: var(--accent);
+}
+
+.dock-item-remove-btn {
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    opacity: 0.6;
+    transition: opacity var(--duration-fast) ease, background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.dock-item-remove-btn:hover {
+    opacity: 1;
+    background: #fef2f2;
+    color: #dc2626;
+}
+
+.dock-item-remove-btn:disabled,
+.dock-item-remove-btn.is-disabled {
+    opacity: 0.22;
+    cursor: not-allowed;
+    pointer-events: auto;
+    background: transparent !important;
+    color: var(--text-muted) !important;
+}
+
+.dock-item-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    margin-left: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.2;
+    border-radius: var(--radius-sm, 4px);
+    background: rgba(var(--accent-rgb, 37, 99, 235), 0.1);
+    color: var(--accent);
+    vertical-align: middle;
+    letter-spacing: 0.02em;
+}
+
+.dock-layout-item.is-required {
+    border-left: 3px solid var(--accent);
+}
+
+.dock-layout-item.is-selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.dock-layout-item.is-highlighted {
+    border-color: #fbbf24;
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.dock-layout-item.is-divider {
+    color: var(--text-muted);
+    border-style: dashed;
+    min-height: 32px;
+    height: 32px;
+}
+
+/* 「展开」折叠分界线专属样式（紧凑单行分界条，绝不撑大占位） */
+.dock-layout-item.is-expand {
+    width: 100% !important;
+    flex: 0 0 auto !important;
+    min-height: 34px;
+    height: 34px;
+    border: 1px dashed var(--accent-line);
+    background: rgba(var(--accent-rgb, 37, 99, 235), 0.08);
+    color: var(--accent);
+    font-weight: 650;
+    margin: 2px 0;
+}
+
+.dock-layout-item.is-expand .dock-layout-icon {
+    color: var(--accent);
+}
+
+/* 浮动栏卡片 */
+.dock-position-grid {
+    padding: 10px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.dock-position-card {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-strong);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.dock-position-card strong {
+    font-size: 12px;
+    color: var(--text);
+}
+
+.dock-position-card button {
+    height: 26px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    background: var(--surface-soft);
+    color: var(--text-soft);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 11px;
+}
+
+.dock-position-card button:hover:not(:disabled) {
+    background: var(--surface-muted);
+    border-color: var(--line-strong);
+    color: var(--text);
+}
+
+/* 菜单项中的展开按钮样式 */
+.menu-item.menu-item-expand {
+    color: var(--accent);
+    font-weight: 650;
+    border-top: 1px dashed var(--line);
+    margin-top: 2px;
+    padding-top: 6px;
+    cursor: pointer;
+}
+
+.menu-item.menu-item-expand:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+/* 移动端/窄屏响应式适配 */
+@media (max-width: 768px) {
+    #dock-customizer-panel {
+        bottom: 58px;
+        width: calc(100vw - 16px);
+        height: min(85vh, 660px);
+    }
+
+    .dock-customizer-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+        overflow-y: auto;
+    }
+
+    .dock-palette-section {
+        max-height: 240px;
+    }
+
+    .dock-position-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .dock-layout-list:not(.is-vertical-preview) .dock-layout-item {
+        flex: 0 0 100%;
+    }
+}

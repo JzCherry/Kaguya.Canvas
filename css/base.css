@@ -1,0 +1,629 @@
+:root {
+            --canvas-bg: #edf3f8;
+            --app-bg:
+                radial-gradient(circle at 12% 16%, rgba(191, 219, 254, 0.52), transparent 28%),
+                radial-gradient(circle at 88% 10%, rgba(226, 232, 240, 0.72), transparent 32%),
+                linear-gradient(135deg, #f8fbff 0%, var(--canvas-bg) 48%, #e8eef6 100%);
+            --canvas-grid-dot: rgba(71,85,105,0.22);
+            --surface: rgba(255, 255, 255, 0.92);
+            --surface-strong: #ffffff;
+            --surface-soft: #f8fafc;
+            --surface-muted: #eef3fb;
+            --line: #dbe4f0;
+            --line-strong: #c7d2e1;
+            --text: #102033;
+            --text-soft: #475569;
+            --text-muted: #7b8aa0;
+            --accent: #2563eb;
+            --accent-hover: #1d4ed8;
+            --accent-soft: #eff6ff;
+            --accent-line: #bfdbfe;
+            --edge-color: #94a3b8;
+            --edge-hover: #2563eb;
+            --edge-temp: #3b82f6;
+            --selection-border: rgba(37, 99, 235, 0.8);
+            --selection-bg: rgba(37, 99, 235, 0.14);
+            --snap-guide: rgba(37, 99, 235, 0.88);
+            --snap-guide-shadow: rgba(255,255,255,0.55);
+            --danger: #ef4444;
+            --success: #10b981;
+            --corner-shape: round;
+            --radius-xs: 6px;
+            --radius-sm: 8px;
+            --radius-md: 12px;
+            --radius-lg: 18px;
+            --radius-xl: 24px;
+            --node-radius: 32px;
+            --node-padding: 14px;
+            --node-panel-padding: 10px;
+            --node-panel-radius: max(0px, calc(var(--node-radius) - var(--node-padding)));
+            --node-control-radius: max(0px, calc(var(--node-panel-radius) - var(--node-panel-padding)));
+            --node-ai-param-radius: max(0px, calc(var(--node-control-radius) - 7px));
+            --node-chat-panel-radius: max(0px, calc(var(--node-radius) - var(--node-padding) - 8px));
+            --node-chat-control-radius: max(0px, calc(var(--node-radius) - var(--node-padding) - 16px));
+            --shadow-soft: 0 10px 28px rgba(15, 23, 42, 0.08);
+            --shadow-card: 0 18px 45px rgba(15, 23, 42, 0.10), 0 2px 8px rgba(15, 23, 42, 0.04);
+            --shadow-focus: 0 0 0 3px rgba(37, 99, 235, 0.16);
+            --shadow-pill: 0 1px 2px rgba(15, 23, 42, 0.06);
+            --control-height: 36px;
+            /* 动效工程设计令牌 (Emil Kowalski / Apple Design) */
+            --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+            --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+            --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+            --ease-morph: cubic-bezier(0.34, 1.35, 0.64, 1);
+            --duration-instant: 100ms;
+            --duration-fast: 160ms;
+            --duration-normal: 220ms;
+            --press-scale: 0.97;
+            --font-global: "Microsoft YaHei", "微软雅黑", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            --font-sans: var(--font-global);
+            --font-serif: var(--font-global);
+            --font-global-weight: 400;
+            --font-weight-regular: var(--font-global-weight, 400);
+            --font-weight-medium: calc(var(--font-global-weight, 400) + 100);
+            --font-weight-semibold: calc(var(--font-global-weight, 400) + 200);
+            --font-weight-bold: calc(var(--font-global-weight, 400) + 300);
+            --scrollbar-thumb: rgba(15, 23, 42, 0.15);
+            --scrollbar-thumb-hover: rgba(15, 23, 42, 0.35);
+        }
+
+        * { box-sizing: border-box; }
+
+        /* === Apple 连续曲率圆角体系 (Continuous Corner / Superellipse 1.5) ===
+           使用原生 CSS corner-shape: superellipse(1.5)（指数 p = 2^1.5 ≈ 2.83，贴近 Apple 真实连续曲率）：
+           - 相较 squircle (p=4, 1.84x)，superellipse(1.5) 保留 C2 连续曲率丝滑过渡，
+             同时将 45° 切深等效补偿收束至 1.35x，大幅缩短低斜率像素台阶翼区并消除 45° 拐角发涩紧绷；
+           - 同心嵌套内圆角遵循等距几何公式 R_in = R_out - 1.35 * padding，保证多层圆角严格等距。 */
+        @supports (corner-shape: superellipse(1.5)) {
+            :root {
+                --corner-shape: superellipse(1.5);
+                --radius-inner: 7px;
+                --radius-inner-md: 9px;
+                --radius-xs: 8px;
+                --radius-sm: 11px;
+                --radius-md: 16px;
+                --radius-lg: 24px;
+                --radius-xl: 32px;
+                --node-radius: 44px;
+                --node-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding) * 1.35));
+                --node-control-radius: max(8px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35));
+                --node-ai-param-radius: max(7px, calc(var(--node-control-radius) - 4px));
+                --node-chat-panel-radius: max(10px, calc(var(--node-radius) - (var(--node-padding) + 8px) * 1.35));
+                --node-chat-control-radius: max(8px, calc(var(--node-radius) - (var(--node-padding) + 14px) * 1.35));
+            }
+
+            *, *::before, *::after {
+                corner-shape: superellipse(1.5);
+            }
+
+            /* 极少数功能性物理正圆保持标准圆弧：
+               - 涂鸦画笔与硬度实时光标圈需与 Canvas 真实圆形笔触 1:1 贴合
+               - 纯 CSS 边框旋转加载圈需保持正圆，避免旋转时出现四角偏心晃动 */
+            .sketch-brush-cursor,
+            .sketch-brush-cursor::before,
+            .sketch-brush-cursor::after,
+            .sketch-brush-hardness-preview,
+            .sketch-brush-cursor-inner,
+            .processor-status-spinner,
+            .processor-export-btn .btn-spinner {
+                corner-shape: round;
+            }
+        }
+
+        button, input, select, textarea { font: inherit; }
+
+        body, html {
+            margin: 0; padding: 0; height: 100%;
+            font-family: var(--font-global);
+            font-weight: var(--font-weight-regular);
+            overflow: hidden;
+            background: var(--app-bg);
+            color: var(--text);
+            user-select: none;
+        }
+
+        /* 统一使用全局字体，清除所有衬线/无衬线及等宽字体的差异，确保画布及所有可见 UI 高级且一致 */
+        *, *::before, *::after,
+        body, html, input, select, textarea, button, .btn, .gd-btn, .settings-tab, .modal-header h3,
+        .node, .node *, 
+        #dock-bar, #dock-bar *, 
+        #canvas-tabs-bar, #canvas-tabs-bar *,
+        #status-bar, #status-bar *,
+        #history-sidebar, #history-sidebar *,
+        .modal-overlay, .modal-overlay *,
+        .modal-card, .modal-card *,
+        #toast, #toast *,
+        #canvas-navigator, #canvas-navigator *,
+        .key-badge, .history-meta, .help-kbd, .shortcut-key-input, .img-res-tag,
+        .node-ai-timer-value, .preview-pending-time, .preview-regenerating-time {
+            font-family: var(--font-global) !important;
+        }
+
+        /* 标题：使用 Semibold 字重，极富高级感 */
+        h1, h2, h3, h4, h5, h6,
+        .modal-header h3,
+        .progress-title,
+        .import-progress-title,
+        .image-replace-confirm-title {
+            font-weight: var(--font-weight-semibold);
+        }
+
+        /* 交互按钮、页签等：使用 Medium 字重，提升交互视觉品质 */
+        button,
+        .btn,
+        .gd-btn,
+        .dock-label,
+        .settings-tab {
+            font-weight: var(--font-weight-medium);
+        }
+
+        /* === 全局 SVG 图标基础样式 (Morphicons 24x24 体系) === */
+        .svg-icon {
+            width: 1.1em; height: 1.1em;
+            stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+            fill: none; stroke: currentColor;
+            display: inline-block; vertical-align: middle;
+            flex-shrink: 0;
+            transition: transform var(--duration-fast) var(--ease-out), stroke var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease;
+        }
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .spin {
+            animation: spin 0.9s linear infinite;
+            transform-origin: center center;
+            shape-rendering: geometricPrecision;
+            transition: none !important;
+        }
+        .spin-subtle {
+            animation: spin 1s linear infinite;
+            transform-origin: center center;
+            shape-rendering: geometricPrecision;
+            transition: none !important;
+        }
+
+        #canvas-container {
+            position: relative; width: 100vw; height: 100vh; overflow: hidden; isolation: isolate;
+            --canvas-grid-size: 32px;
+        }
+        #canvas-grid-bg {
+            position: absolute;
+            top: -180px;
+            left: -180px;
+            right: 0;
+            bottom: 0;
+            z-index: 0;
+            pointer-events: none;
+            background-image: radial-gradient(circle, var(--canvas-grid-dot) 1px, transparent 1.3px);
+            background-size: var(--canvas-grid-size) var(--canvas-grid-size);
+            will-change: transform;
+            contain: strict;
+        }
+        #edges-layer { position: absolute; left: -360px; top: -360px; pointer-events: none; z-index: 1; transform-origin: 0 0; will-change: transform; }
+        #canvas-viewport { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform-origin: 0 0; transform-style: flat; z-index: 2; will-change: auto; }
+
+        /* 缩放/平移/拖拽/离屏/低缩放期间冻结视口节点过渡与高频旋转动效，消除样式重算与 GPU 图层打断 */
+        #canvas-viewport.is-zooming .node {
+            transition: none !important;
+        }
+        #canvas-viewport.is-zooming .spin,
+        #canvas-viewport.is-zooming .spin-subtle,
+        #canvas-viewport.is-panning .spin,
+        #canvas-viewport.is-panning .spin-subtle,
+        #canvas-viewport.is-dragging-node .spin,
+        #canvas-viewport.is-dragging-node .spin-subtle,
+        #canvas-viewport.zoom-low .spin,
+        #canvas-viewport.zoom-low .spin-subtle,
+        .node.node-offscreen .spin,
+        .node.node-offscreen .spin-subtle {
+            animation-play-state: paused !important;
+        }
+
+        .edge-group { pointer-events: all; cursor: pointer; }
+        .edge-group .edge-visual { transition: stroke 0.2s, stroke-width 0.2s; }
+        .edge-group:hover .edge-visual { stroke: var(--edge-hover); stroke-width: 3; }
+
+        #selection-box { position: absolute; border: 1px solid var(--selection-border); background: var(--selection-bg); display: none; pointer-events: none; z-index: 50; }
+        #snap-guides { position: absolute; inset: 0; overflow: visible; pointer-events: none; z-index: 55; }
+        .snap-guide { position: absolute; border-color: var(--snap-guide); border-style: dashed; box-shadow: 0 0 0 1px var(--snap-guide-shadow); opacity: 0.95; }
+        .snap-guide.vertical { width: 0; border-left-width: 1px; }
+        .snap-guide.horizontal { height: 0; border-top-width: 1px; }
+
+        /* Toast 提示：进出场只动 GPU 属性（transform/opacity），并用 transition 保证快速连发时可被中断重定向 */
+        #toast { position: fixed; top: 30px; left: 50%; transform: translateX(-50%) translateY(calc(-100% - 46px)); background: rgba(16, 32, 51, 0.92); backdrop-filter: none; color: white; padding: 10px 20px; border-radius: 999px; font-size: 13px; font-weight: 550; z-index: 50000; opacity: 0; visibility: hidden; transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) ease, box-shadow var(--duration-normal) var(--ease-out); box-shadow: none; pointer-events: none; }
+        #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; backdrop-filter: blur(12px); box-shadow: 0 16px 34px rgba(15,23,42,0.18); }
+
+        #import-progress-banner { position: fixed; top: 18px; left: 50%; transform: translate(-50%, -120%); z-index: 28000; width: min(520px, calc(100vw - 32px)); padding: 12px 16px; border: 1px solid rgba(191, 219, 254, 0.92); border-radius: var(--radius-md); background: rgba(255,255,255,0.96); box-shadow: 0 18px 42px rgba(15,23,42,0.16); backdrop-filter: none; opacity: 0; visibility: hidden; pointer-events: none; transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-normal) ease; }
+        #import-progress-banner.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; backdrop-filter: blur(12px); pointer-events: auto; }
+        .import-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+        .import-progress-title { font-size: 13px; font-weight: 700; color: var(--text); min-width: 0; font-variant-numeric: tabular-nums; }
+        .import-progress-detail { min-height: 16px; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .import-progress-track { height: 5px; border-radius: 999px; overflow: hidden; background: var(--surface-muted); }
+        #import-progress-fill { width: 0%; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--duration-normal) var(--ease-out); }
+        #import-progress-cancel { flex: 0 0 auto; height: 26px; padding: 0 10px; border: 1px solid #fecaca; border-radius: var(--radius-xs); background: #fff; color: #dc2626; font-size: 12px; cursor: pointer; }
+        #import-progress-cancel:hover { background: #fef2f2; }
+        #import-progress-cancel:active { transform: scale(var(--press-scale, 0.96)); }
+        #import-progress-cancel:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+        #save-progress-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); backdrop-filter: blur(4px); z-index: 32000; display: none; align-items: center; justify-content: center; }
+        #save-progress-overlay.show { display: flex; }
+        .progress-card { background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 28px 36px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); text-align: center; width: min(380px, 88vw); box-sizing: border-box; }
+        .progress-card .spin-icon { width: 34px; height: 34px; color: var(--accent); margin-bottom: 12px; }
+        .progress-card .progress-title { font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 8px; }
+        .progress-card .progress-detail { min-height: 18px; font-size: 12px; color: var(--text-muted); margin-bottom: 16px; }
+        .progress-card .progress-bar-track { width: 100%; height: 6px; background: var(--surface-muted); border-radius: 999px; overflow: hidden; }
+        .progress-card .progress-bar-fill { height: 100%; width: 0%; background: var(--accent); border-radius: inherit; transition: width 0.25s ease; }
+        .progress-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 16px auto 0; }
+        .progress-card .progress-cancel-btn,
+        .progress-card .progress-skip-btn { display: none; padding: 7px 14px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--surface-soft); color: var(--danger); font-size: 12px; font-weight: 700; cursor: pointer; }
+        .progress-card .progress-cancel-btn.show,
+        .progress-card .progress-skip-btn.show { display: inline-flex; align-items: center; justify-content: center; }
+        .progress-card .progress-cancel-btn:hover,
+        .progress-card .progress-skip-btn:hover { background: var(--surface-muted); border-color: var(--line-strong); }
+
+        /* ================== 全屏大图预览 (Lightbox) ================== */
+        #lightbox {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(11, 15, 25, 0.98);
+            z-index: 9000;
+            display: none;
+            align-items: center; justify-content: center; flex-direction: column;
+            user-select: none;
+            pointer-events: none;
+        }
+        #lightbox.show {
+            display: flex;
+            pointer-events: auto;
+        }
+        #lightbox.drag-over::after {
+            content: "松开鼠标导入图片到画布";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 14px 28px;
+            border-radius: 14px;
+            background: rgba(37,99,235,0.92);
+            color: white;
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            box-shadow: 0 12px 32px rgba(37,99,235,0.45);
+            border: 2px dashed rgba(255,255,255,0.7);
+            pointer-events: none;
+            z-index: 9020;
+        }
+        .lb-img {
+            max-width: 95vw;
+            max-height: 90vh;
+            object-fit: contain;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            cursor: grab;
+            will-change: auto;
+            transform: none;
+            contain: layout style paint;
+        }
+        .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: rgba(255,255,255,0.6); padding: 20px; cursor: pointer; transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, color var(--duration-fast) ease; border-radius: 8px; display:flex; align-items:center; justify-content:center; z-index: 9010;}
+        .lb-nav:hover { color: white; background: rgba(255,255,255,0.1); transform: translateY(-50%) scale(1.06); }
+        .lb-nav:active { transform: translateY(-50%) scale(var(--press-scale)); }
+        .lb-prev { left: 40px; }
+        .lb-next { right: 40px; }
+        .lb-close { position: absolute; top: 30px; right: 40px; background: none; border: none; color: rgba(255,255,255,0.6); cursor: pointer; transition: color var(--duration-fast) ease, transform var(--duration-fast) var(--ease-out); display:flex; align-items:center; justify-content:center; padding:10px; z-index: 9010;}
+        .lb-close:hover { color: white; transform: scale(1.06); }
+        .lb-close:active { transform: scale(var(--press-scale)); }
+        .lb-footer { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; z-index: 9010; max-width: min(72vw, 920px); }
+        .lb-counter { color: rgba(255,255,255,0.85); font-size: 13px; font-variant-numeric: tabular-nums; background: rgba(15, 23, 42, 0.88); padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.14); white-space: nowrap; }
+        .lb-meta { display: flex; align-items: center; gap: 8px; min-width: 0; background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; padding: 6px 14px; color: rgba(255,255,255,0.92); }
+        .lb-meta-name { max-width: min(34vw, 420px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+        .lb-meta-res { color: rgba(255,255,255,0.68); font-size: 12px; white-space: nowrap; }
+        
+        .lb-actions { position: absolute; bottom: 42px; right: 40px; display: flex; gap: 10px; z-index: 9010; }
+        .lb-btn { background: rgba(30, 41, 59, 0.85); color: white; border: 1px solid rgba(255,255,255,0.22); padding: 6px 16px; border-radius: 6px; cursor: pointer; transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+        .lb-btn:hover { background: rgba(51, 65, 85, 0.95); border-color: rgba(255,255,255,0.45); }
+        .lb-btn:active { transform: scale(var(--press-scale)); }
+
+        /* 节点外全局浮层交互统一 */
+        #import-progress-banner,
+        .progress-card {
+            border-color: var(--line);
+            border-radius: var(--radius-lg);
+            background: var(--surface-strong);
+            color: var(--text);
+            box-shadow: var(--shadow-card);
+        }
+        #import-progress-cancel,
+        .progress-card .progress-cancel-btn,
+        .progress-card .progress-skip-btn {
+            border-color: var(--line);
+            border-radius: var(--radius-md);
+            background: var(--surface-soft);
+            color: var(--danger);
+            transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+        }
+        .progress-card .progress-skip-btn { color: var(--accent); }
+        #import-progress-cancel:hover,
+        .progress-card .progress-cancel-btn:hover,
+        .progress-card .progress-skip-btn:hover {
+            background: var(--surface-muted);
+            border-color: var(--line-strong);
+            color: var(--danger);
+        }
+        .progress-card .progress-skip-btn:hover { color: var(--accent-hover); }
+        #import-progress-cancel:active,
+        .progress-card .progress-cancel-btn:active,
+        .progress-card .progress-skip-btn:active { transform: scale(var(--press-scale)); }
+        #import-progress-cancel:focus-visible,
+        .progress-card .progress-cancel-btn:focus-visible,
+        .progress-card .progress-skip-btn:focus-visible {
+            outline: none;
+            box-shadow: var(--shadow-focus);
+        }
+        .progress-card .progress-bar-track,
+        .import-progress-track { background: var(--surface-muted); }
+        .progress-card .progress-bar-fill,
+        #import-progress-fill { background: var(--accent); }
+
+        .lb-nav,
+        .lb-close,
+        .lb-btn {
+            border-radius: var(--radius-md);
+            transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+        }
+        .lb-close {
+            width: 38px;
+            height: 38px;
+            border: 1px solid transparent;
+        }
+        .lb-close:hover {
+            background: var(--surface-muted);
+            border-color: var(--line);
+            color: var(--text);
+        }
+        .lb-close:active { transform: scale(var(--press-scale)); }
+        .lb-nav:focus-visible,
+        .lb-close:focus-visible,
+        .lb-btn:focus-visible {
+            outline: none;
+            box-shadow: var(--shadow-focus);
+        }
+
+        /* 灯箱双图对比模式（仅在双击对比节点且激活 lb-compare-active 时按需生效） */
+        .lb-compare-name-tags {
+            display: none;
+            pointer-events: none;
+            z-index: 9020;
+        }
+        #lightbox.lb-compare-active .lb-compare-name-tags {
+            display: block;
+        }
+        .lb-compare-tag {
+            position: absolute;
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: var(--radius-sm, 6px);
+            font-size: 12px;
+            font-weight: 500;
+            color: rgba(255, 255, 255, 0.92);
+            background: rgba(15, 23, 42, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+            max-width: min(42vw, 420px);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            user-select: none;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        #lb-img-bottom {
+            display: none;
+        }
+        #lb-compare-divider {
+            display: none;
+        }
+        #lightbox.lb-compare-active #lb-img-bottom {
+            display: block;
+            position: absolute;
+            max-width: 95vw;
+            max-height: 90vh;
+            object-fit: contain;
+            pointer-events: auto;
+            z-index: 9005;
+        }
+        #lightbox.lb-compare-active #lb-img {
+            position: absolute;
+            max-width: 95vw;
+            max-height: 90vh;
+            object-fit: contain;
+            pointer-events: auto;
+            z-index: 9006;
+        }
+        #lightbox.lb-compare-active #lb-compare-divider {
+            position: absolute;
+            width: 2px;
+            background: var(--accent, #3b82f6);
+            z-index: 9015;
+            display: block;
+            pointer-events: none;
+            box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
+        }
+        #lightbox.lb-compare-active #lb-compare-divider::after {
+            content: "";
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 30px; height: 30px;
+            background: var(--accent, #3b82f6);
+            border: 2px solid white;
+            border-radius: 50%;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.35);
+            background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 18-6-6 6-6M16 6l6 6-6 6"/></svg>');
+            background-repeat: no-repeat;
+            background-position: center;
+            background-size: 16px;
+        }
+
+        #lightbox.lb-compare-active .lb-meta {
+            display: none;
+        }
+
+        .lb-compare-controls {
+            display: none;
+            align-items: center;
+            gap: 12px;
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 999px;
+            padding: 4px 16px;
+            color: rgba(255, 255, 255, 0.92);
+        }
+        #lightbox.lb-compare-active .lb-compare-controls {
+            display: flex;
+        }
+        .lb-compare-select-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+        }
+        .lb-compare-select-wrap span {
+            color: rgba(255,255,255,0.68);
+            white-space: nowrap;
+        }
+        .lb-compare-select {
+            background: rgba(255,255,255,0.12);
+            color: white;
+            border: 1px solid rgba(255,255,255,0.25);
+            border-radius: var(--radius-sm);
+            padding: 4px 24px 4px 8px;
+            font-size: 13px;
+            cursor: pointer;
+            outline: none;
+            max-width: 160px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            appearance: none;
+            -webkit-appearance: none;
+            background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
+            background-repeat: no-repeat;
+            background-position: right 6px center;
+            background-size: 12px;
+            transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+        }
+        .lb-compare-select:hover {
+            background-color: rgba(255,255,255,0.2);
+            border-color: rgba(255,255,255,0.4);
+        }
+        .lb-compare-select:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 2px var(--accent-soft);
+        }
+        .lb-compare-vs {
+            font-weight: bold;
+            color: var(--accent);
+            font-size: 14px;
+            text-shadow: 0 0 4px rgba(0,0,0,0.5);
+            user-select: none;
+        }
+
+        /* ================== 全局滚动条美化 ================== */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background-color: var(--scrollbar-thumb);
+            border-radius: 99px;
+            border: 2px solid transparent;
+            background-clip: padding-box;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background-color: var(--scrollbar-thumb-hover);
+        }
+
+        /* Morphicons Snappy 弹簧物理形变动画样式
+           起始 scale 保持在 0.92（而非近乎消失的 0.68）：真实世界里物体不会从无到有，
+           过小的起始值会让图标切换显得廉价跳脱 */
+        .morph-icon-snappy,
+        .svg-icon.morph-animating {
+            animation: snappyMorphIn 0.28s var(--ease-out) forwards;
+        }
+        @keyframes snappyMorphIn {
+            0% { transform: scale(0.92) rotate(-6deg); opacity: 0; }
+            62% { transform: scale(1.06) rotate(2deg); opacity: 1; }
+            100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
+
+        /* 交互微触感：按钮悬停与按压弹簧物理反馈
+           hover 形变仅在真实指针设备上启用，触屏点按不应留下粘滞的放大态 */
+        @media (hover: hover) and (pointer: fine) {
+            button:hover .svg-icon,
+            .btn:hover .svg-icon,
+            .dock-btn:hover .svg-icon,
+            .canvas-tab-icon-btn:hover .svg-icon,
+            .menu-item:hover .svg-icon {
+                transform: scale(1.08);
+            }
+        }
+        button:active .svg-icon,
+        .btn:active .svg-icon,
+        .dock-btn:active .svg-icon,
+        .canvas-tab-icon-btn:active .svg-icon,
+        .menu-item:active .svg-icon {
+            transform: scale(0.92);
+        }
+
+        /* 动效工程无障碍降级保障
+           reduced-motion 的语义是「更少、更温和的动效」，不是「全部归零」。
+           这里关掉位移/缩放类的 keyframe 与 transform 过渡，
+           保留 opacity / 颜色 / 阴影等有助于理解状态变化的过渡（统一压到 120ms），
+           并保留加载转圈这类承载「正在处理」语义的动画。 */
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                scroll-behavior: auto !important;
+                transition-property: opacity, color, background-color, border-color, fill, stroke, box-shadow !important;
+                transition-duration: 120ms !important;
+                transition-timing-function: ease !important;
+            }
+            /* 加载指示必须继续转动，否则用户无法判断系统是否还在工作 */
+            .spin, .spin-subtle {
+                animation: spin 1s linear infinite !important;
+            }
+            /* 图标形变直接切换终态，不做弹跳 */
+            .svg-icon.morph-animating,
+            .morph-icon-snappy {
+                animation: none !important;
+            }
+            button:hover .svg-icon,
+            .btn:hover .svg-icon,
+            .dock-btn:hover .svg-icon,
+            .canvas-tab-icon-btn:hover .svg-icon,
+            .menu-item:hover .svg-icon,
+            button:active .svg-icon,
+            .btn:active .svg-icon,
+            .dock-btn:active .svg-icon,
+            .canvas-tab-icon-btn:active .svg-icon,
+            .menu-item:active .svg-icon {
+                transform: none !important;
+            }
+        }
+
+        /* ==========================================================================
+           后台与休眠能效守护 (Background Power-Saving Guard)
+           当页面处于后台/遮挡/最小化时，全局冻结所有无限 CSS 关键帧动画，将 GPU 消耗降至 0%
+           ========================================================================== */
+        html.is-canvas-background *,
+        body.is-canvas-background * {
+            animation-play-state: paused !important;
+        }
+
+
