@@ -1,5 +1,68 @@
-// === 历史生成记录系统 ===
-window.globalHistory = safeReadJsonArray('ai_generation_history');
+
+CanvasBus.on(CanvasEvents.CANVAS_HISTORY_CHANGED, ({ restored, toast }) => {
+    if (restored) window.renderOperationHistory?.();
+    else window.refreshOperationHistoryIfVisible?.();
+    if (toast) showToast(toast);
+});
+
+window.undo = function undo() {
+    window.flushCanvasTextEdit();
+    if (typeof window.stopActiveAlignAnimation === 'function') window.stopActiveAlignAnimation();
+    if (window.historyIndex > 0) {
+
+        const entry = window.historyStates[window.historyIndex];
+        const label = entry?.label ? `撤销：${entry.label}` : '撤销操作';
+        return applyCanvasHistoryIndex(window.historyIndex - 1, { toast: label, actionLabel: '撤销' });
+    } else {
+        showToast('已是最初记录');
+        return false;
+    }
+};
+
+window.redo = function redo() {
+    window.flushCanvasTextEdit();
+    if (typeof window.stopActiveAlignAnimation === 'function') window.stopActiveAlignAnimation();
+    if (window.historyIndex < window.historyStates.length - 1) {
+        const entry = window.historyStates[window.historyIndex + 1];
+        const label = entry?.label ? `重做：${entry.label}` : '重做操作';
+        return applyCanvasHistoryIndex(window.historyIndex + 1, { toast: label, actionLabel: '重做' });
+    } else {
+        showToast('已是最新记录');
+        return false;
+    }
+};
+
+
+const historyKey = 'ai_generation_history';
+const historyMarkerKey = 'canvas_write_' + historyKey;
+let observedHistoryMarker;
+
+
+const persistedHistoryItems = new WeakSet();
+function isHistoryRecord(row) {
+    return row && typeof row === 'object' && !Array.isArray(row);
+}
+
+function readStoredHistory(marker, hadRecords = false) {
+    const raw = localStorage.getItem(historyKey);
+
+
+    if (raw === null && marker === null && !hadRecords && !Object.hasOwn(localStorage, historyKey)) return [];
+    const records = JSON.parse(raw);
+    if (!Array.isArray(records) || !records.every(isHistoryRecord)) {
+        throw new Error('历史记录格式无效');
+    }
+    for (const item of records) persistedHistoryItems.add(item);
+    return records;
+}
+
+try {
+    const marker = localStorage.getItem(historyMarkerKey);
+    window.globalHistory = readStoredHistory(marker);
+    observedHistoryMarker = document.hidden ? undefined : marker;
+} catch {
+    window.globalHistory = [];
+}
 
 let historyImageClickTimer = null;
 let historySidebarMode = 'generation';
@@ -33,11 +96,8 @@ function updateDockContextMenuActiveItem() {
 
 function setHistoryDisplayMode(mode, options = {}) {
     const nextMode = (mode === 'pinned' || mode === 'autohide' || mode === 'closed') ? mode : 'autohide';
+    if (options.persist !== false && !commitAppPreference('historySidebarMode', nextMode)) return false;
     historyDisplayMode = nextMode;
-    if (options.persist !== false) {
-        safeLocalStorageSet('sys_history_sidebar_mode', nextMode);
-        if (window.appSettings) window.appSettings.historySidebarMode = nextMode;
-    }
 
     const sidebar = document.getElementById('history-sidebar');
     const pinBtn = document.getElementById('history-sidebar-pin-btn');
@@ -237,7 +297,7 @@ function setHistorySidebarMode(mode) {
 
 function renderActiveHistoryPanel() {
     if (historySidebarMode === 'operation') renderOperationHistory();
-    else renderHistoryList();
+    else refreshSavedHistory({ opening: true });
 }
 
 function clampHistorySidebarWidth(value) {
@@ -257,8 +317,8 @@ function updateHistoryKeyIndicator(isShowing) {
     const keyIndicator = document.getElementById('key-indicator');
     const shortcutTips = document.getElementById('shortcut-tips-bar');
     const visible = typeof isShowing === 'boolean' ? isShowing : !!(sidebar && sidebar.classList.contains('show'));
-    // 让位量写入 CSS 变量，由样式层用 transform: translateX() 位移，
-    // 避免直接改 left 触发整条 HUD 的布局回流
+
+
     const shiftX = visible ? getHistorySidebarWidth() : 0;
     if (keyIndicator) keyIndicator.style.setProperty('--hud-shift-x', `${shiftX}px`);
     if (shortcutTips) shortcutTips.style.setProperty('--hud-shift-x', `${shiftX}px`);
@@ -320,10 +380,10 @@ function initHistorySidebarInteractions() {
     if (sidebar && sidebar.dataset.interactionReady === 'true') return;
     if (sidebar) sidebar.dataset.interactionReady = 'true';
 
-    // 初始化时根据持久化状态设置一次模式
+
     setHistoryDisplayMode(getHistoryDisplayMode(), { persist: false, toast: false });
 
-    // 边缘感应层事件
+
     if (edgeTrigger) {
         edgeTrigger.addEventListener('mouseenter', () => {
             if (historyDisplayMode !== 'autohide') return;
@@ -344,7 +404,7 @@ function initHistorySidebarInteractions() {
         });
     }
 
-    // 侧栏本身的进入与移出事件
+
     if (sidebar) {
         sidebar.addEventListener('mouseenter', () => {
             if (historyEdgeHoverTimer) {
@@ -363,7 +423,7 @@ function initHistorySidebarInteractions() {
         });
     }
 
-    // 全局鼠标指针靠近左边缘的探测 (用于弥补极薄热区手感)
+
     window.addEventListener('pointermove', (e) => {
         if (historyDisplayMode !== 'autohide') return;
         if (e.clientX <= 14 && e.clientY > 0 && e.clientY < window.innerHeight) {
@@ -383,7 +443,7 @@ function initHistorySidebarInteractions() {
         }
     }, { passive: true });
 
-    // 全局拖拽保护：从历史侧栏往画布拖拽图片时绝对不收起侧栏
+
     window.addEventListener('dragstart', (e) => {
         if (sidebar && sidebar.contains(e.target)) {
             isHistoryDragging = true;
@@ -403,7 +463,7 @@ function initHistorySidebarInteractions() {
         }
     });
 
-    // 右键上下文菜单点击切换模式
+
     if (menu) {
         menu.addEventListener('click', (e) => {
             const item = e.target.closest('.menu-item');
@@ -415,7 +475,7 @@ function initHistorySidebarInteractions() {
             menu.style.display = 'none';
         });
 
-        // 点击页面其他位置关闭该右键菜单
+
         window.addEventListener('pointerdown', (e) => {
             if (menu.style.display === 'block' && !menu.contains(e.target)) {
                 menu.style.display = 'none';
@@ -480,10 +540,44 @@ function getHistoryGroupStatus(group) {
     return 'success';
 }
 
+
+function currentHistoryLimit() {
+    return getHistoryLimit() ?? window.appSettings.maxHistoryImages;
+}
+
+
+const runningHistoryItems = new Map();
+
+function pushGenerationHistoryItem(item) {
+    if (currentHistoryLimit() === 0) return;
+    if (item.status === 'generating') runningHistoryItems.set(item.id, item);
+    else globalHistory.unshift(item);
+}
+
+function finishRunningHistory(ids) {
+    let changed = false;
+    for (const id of ids) {
+        if (runningHistoryItems.delete(id)) changed = true;
+    }
+    if (changed) refreshHistorySidebarIfOpen();
+}
+
+function replaceGenerationHistoryItem(id, replacementItems = []) {
+    runningHistoryItems.delete(id);
+    const index = globalHistory.findIndex(item => String(item.id || '') === String(id || ''));
+    const items = currentHistoryLimit() === 0 ? [] : replacementItems;
+    if (index >= 0) globalHistory.splice(index, 1, ...items);
+    else globalHistory.unshift(...items);
+}
+window.replaceGenerationHistoryItem = replaceGenerationHistoryItem;
+
 function getHistoryGroups() {
     const groups = [];
     const groupMap = new Map();
-    globalHistory.forEach(item => {
+    const limit = currentHistoryLimit();
+    const saved = globalHistory.length > limit ? globalHistory.slice(0, limit) : globalHistory;
+    const visible = limit && runningHistoryItems.size ? [...runningHistoryItems.values()].reverse().concat(saved) : saved;
+    visible.forEach(item => {
         const key = item.batchId ? `batch:${item.batchId}` : `item:${item.id}`;
         let group = groupMap.get(key);
         if (!group) {
@@ -501,6 +595,27 @@ function getHistoryGroups() {
         });
     });
     return groups;
+}
+
+
+function runHistoryImageAction(button, action) {
+    const card = button.closest('.history-thumb-wrap');
+    const item = findHistoryItemById(card.dataset.id);
+    const url = item && getHistoryImageUrl(item);
+    if (!url) return showToast('这条记录已变化，请重新选择图片');
+    if (action === 'copy') return copyImageToClipboard(url);
+    const filename = getHistoryImageFilename(item, Number(card.dataset.position));
+    if (action === 'download') return doDownloadTask(url, filename);
+    if (action === 'ps') return importImagesToPhotoshop([{ url, filename }]);
+}
+
+function startHistoryImageDrag(event, card) {
+    event.stopPropagation();
+    const { group, id, position } = card.dataset;
+    const entry = group ? getHistoryGroups().find(item => item.id === group) : findHistoryItemById(id);
+    if (!entry) return event.preventDefault();
+    const data = group ? buildHistoryBatchDragPayload(entry) : buildHistoryImageDragPayload(entry, Number(position));
+    event.dataTransfer.setData('text/plain', data);
 }
 
 function buildHistoryImageDragPayload(item, index = 0) {
@@ -567,7 +682,6 @@ function buildHistoryThumbHtml(item, group, index) {
         <button class="hist-btn delete history-delete-btn" data-batch-id="${escapeHtml(group.batchId)}" onclick="event.stopPropagation(); deleteHistoryBatch(this.dataset.batchId)" title="删除记录"><svg class="svg-icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
     ` : '';
     if (!thumb && !url) {
-        const debugDragPayload = item.error ? buildHistoryDebugDragPayload(item) : '';
         return `
             <div class="history-thumb-wrap empty" onclick="handleHistoryThumbClick(event, this.dataset.id)" data-id="${escapeHtml(id)}" title="Shift+单击发送调试内容到画布">
                 ${deleteHtml}
@@ -578,22 +692,19 @@ function buildHistoryThumbHtml(item, group, index) {
     }
 
     const displaySrc = thumb || url;
-
-    const dragPayload = buildHistoryImageDragPayload(item, index);
-    const filename = getHistoryImageFilename(item, index);
     const actionHtml = url && !statusMeta.isGenerating ? `
         <div class="history-thumb-actions">
-            <button class="hist-btn" data-url="${escapeHtml(url)}" onclick="event.stopPropagation(); copyImageToClipboard(this.dataset.url)" title="复制图片"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
-            <button class="hist-btn" data-url="${escapeHtml(url)}" data-filename="${escapeHtml(filename)}" onclick="event.stopPropagation(); doDownloadTask(this.dataset.url, this.dataset.filename)" title="下载图片"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
-            <button class="hist-btn" data-url="${escapeHtml(url)}" data-filename="${escapeHtml(filename)}" onclick="event.stopPropagation(); importImagesToPhotoshop([{ url: this.dataset.url, filename: this.dataset.filename }])" title="导入 Photoshop">${PHOTOSHOP_IMPORT_ICON}</button>
+            <button class="hist-btn" onclick="event.stopPropagation(); runHistoryImageAction(this, 'copy')" title="复制图片"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+            <button class="hist-btn" onclick="event.stopPropagation(); runHistoryImageAction(this, 'download')" title="下载图片"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+            <button class="hist-btn" onclick="event.stopPropagation(); runHistoryImageAction(this, 'ps')" title="导入 Photoshop">${PHOTOSHOP_IMPORT_ICON}</button>
         </div>
     ` : '';
 
     return `
         <div class="history-thumb-wrap" draggable="true"
              data-id="${escapeHtml(id)}"
-             data-drag="${escapeHtml(dragPayload)}"
-             ondragstart="event.stopPropagation(); event.dataTransfer.setData('text/plain', this.dataset.drag)"
+             data-position="${index}"
+             ondragstart="startHistoryImageDrag(event, this)"
              onclick="handleHistoryThumbClick(event, this.dataset.id)"
              title="拖拽单张到画布；双击预览；Shift+单击发送调试内容到画布">
             <img class="history-thumb" src="${escapeHtml(displaySrc)}" draggable="false" loading="lazy" decoding="async" alt="历史图片缩略图">
@@ -663,23 +774,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const maxHistoryImagesEl = document.getElementById('cfg-max-history-images');
     if (maxHistoryImagesEl) {
-        maxHistoryImagesEl.value = window.appSettings?.maxHistoryImages ?? 100;
+        maxHistoryImagesEl.value = window.appSettings?.maxHistoryImages ?? settingsDefaults.maxHistoryImages;
         
         const handleMaxHistoryChange = () => {
-            let val = parseInt(maxHistoryImagesEl.value, 10);
-            if (isNaN(val)) val = 100;
-            val = Math.max(0, Math.min(5000, val));
+            const val = parseHistoryLimit(maxHistoryImagesEl.value);
+            if (val === null || !maxHistoryImagesEl.validity.valid) {
+                maxHistoryImagesEl.value = window.appSettings?.maxHistoryImages ?? settingsDefaults.maxHistoryImages;
+                showToast('请输入 0 到 5000 的整数，已保留原设置和历史记录');
+                return;
+            }
             maxHistoryImagesEl.value = val;
             
             if (window.appSettings && window.appSettings.maxHistoryImages !== val) {
-                window.appSettings.maxHistoryImages = val;
-                if (typeof persistAppSettings === 'function') persistAppSettings();
-                
-                if (globalHistory.length > val) {
-                    globalHistory = globalHistory.slice(0, val);
-                    saveHistory({ immediate: true });
-                    renderHistoryList();
+                if (!commitAppPreference('maxHistoryImages', val)) {
+                    maxHistoryImagesEl.value = window.appSettings.maxHistoryImages;
+                    return;
                 }
+                if (globalHistory.length > val) saveHistory({ immediate: true, refresh: true });
             }
         };
         
@@ -694,11 +805,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let lastRenderedGenerationHistoryHtml = '';
+
+function redrawHistoryList() {
+    try { renderHistoryList(); }
+    catch (error) { console.warn('历史列表刷新失败', error?.name); }
+}
+
 function renderHistoryList() {
     if (!isHistorySidebarVisible() || historySidebarMode !== 'generation') return;
     const listEl = document.getElementById('history-list');
     if (!listEl) return;
-    if (globalHistory.length === 0) {
+    const groups = getHistoryGroups();
+    if (groups.length === 0) {
         if (lastRenderedGenerationHistoryHtml !== 'empty') {
             listEl.innerHTML = '<div style="color:#94a3b8; font-size:12px; text-align:center; margin-top:20px;">暂无生成记录</div>';
             lastRenderedGenerationHistoryHtml = 'empty';
@@ -707,17 +825,16 @@ function renderHistoryList() {
     }
 
     let html = '';
-    getHistoryGroups().forEach(group => {
+    groups.forEach(group => {
         const first = group.first || group.items[0] || {};
         const prompt = first.prompt || '无提示词';
         const platform = inferHistoryApiPlatform(first);
         const statusMeta = getHistoryStatusMeta(getHistoryGroupStatus(group));
         const imageItems = group.items.filter(item => getHistoryImageUrl(item) || getHistoryThumbUrl(item));
-        const batchDragPayload = buildHistoryBatchDragPayload(group);
         const batchDragHtml = imageItems.length > 1 ? `
             <div class="history-batch-drag" draggable="true"
-                 data-drag="${escapeHtml(batchDragPayload)}"
-                 ondragstart="event.stopPropagation(); event.dataTransfer.setData('text/plain', this.dataset.drag)"
+                 data-group="${escapeHtml(group.id)}"
+                 ondragstart="startHistoryImageDrag(event, this)"
                  title="拖拽整个批次到画布">
                 <span>整批拖拽</span><b>${imageItems.length}</b>
             </div>
@@ -745,7 +862,7 @@ function renderHistoryList() {
         const descHtml = `<div class="history-desc" title="${escapeHtml(prompt)}">${escapeHtml(prompt)}</div>`;
         const errorHtml = errorItem ? `
             <div class="hist-error-block">
-                <div class="hist-error">${escapeHtml(String(errorItem.error || ''))}</div>
+                <div class="hist-error">${escapeHtml(compactImageDebugText(errorItem.error))}</div>
                 ${buildHistoryDebugActionHtml(errorItem)}
             </div>
         ` : '';
@@ -807,9 +924,9 @@ function resolveHistoryDebugText(item) {
             || globalHistory.find(entry => String(entry.id || '') === String(item.debugRefId || '') && entry.debugText);
     let content = source?.debugText || buildFallbackDebugText(item);
     if (item.batchIndex || item.batchCount) {
-        content += `\n\n## 当前历史图片\n- 批次 ID: ${batchId || '无'}\n- 图片序号: ${item.batchIndex || 1}/${item.batchCount || 1}\n- 图片地址: ${getHistoryImageUrl(item) || getHistoryThumbUrl(item) || '无'}`;
+        content += `\n\n## 当前历史图片\n- 批次 ID: ${batchId || '无'}\n- 图片序号: ${item.batchIndex || 1}/${item.batchCount || 1}\n- 图片尺寸: ${item.origW || '?'} × ${item.origH || '?'}`;
     }
-    return content;
+    return compactImageDebugText(content);
 }
 
 function getHistoryDebugFilename(item) {
@@ -818,7 +935,11 @@ function getHistoryDebugFilename(item) {
 }
 
 function createHistoryDebugNode(item, position, options = {}) {
-    return createNode({
+    return createNode(historyDebugNodeOptions(item, position, options));
+}
+
+function historyDebugNodeOptions(item, position, options = {}) {
+    return {
         x: position.x,
         y: position.y,
         title: item?.error ? '报错记录' : '调试记录',
@@ -830,7 +951,7 @@ function createHistoryDebugNode(item, position, options = {}) {
         width: 800,
         height: 800,
         fromAutoChain: true
-    });
+    };
 }
 
 function findHistoryItemById(id) {
@@ -897,7 +1018,10 @@ function compactHistoryValueForStorage(value, options = {}) {
 function compactHistoryItemForStorage(item) {
     const compact = { ...item };
     compact.url = compactHistoryValueForStorage(compact.url || '');
-    compact.thumb = compactHistoryValueForStorage(compact.thumb || '', { maxLength: 80000 });
+
+    compact.thumb = historyMode === 'legacy' || item.thumb === item.url
+        ? compactHistoryValueForStorage(item.thumb || '', { maxLength: 80000 })
+        : (item.thumb || '');
     if (!compact.url && !compact.thumb && (item.url || item.thumb)) compact.imageDataOmitted = true;
     return compact;
 }
@@ -918,13 +1042,13 @@ function findHistoryImageNode(item) {
     }) || null;
 }
 
-async function createHistoryImageNode(item, position) {
+async function prepareHistoryImageNode(item, position) {
     const url = getHistoryImageUrl(item);
     const thumb = getHistoryThumbUrl(item);
     const src = url || thumb;
     if (!src) return '';
     try {
-        return await createImageNodeFromSource({
+        return await prepareImageNodeOptions({
             x: position.x,
             y: position.y,
             title: getHistoryImageTitle(item),
@@ -936,7 +1060,7 @@ async function createHistoryImageNode(item, position) {
             fromAutoChain: true
         });
     } catch (e) {
-        return createNode({
+        return {
             x: position.x,
             y: position.y,
             title: getHistoryImageTitle(item),
@@ -945,15 +1069,7 @@ async function createHistoryImageNode(item, position) {
             thumb: thumb || '',
             fullImage: url || thumb,
             fromAutoChain: true
-        });
-    }
-}
-
-function connectHistoryDebugToImage(imageNodeId, debugNodeId) {
-    if (!imageNodeId || !debugNodeId) return;
-    const exists = state.edges.some(edge => edge.source === imageNodeId && edge.target === debugNodeId);
-    if (!exists) {
-        state.edges.push({ source: imageNodeId, target: debugNodeId, sourcePort: 'output', targetPort: 'input' });
+        };
     }
 }
 
@@ -965,37 +1081,28 @@ async function sendHistoryDebugToCanvas(id) {
     }
 
     const topLeft = screenToWorld(Math.min(window.innerWidth * 0.46, window.innerWidth - 680), Math.max(80, window.innerHeight * 0.18));
+    const owner = window.canvasTabs.getActiveTab();
     let imageNode = findHistoryImageNode(item);
-    let imageNodeId = imageNode?.id || '';
-    if (!imageNodeId && (getHistoryImageUrl(item) || getHistoryThumbUrl(item))) {
-        imageNodeId = await createHistoryImageNode(item, topLeft);
-    }
+    const nodes = [];
+    if (!imageNode && (getHistoryImageUrl(item) || getHistoryThumbUrl(item))) {
+        const options = await prepareHistoryImageNode(item, topLeft);
+        if (window.canvasTabs.getActiveTab() !== owner || !findHistoryItemById(id)) return;
 
-    const debugX = imageNodeId ? topLeft.x + 300 : topLeft.x;
-    let debugY = topLeft.y;
-    if (imageNodeId) {
-        const imgNode = state.nodes.find(n => n.id === imageNodeId);
-        if (imgNode) {
-            const imgH = Number(imgNode.height) || 300;
-            const debugH = 300;
-            debugY = (Number(imgNode.y) || topLeft.y) + (imgH - debugH) / 2;
+        imageNode = findHistoryImageNode(item);
+        if (!imageNode && options) {
+            imageNode = buildCanvasNode(options);
+            nodes.push(imageNode);
         }
     }
-    const debugNodeId = createHistoryDebugNode(item, {
-        x: debugX,
-        y: debugY,
-        debugFilename: `Kaguya_Debug_${String(item.id || Date.now())}.txt`
-    });
-
-    connectHistoryDebugToImage(imageNodeId, debugNodeId);
-    state.selectedNodes.clear();
-    if (imageNodeId) state.selectedNodes.add(imageNodeId);
-    state.selectedNodes.add(debugNodeId);
-    renderNodes();
-    renderEdges();
-    updateAlignPanelVisibility();
-    recordHistory();
-    showToast(imageNodeId ? '已把调试内容和对应图片发送到画布' : '已把调试内容发送到画布');
+    const debug = buildCanvasNode(historyDebugNodeOptions(item, {
+        x: imageNode ? topLeft.x + 300 : topLeft.x,
+        y: imageNode ? (Number(imageNode.y) || topLeft.y) + ((Number(imageNode.height) || 300) - 300) / 2 : topLeft.y
+    }));
+    nodes.push(debug);
+    const edges = imageNode ? [{ source: imageNode.id, target: debug.id, sourcePort: 'output', targetPort: 'input' }] : [];
+    insertCanvasGraph(nodes, edges, { selection: imageNode ? [imageNode.id, debug.id] : [debug.id] });
+    commitCanvasEdit({}, { edges: true, align: true });
+    showToast(imageNode ? '已把调试内容和对应图片发送到画布' : '已把调试内容发送到画布');
 }
 
 function openHistoryImagePreview(id) {
@@ -1052,97 +1159,588 @@ function handleHistoryItemClick(event, id) {
 
 let saveHistoryTimeout = null;
 let saveHistoryIdleId = null;
-function saveHistory(options = {}) {
-    const immediate = options.immediate === true;
-    const execute = () => {
-        saveHistoryTimeout = null;
-        saveHistoryIdleId = null;
-        let historyToStore = globalHistory.map(compactHistoryItemForStorage);
-        while (historyToStore.length >= 0) {
-            try {
-                localStorage.setItem("ai_generation_history", JSON.stringify(historyToStore));
-                break;
-            } catch (e) {
-                if (historyToStore.length === 0) break;
-                historyToStore = historyToStore.slice(0, -1);
+let historyMode = 'loading';
+
+
+const historyEncodings = new WeakMap();
+function historyRowValue(item, stored, encoded) {
+    const keys = Object.keys(stored);
+    const last = historyEncodings.get(item);
+    if (last && last.keys.length === keys.length &&
+        keys.every((key, i) => key === last.keys[i] && stored[key] === last.values[i])) return last.value;
+    const value = encoded ?? JSON.stringify(stored);
+    if (keys.every(key => stored[key] == null || ['string','number','boolean'].includes(typeof stored[key]))) {
+        historyEncodings.set(item, { keys, values: keys.map(key => stored[key]), value });
+    }
+    return value;
+}
+let historyBaseline = historyValues(indexHistory(globalHistory));
+let historyPending = 0;
+
+function historyValues(rows) {
+    return new Map(Array.from(rows, ([key, row]) => [key, row.value]));
+}
+
+function indexHistory(items) {
+    const rows = new Map();
+    const seen = new Map();
+    for (const item of items) {
+        const stored = persistedHistoryItems.has(item) ? item : compactHistoryItemForStorage(item);
+        const value = historyRowValue(item, stored);
+        const id = item?.id == null ? 'legacy:' + value : 'id:' + item.id;
+        const index = seen.get(id) || 0;
+        seen.set(id, index + 1);
+        rows.set(id + ':' + index, { item, stored, value });
+    }
+    return rows;
+}
+
+
+const historyPendingPrefix = 'canvas_history_pending_';
+let historyRetry = false;
+let historyWakeDuringSave = false;
+let historySaveVersion = 0;
+
+function pendingHistoryKeys() {
+    return Object.keys(localStorage).filter(key => key.startsWith(historyPendingPrefix)).sort();
+}
+
+function hasUnwrittenHistory() {
+    return !!(historyPending || historyRetry || pendingHistoryKeys().length || hasLocalHistoryEdits());
+}
+
+function stageHistoryChanges() {
+    const local = indexHistory(globalHistory);
+    const edits = [], removed = [];
+    for (const [id, row] of local) {
+        if (historyBaseline.get(id) !== row.value) edits.push([id, row.stored, !historyBaseline.has(id)]);
+    }
+    for (const id of historyBaseline.keys()) {
+        if (!local.has(id)) removed.push(id);
+    }
+    if (!edits.length && !removed.length) return;
+    const token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    safeLocalStorageSet(historyPendingPrefix + Date.now() + '_' + token, JSON.stringify({ edits, removed }));
+}
+
+
+function readHistoryBatches(records, keys, consumed = null) {
+    for (const key of keys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+
+        let batch;
+        try { batch = JSON.parse(raw); } catch { continue; }
+        if (!Array.isArray(batch?.edits) || !Array.isArray(batch.removed) ||
+            !batch.removed.every(id => typeof id === 'string') ||
+            !batch.edits.every(edit => Array.isArray(edit) && typeof edit[0] === 'string' &&
+                isHistoryRecord(edit[1]) && typeof edit[2] === 'boolean')) continue;
+        consumed?.add(key);
+        const { edits, removed } = batch;
+        const added = new Map();
+        for (const id of removed) records.delete(id);
+        for (const [id, item, isNew] of edits) {
+            const row = { item, stored: item, value: JSON.stringify(item) };
+            if (isNew && !records.has(id)) added.set(id, row);
+            else if (!isNew && records.has(id)) records.set(id, row);
+        }
+        if (added.size) records = new Map([...added, ...records]);
+    }
+    return records;
+}
+
+
+const historyDatabaseMarker = 'database-v1';
+let historyWriteNotice = false;
+function historyWriteProblem(error) {
+    if (historyWriteNotice) return;
+    historyWriteNotice = true;
+    const detail = error?.name === 'QuotaExceededError' ? '本机历史存储已满' : '生成历史未能保存';
+    window.showToast?.(detail + '，本页记录仍在，请先保存需要的图片', 6000);
+}
+
+function databaseRows(records, local) {
+    const rows = new Map();
+    for (const [id, value] of records) {
+
+        const known = local?.get(id);
+        if (known && known.value === value) {
+            rows.set(id, known);
+            continue;
+        }
+        const item = JSON.parse(value);
+        if (!isHistoryRecord(item)) throw new Error('历史记录无法读取');
+        persistedHistoryItems.add(item);
+        historyRowValue(item, item, value);
+        rows.set(id, { item, stored: item, value });
+    }
+    return rows;
+}
+
+async function initializeHistoryStore() {
+    try {
+        await generationHistoryStore.open();
+    } catch (error) {
+        if (localStorage.getItem(historyMarkerKey) === historyDatabaseMarker) throw error;
+        if (error?.name !== 'SecurityError' && error?.name !== 'NotSupportedError' && typeof indexedDB !== 'undefined') throw error;
+        historyMode = 'legacy';
+        return;
+    }
+
+    const initial = await generationHistoryStore.transaction((records, exists) => {
+        const raw = localStorage.getItem(historyKey);
+        const marker = localStorage.getItem(historyMarkerKey);
+        if (marker === historyDatabaseMarker && !exists) throw new Error('未找到已迁移的历史');
+        const stored = databaseRows(records);
+        if (raw !== null || !exists) {
+            const legacy = indexHistory(readStoredHistory(marker));
+            for (const [id, row] of legacy) {
+                if (exists && stored.get(id)?.value !== row.value) throw new Error('旧版历史尚有未合并改动');
+                if (!exists) stored.set(id, row);
             }
         }
-    };
-    if (saveHistoryTimeout) {
-        clearTimeout(saveHistoryTimeout);
-        saveHistoryTimeout = null;
-    }
-    if (saveHistoryIdleId && typeof cancelIdleCallback === 'function') {
-        cancelIdleCallback(saveHistoryIdleId);
-        saveHistoryIdleId = null;
-    }
-    if (immediate) {
-        execute();
-    } else if (typeof requestIdleCallback === 'function') {
-        // 延迟到浏览器空闲帧落盘，避免在提交请求/动画渲染峰值期同步阻塞 localStorage
-        saveHistoryIdleId = requestIdleCallback(execute, { timeout: 800 });
+        return { rows: [...stored], raw };
+    });
+
+    const latest = localStorage.getItem(historyKey);
+    if (latest !== null && latest !== initial.raw) throw new Error('迁移期间旧历史发生变化');
+    if (latest !== null) localStorage.removeItem(historyKey);
+    try { localStorage.setItem(historyMarkerKey, historyDatabaseMarker); } catch {   }
+    historyMode = 'database';
+    if (!hasLocalHistoryEdits()) {
+        historyBaseline = historyValues(initial.rows);
+        window.globalHistory = initial.rows.map(([, row]) => row.item);
     } else {
-        saveHistoryTimeout = setTimeout(execute, 180);
+
+        const local = indexHistory(globalHistory);
+        for (const [id, row] of initial.rows) {
+            if (historyBaseline.has(id) || local.has(id)) continue;
+            historyBaseline.set(id, row.value);
+            window.globalHistory.push(row.item);
+        }
+    }
+    listenForHistoryChanges();
+    if (isHistorySidebarVisible()) redrawHistoryList();
+}
+
+function listenForHistoryChanges() {
+    generationHistoryStore.listen(() => {
+        if (historyRetry) retryHistoryOnReturn();
+        else refreshSavedHistory();
+    });
+}
+
+function hasLocalHistoryEdits() {
+    const local = indexHistory(globalHistory);
+    return local.size !== historyBaseline.size || [...local].some(([key, row]) => historyBaseline.get(key) !== row.value);
+}
+
+const historyReady = initializeHistoryStore().catch(error => {
+    historyMode = 'unavailable';
+    console.warn('[history] 历史未就绪', error?.name);
+    window.showToast?.('暂时无法读取历史，已保留原数据，下次打开侧栏或保存时会重试', 6000);
+});
+
+
+let historyRecovery;
+async function ensureHistoryStore() {
+    await historyReady;
+    if (historyMode !== 'unavailable') return true;
+    if (!historyRecovery) {
+        historyRecovery = generationHistoryStore.enqueue(initializeHistoryStore).then(() => true, () => false)
+            .finally(() => { historyRecovery = null; });
+    }
+    return historyRecovery;
+}
+
+async function writeHistoryRows(prepare, after = () => {}) {
+    if (!await ensureHistoryStore()) return false;
+    if (historyMode === 'legacy') {
+        return withCanvasStorageLock(historyKey, () => {
+            if (!prepare()) return false;
+            after();
+            return true;
+        });
+    }
+    if (historyMode !== 'database') return false;
+    return generationHistoryStore.enqueue(async () => {
+        const plan = await generationHistoryStore.transaction((records, exists) => {
+            if (!exists) throw new Error('历史索引缺失');
+            return prepare(records);
+        });
+        if (!plan) return false;
+        publishHistory(plan);
+        historyWriteNotice = false;
+        after();
+        return true;
+    });
+}
+
+function publishHistory({ rows, consumed, before }) {
+
+    const current = new Set(globalHistory);
+    const added = globalHistory.filter(item => !before.has(item));
+    const removed = [...before].some(item => !current.has(item));
+    const visible = removed ? rows.filter(([, row]) => !before.has(row.item) || current.has(row.item)) : rows;
+    historyBaseline = historyValues(rows);
+    window.globalHistory = [...added, ...visible.map(([, row]) => row.item)];
+    try {
+        for (const key of consumed) localStorage.removeItem(key);
+    } catch {
+        window.showToast?.('历史已写入，暂存清理失败，请重试');
     }
 }
 
-window.addEventListener('beforeunload', () => {
-    if (saveHistoryTimeout || saveHistoryIdleId) {
-        if (saveHistoryTimeout) {
-            clearTimeout(saveHistoryTimeout);
-            saveHistoryTimeout = null;
+
+function commitHistory(items, { clearedKeys, removing, readOnly = false, onReturn = false, records } = {}) {
+    const local = indexHistory(items);
+    let disk, marker;
+    const consumed = new Set();
+    try {
+        if (!records) {
+            marker = localStorage.getItem(historyMarkerKey);
+            if (marker === historyDatabaseMarker) return false;
+            if (readOnly && onReturn && marker !== null && marker === observedHistoryMarker) return false;
         }
-        if (saveHistoryIdleId && typeof cancelIdleCallback === 'function') {
-            cancelIdleCallback(saveHistoryIdleId);
-            saveHistoryIdleId = null;
+        const pending = readOnly ? [] : pendingHistoryKeys();
+        disk = readHistoryBatches(records ? databaseRows(records, local) : indexHistory(readStoredHistory(marker, historyBaseline.size > 0)), pending, consumed);
+        for (const key of pending) {
+            if (clearedKeys?.has(key)) consumed.add(key);
         }
-        let historyToStore = globalHistory.map(compactHistoryItemForStorage);
-        while (historyToStore.length >= 0) {
-            try {
-                localStorage.setItem("ai_generation_history", JSON.stringify(historyToStore));
-                break;
-            } catch (e) {
-                if (historyToStore.length === 0) break;
-                historyToStore = historyToStore.slice(0, -1);
+    } catch {
+        window.showToast?.('无法读取历史记录，已保留原数据');
+        return false;
+    }
+
+    if (removing) {
+        for (const [key, row] of removing) {
+            const current = disk.get(key);
+            if (current && current.value !== row.value && current.value !== row.base) return false;
+        }
+    }
+    if (readOnly && (local.size !== historyBaseline.size || [...local].some(([key, row]) => historyBaseline.get(key) !== row.value))) return false;
+    const merged = new Map();
+    for (const [key, row] of local) {
+        if (!historyBaseline.has(key)) merged.set(key, row);
+    }
+    for (const [key, row] of disk) {
+        if (clearedKeys?.has(key)) continue;
+        const mine = local.get(key);
+        const base = historyBaseline.get(key);
+        if (base && !mine) continue;
+        if (!mine || (base && mine.value === base && row.value !== base)) merged.set(key, row);
+        else merged.set(key, mine);
+    }
+
+    const limit = getHistoryLimit();
+    if (limit === null && !clearedKeys) {
+        if (!readOnly) window.showToast?.('暂时无法确认历史保留数量，已暂停写入');
+        return false;
+    }
+    const rows = limit !== null && merged.size > limit ? [...merged].slice(0, limit) : [...merged];
+    if (records) return { rows, consumed, before: new Set(globalHistory) };
+    if (!readOnly && !safeLocalStorageSet(historyKey, JSON.stringify(rows.map(([, row]) => row.stored)))) return false;
+    try {
+        for (const key of consumed) localStorage.removeItem(key);
+    } catch {
+        window.showToast?.('历史已写入，暂存清理失败，请重试');
+        return false;
+    }
+    if (readOnly) observedHistoryMarker = document.hidden ? undefined : marker;
+    historyBaseline = historyValues(rows);
+    window.globalHistory = rows.map(([, row]) => row.item);
+    return true;
+}
+
+function cancelHistoryTimer() {
+    clearTimeout(saveHistoryTimeout);
+    if (saveHistoryIdleId !== null) window.cancelIdleCallback?.(saveHistoryIdleId);
+    saveHistoryTimeout = saveHistoryIdleId = null;
+}
+
+function saveHistory(options = {}) {
+    cancelHistoryTimer();
+    const execute = async () => {
+        saveHistoryTimeout = saveHistoryIdleId = null;
+        historyPending++;
+        const version = ++historySaveVersion;
+        let saved;
+        let refresh = options.refresh === true;
+        try {
+            const before = globalHistory;
+            saved = await writeHistoryRows(records => commitHistory(globalHistory, { records }));
+            refresh ||= before.length !== globalHistory.length ||
+                globalHistory.some((item, index) => item !== before[index]);
+        } catch (error) {
+            if (version === historySaveVersion) historyWriteProblem(error);
+            return false;
+        } finally {
+
+            if (version === historySaveVersion) historyRetry = !saved;
+            historyPending--;
+            if (!historyPending && historyWakeDuringSave) {
+                historyWakeDuringSave = false;
+                if (historyRetry && saveHistoryTimeout === null && saveHistoryIdleId === null) {
+                    saveHistory({ immediate: true, refresh: true });
+                }
             }
         }
+        if (saved && refresh) redrawHistoryList();
+        return saved;
+    };
+    if (options.immediate) return execute();
+    if (typeof requestIdleCallback === 'function') saveHistoryIdleId = requestIdleCallback(execute, { timeout: 800 });
+    else saveHistoryTimeout = setTimeout(execute, 180);
+}
+
+
+function flushScheduledHistory() {
+    if (saveHistoryTimeout !== null || saveHistoryIdleId !== null) saveHistory({ immediate: true });
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+
+        observedHistoryMarker = undefined;
+        flushScheduledHistory();
+    } else if (!retryHistoryOnReturn() && isHistorySidebarVisible() && historySidebarMode === 'generation') {
+        refreshSavedHistory({ resumed: true });
+    }
+});
+window.addEventListener('beforeunload', flushScheduledHistory);
+window.addEventListener('pagehide', event => {
+    if (!event.persisted && (saveHistoryTimeout !== null || saveHistoryIdleId !== null || historyPending || historyRetry)) {
+        cancelHistoryTimer();
+        stageHistoryChanges();
     }
 });
 
+async function readUnseenHistoryForCleanup() {
+    if (!await ensureHistoryStore()) throw new Error('历史不可用');
+    const disk = historyMode === 'database'
+        ? await generationHistoryStore.transaction(records => [...databaseRows(records).values()].map(row => row.item), true)
+        : readStoredHistory(localStorage.getItem(historyMarkerKey), historyBaseline.size > 0);
+    if (!disk.length) return [];
+    const current = indexHistory(globalHistory);
+    const unseen = [];
+    for (const [key, row] of indexHistory(disk)) {
+        const local = current.get(key);
+        if (local?.value === row.value) continue;
+
+        if (local) unseen.push(local.item);
+        unseen.push(row.item);
+    }
+    return unseen;
+}
+
+async function recoverPendingHistory() {
+    if (!pendingHistoryKeys().length) return true;
+    const saved = await saveHistory({ immediate: true, refresh: true });
+    return saved && !pendingHistoryKeys().length;
+}
+
+
+function retryHistoryOnReturn() {
+    if (saveHistoryTimeout !== null || saveHistoryIdleId !== null) return false;
+    if (historyPending) {
+        historyWakeDuringSave = true;
+        return false;
+    }
+    if (!historyRetry) return false;
+    saveHistory({ immediate: true, refresh: true });
+    return true;
+}
+
+window.addEventListener('pageshow', event => {
+    if (event.persisted && retryHistoryOnReturn()) return;
+
+    if (event.persisted) refreshSavedHistory();
+    recoverPendingHistory();
+});
+window.addEventListener('storage', event => {
+    if (event.key === historyMarkerKey && event.newValue === historyDatabaseMarker) return;
+    if (event.newValue && event.key?.startsWith(historyPendingPrefix)) {
+        recoverPendingHistory();
+        return;
+    }
+    if (saveHistoryTimeout !== null || saveHistoryIdleId !== null) return;
+    if (event.key === historyMarkerKey ||
+        (event.key === configRevisionKey && !configurationWriteInProgress(event.newValue))) {
+
+        if (historyPending) historyWakeDuringSave = true;
+        else if (historyRetry) saveHistory({ immediate: true, refresh: true });
+        return;
+    }
+    if (event.key !== historyKey) return;
+
+    refreshSavedHistory();
+});
+
+
+async function refreshSavedHistory({ opening = false, resumed = false } = {}) {
+    if (opening) redrawHistoryList();
+    if (historyMode === 'loading' || historyMode === 'unavailable') {
+        if (!await ensureHistoryStore()) return;
+    }
+    if (historyMode === 'database') {
+        try {
+            await generationHistoryStore.enqueue(async () => {
+                const plan = await generationHistoryStore.transaction((records, exists) => {
+                    if (!exists) throw new Error('历史索引缺失');
+
+                    if (records.size === historyBaseline.size && records.size <= getHistoryLimit()) {
+                        const ids = historyBaseline.keys();
+                        let same = true;
+                        for (const [id, value] of records) {
+                            if (ids.next().value !== id || historyBaseline.get(id) !== value) { same = false; break; }
+                        }
+                        if (same) return;
+                    }
+                    return commitHistory(globalHistory, { readOnly: true, records });
+                }, true);
+                if (!plan || hasLocalHistoryEdits()) return;
+                publishHistory(plan);
+                redrawHistoryList();
+            });
+        } catch { window.showToast?.('无法读取历史记录，已保留本页内容'); }
+        return;
+    }
+    const updated = commitHistory(globalHistory, { readOnly: true, onReturn: opening || resumed });
+    if (updated) redrawHistoryList();
+}
+
+async function deleteHistoryRows(keep) {
+    const running = [...runningHistoryItems.values()].filter(item => !keep(item));
+    const saved = await window.replaceGenerationHistory(globalHistory.filter(keep));
+    if (saved) finishRunningHistory(running.map(item => item.id));
+    if (!saved && !historyPending && !historyRetry) refreshSavedHistory();
+    showToast(saved ? '已删除历史记录' : '删除失败，已保留历史记录');
+    return saved;
+}
+
 window.deleteHistoryItem = function(id) {
-    globalHistory = globalHistory.filter(item => String(item.id || '') !== String(id || ''));
-    saveHistory();
-    renderHistoryList();
-    showToast("已删除历史记录");
+    return deleteHistoryRows(item => String(item.id || '') !== String(id || ''));
 };
 
 window.deleteHistoryBatch = function(batchId) {
-    globalHistory = globalHistory.filter(item => getHistoryBatchId(item) !== String(batchId || ''));
-    saveHistory();
-    renderHistoryList();
-    showToast("已删除历史记录");
+    return deleteHistoryRows(item => getHistoryBatchId(item) !== String(batchId || ''));
 };
 
-window.clearGenerationHistoryWithLocalFolder = async function clearGenerationHistoryWithLocalFolder() {
-    if (!await showCustomConfirm('⚠️ 确定要清空全部生成历史记录吗？\n\n此操作将清除历史侧栏的全部记录，并永久删除本地临时缓存文件夹中的全部历史图片。已拖入画布的图片可能在下次打开时因缓存清除而无法显示。是否继续？', '清除历史记录确认')) {
-        return;
+
+window.replaceGenerationHistory = async function replaceGenerationHistory(items, clear = false) {
+    const retained = new Set(items);
+    const removing = new Map();
+    for (const [key, row] of indexHistory(globalHistory)) {
+        if (!retained.has(row.item)) removing.set(key, { value: row.value, base: historyBaseline.get(key) });
     }
-    
-    globalHistory = [];
-    saveHistory({ immediate: true });
-    renderHistoryList();
-    
-    if (window.nativeBridge && window.nativeBridge.isAvailable()) {
+
+    const running = clear ? [...runningHistoryItems.keys()] : [];
+    const pending = clear ? pendingHistoryKeys() : [];
+    const clearedKeys = clear ? new Set([
+        ...pending,
+        ...removing.keys(),
+        ...readHistoryBatches(indexHistory(window.safeReadJsonArray(historyKey)), pending).keys()
+    ]) : null;
+    if (clear && historyMode === 'database') {
+
         try {
-            const tempDir = window.storageConfig?.tempDirectory || '';
-            await window.nativeBridge.request('clearDirectory', { kind: 'tempDirectory', path: tempDir });
-            showToast('历史记录及本地缓存文件夹已全部清除');
-        } catch (e) {
-            console.error('[History] Clear folder failed:', e);
-            showToast('历史记录已清除，但本地缓存文件夹清除失败: ' + (e.message || e));
+            const ids = await generationHistoryStore.transaction(records => [...records.keys()], true);
+            for (const id of ids) clearedKeys.add(id);
+        } catch (error) {
+            historyWriteProblem(error);
+            return false;
+        }
+    }
+    return writeHistoryRows(records => {
+        const kept = [];
+        for (const [key, row] of indexHistory(globalHistory)) {
+            const target = removing.get(key);
+            if (!target) kept.push(row.item);
+            else if (!clear && target.value !== row.value) return false;
+        }
+        return commitHistory(kept, { records, clearedKeys, removing: clear ? null : removing });
+    }, () => {
+        historySaveVersion++;
+        historyRetry = false;
+        if (!hasLocalHistoryEdits()) cancelHistoryTimer();
+        for (const id of running) runningHistoryItems.delete(id);
+        redrawHistoryList();
+    }).catch(error => { historyWriteProblem(error); return false; });
+};
+
+let clearingHistory = false;
+async function prepareHistoryClear() {
+
+    if (!await ensureHistoryStore()) await generationHistoryStore.open();
+}
+
+async function clearConfirmedHistory() {
+    const pending = pendingHistoryKeys();
+    const raw = localStorage.getItem(historyKey);
+    let repair = historyMode === 'unavailable';
+    if (historyMode === 'legacy') {
+        try { readStoredHistory(localStorage.getItem(historyMarkerKey)); }
+        catch { repair = true; }
+    }
+    if (!repair) {
+        if (!await window.replaceGenerationHistory([], true)) {
+
+            if (historyMode === 'database') historyMode = 'unavailable';
+            throw new Error('历史写入失败');
+        }
+        if (historyMode === 'database' && raw !== null && localStorage.getItem(historyKey) === raw) {
+            localStorage.removeItem(historyKey);
         }
     } else {
-        showToast('历史记录已清除 (Web 端不支持清除本地文件夹)');
+        const before = new Set(globalHistory);
+        const running = [...runningHistoryItems.keys()];
+        const finish = () => {
+            historySaveVersion++;
+            historyRetry = historyWriteNotice = false;
+            cancelHistoryTimer();
+            for (const id of running) runningHistoryItems.delete(id);
+            publishHistory({ rows: [], consumed: pending, before });
+            if (globalHistory.length) saveHistory();
+            redrawHistoryList();
+        };
+        if (historyMode === 'legacy') {
+            const saved = await withCanvasStorageLock(historyKey, () =>
+                localStorage.getItem(historyKey) === raw && localStorage.getItem(historyMarkerKey) !== historyDatabaseMarker &&
+                safeLocalStorageSet(historyKey, '[]'));
+            if (!saved) throw new Error('历史写入失败');
+            finish();
+        } else {
+            await generationHistoryStore.enqueue(async () => {
+                if (historyMode !== 'unavailable' || localStorage.getItem(historyKey) !== raw) throw new Error('历史已变化');
+                await generationHistoryStore.reset();
+                if (localStorage.getItem(historyKey) !== raw) throw new Error('历史已变化');
+                localStorage.removeItem(historyKey);
+                localStorage.setItem(historyMarkerKey, historyDatabaseMarker);
+                historyMode = 'database';
+                listenForHistoryChanges();
+                finish();
+            });
+        }
+    }
+    if (pending.some(key => localStorage.getItem(key) !== null)) throw new Error('历史暂存未清除');
+}
+
+window.clearGenerationHistory = async function clearGenerationHistory() {
+    if (clearingHistory) return;
+    clearingHistory = true;
+    try {
+        try {
+            if (historyMode === 'loading' || historyMode === 'unavailable') await prepareHistoryClear();
+        }
+        catch { showToast('无法打开历史数据库，未执行清除，请稍后重试'); return; }
+        const warning = historyMode === 'unavailable' ? '历史读取异常，将一并清除无法读取的旧记录。' : '';
+        if (!await showCustomConfirm(warning + '仅清除生成记录和暂存记录，保留画布、操作记录和磁盘文件。', '清除历史记录确认')) return;
+        await clearConfirmedHistory();
+        showToast('历史记录已清除，磁盘文件已保留');
+    } catch {
+        showToast('历史记录未能全部清除，请稍后重试');
+    } finally {
+        clearingHistory = false;
     }
 };
 
@@ -1176,4 +1774,23 @@ if (document.readyState === 'loading') {
     setTimeout(() => {
         if (typeof initHistorySidebarInteractions === 'function') initHistorySidebarInteractions();
     }, 0);
+}
+
+let _deferredHistoryRefreshId = null;
+function scheduleHistorySidebarRefreshIdle() {
+    if (!document.getElementById('history-sidebar')?.classList.contains('show')) return;
+    if (_deferredHistoryRefreshId !== null) return;
+    const run = () => {
+        _deferredHistoryRefreshId = null;
+        refreshHistorySidebarIfOpen();
+    };
+    if (typeof requestIdleCallback === 'function') {
+        _deferredHistoryRefreshId = requestIdleCallback(run, { timeout: 600 });
+    } else {
+        _deferredHistoryRefreshId = setTimeout(run, 120);
+    }
+}
+
+function refreshHistorySidebarIfOpen() {
+    if (document.getElementById('history-sidebar')?.classList.contains('show')) redrawHistoryList();
 }

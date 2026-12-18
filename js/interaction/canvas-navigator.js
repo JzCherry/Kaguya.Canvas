@@ -1,4 +1,4 @@
-// === Canvas navigator ===
+
 (function () {
     const NAVIGATOR_MIN_PADDING = 160;
     const NAVIGATOR_MAX_PADDING = 2400;
@@ -256,7 +256,7 @@
         const metaSig = `${Math.round(meta.bounds.x)},${Math.round(meta.bounds.y)},${Math.round(meta.bounds.w)},${Math.round(meta.bounds.h)},${meta.scale.toFixed(5)},${Math.round(meta.offsetX)},${Math.round(meta.offsetY)},${Math.round(meta.mapW)},${Math.round(meta.mapH)}`;
         const nodesSig = `${getNodesGeometricSignature()}@@${metaSig}`;
 
-        // 智能比对：若节点几何与小地图投影矩阵均未变动，直接复用 DOM 树，仅更新视口指示器
+
         let { contentEl, viewportEl } = getCachedNavigatorEls();
         const canReuseDom = contentEl && viewportEl && lastNavigatorNodesSig === nodesSig;
 
@@ -305,8 +305,8 @@
     }
 
     function bindNavigatorEvents() {
-        // 导航图拖拽期间才挂载全局 mousemove / mouseup，拖拽结束立即卸载，
-        // 避免常态下每次鼠标移动都进入一次无用的函数调用
+
+
         const onNavigatorDragMove = (e) => {
             if (!state.navigator.isDragging) return;
             e.preventDefault();

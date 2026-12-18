@@ -1,4 +1,4 @@
-// === Dock 与右键菜单自定义中心 ===
+
 (function initDockCustomizer() {
     const STORAGE_KEY = 'kaguya_dock_customizer_v3';
     const OLD_STORAGE_KEY = 'kaguya_dock_customizer_v2';
@@ -81,7 +81,7 @@
         arrowDown: ['<svg class="svg-icon" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>']
     };
 
-    // 1. Dock 栏可用命令
+
     const DOCK_COMMANDS = [
         { id: 'customize', label: '自定义', fn: 'openDockCustomizer' },
         { id: 'history', label: '历史记录', fn: 'toggleHistorySidebar' },
@@ -100,7 +100,7 @@
     ];
     const DOCK_COMMAND_BY_ID = new Map(DOCK_COMMANDS.map(cmd => [cmd.id, cmd]));
 
-    // 2. 画布空白处右键菜单可用命令
+
     const CANVAS_MENU_COMMANDS = [
         { id: 'ai', label: '绘图', type: 'ai', title: '绘图', icon: '<svg class="svg-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>' },
         { id: 'parallel', label: '并行', type: 'parallel', title: '并行', icon: '<svg class="svg-icon" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 9v6"/><path d="M9 6h6"/></svg>' },
@@ -118,7 +118,7 @@
     ];
     const CANVAS_MENU_COMMAND_BY_ID = new Map(CANVAS_MENU_COMMANDS.map(cmd => [cmd.id, cmd]));
 
-    // 3. 图片专属右键菜单可用命令
+
     const IMAGE_MENU_COMMANDS = [
         { id: 'copy-img', label: '复制图片', action: 'copy-img', icon: '<svg class="svg-icon" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>' },
         { id: 'download-img', label: '下载', action: 'download-img', icon: '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>' },
@@ -129,7 +129,7 @@
     ];
     const IMAGE_MENU_COMMAND_BY_ID = new Map(IMAGE_MENU_COMMANDS.map(cmd => [cmd.id, cmd]));
 
-    // 4. 右上角信息栏可用项
+
     const STATUS_BAR_COMMANDS = [
         { id: 'zoom', label: '缩放比例', icon: '<svg class="svg-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>' },
         { id: 'selected', label: '选中/总数', icon: '<svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>' },
@@ -212,7 +212,7 @@
     ];
 
     const DEFAULT_STATE = {
-        activeTab: 'dock', // 'dock' | 'statusBar' | 'canvasMenu' | 'imageMenu'
+        activeTab: 'dock',
         dockLayout: DEFAULT_DOCK_LAYOUT,
         statusBarLayout: DEFAULT_STATUS_BAR_LAYOUT,
         canvasMenuLayout: DEFAULT_CANVAS_MENU_LAYOUT,
@@ -251,9 +251,9 @@
     let applyingBarIcons = false;
     let barIconApplyRAF = 0;
     let selectedLayoutIndex = -1;
-    let dockExpanded = false; // Dock 栏本地展开状态
-    let canvasMenuExpanded = false; // 画布右键菜单本地展开状态
-    let imageMenuExpanded = false; // 图片右键菜单本地展开状态
+    let dockExpanded = false;
+    let canvasMenuExpanded = false;
+    let imageMenuExpanded = false;
 
     function clone(value) {
         return JSON.parse(JSON.stringify(value));
@@ -292,7 +292,7 @@
             })
             .filter(Boolean);
 
-        // 必须保留「自定义」命令项，若缺失自动保底补齐至首位
+
         if (!normalized.some(item => item?.type === 'command' && item.id === 'customize')) {
             normalized.unshift({
                 type: 'command',
@@ -540,7 +540,7 @@
         }
     }
 
-    // === Dock 栏真实渲染 ===
+
     function renderDock() {
         const dock = document.getElementById('dock-bar');
         if (!dock) return;
@@ -589,7 +589,7 @@
             `);
         });
 
-        // 如果配置了展开项，渲染展开/收起按钮
+
         if (hasExpand) {
             const toggleIcon = isFolded ? ICONS.expand[0] : ICONS.collapse[0];
             const toggleLabel = isFolded ? '展开' : '收起';
@@ -625,7 +625,7 @@
         applyPosition('dock', dockState.positions.dock);
     }
 
-    // === 画布空白处右键菜单动态生成 ===
+
     function renderCanvasContextMenu(isExpanded = false) {
         const menu = document.getElementById('context-menu');
         if (!menu) return;
@@ -674,7 +674,7 @@
         menu.innerHTML = html.join('');
     }
 
-    // === 图片专属右键菜单动态生成 ===
+
     function renderImageContextMenu(isExpanded = false, rightClickedImageItems = [], url = '', target = {}) {
         const menu = document.getElementById('img-context-menu');
         if (!menu) return;
@@ -732,7 +732,7 @@
         menu.innerHTML = html.join('');
     }
 
-    // === 右上角信息栏动态渲染 ===
+
     function buildStatusBarCommandHtml(commandId, scopeClass) {
         switch (commandId) {
             case 'zoom':
@@ -1000,7 +1000,7 @@
         return `${edgeText}边 ${alignText}`;
     }
 
-    // === 左侧候选区 Item 渲染 ===
+
     function makePaletteItem(item) {
         if (item.kind === 'divider') {
             return `
@@ -1047,7 +1047,7 @@
         `;
     }
 
-    // === 右侧排布区 Item 渲染 ===
+
     function makeLayoutItem(item, index) {
         const selectedClass = index === selectedLayoutIndex ? ' is-selected' : '';
         if (item.type === 'divider') {
@@ -1247,7 +1247,7 @@
         document.body.appendChild(panelEl);
 
         panelEl.addEventListener('click', event => {
-            // Tab 切换
+
             const tabBtn = event.target.closest('[data-customizer-tab]');
             if (tabBtn) {
                 dockState.activeTab = tabBtn.dataset.customizerTab;
@@ -1311,14 +1311,14 @@
                 selectLayoutIndex(layoutItem.dataset.layoutIndex);
                 return;
             }
-            // 单击左侧候选项：直接追加到右侧末尾
+
             const paletteItem = event.target.closest('.dock-palette-item');
             if (paletteItem && panelEl.contains(paletteItem)) {
                 const layout = getCurrentLayout();
                 if (paletteItem.dataset.paletteKind === 'divider') {
                     layout.push({ type: 'divider' });
                 } else if (paletteItem.dataset.paletteKind === 'expand') {
-                    // 如果已存在 expand，先移除旧的再追加
+
                     const oldIdx = layout.findIndex(i => i.type === 'expand');
                     if (oldIdx >= 0) layout.splice(oldIdx, 1);
                     layout.push({ type: 'expand' });
@@ -1336,7 +1336,7 @@
                 saveState();
                 applyAll();
                 renderCustomizer();
-                // 滚动到末尾
+
                 const list = panelEl.querySelector('[data-dock-layout-list]');
                 if (list) {
                     list.scrollTop = list.scrollHeight;
@@ -1394,7 +1394,7 @@
                 </div>
             </div>
             <div class="dock-customizer-body">
-                <!-- 左侧：功能候选区 -->
+
                 <section class="dock-custom-section dock-palette-section">
                     <div class="dock-custom-section-title">
                         <span>支持的功能与组件</span>
@@ -1415,7 +1415,7 @@
                     ` : ''}
                 </section>
 
-                <!-- 右侧：实时预览与排序区 -->
+
                 <section class="dock-custom-section dock-preview-section">
                     <div class="dock-custom-section-title">
                         <span>${targetTitle} 实时排布与预览</span>

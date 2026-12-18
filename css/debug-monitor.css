@@ -1,6 +1,6 @@
-/* ==========================================================================
-   辉夜姬.Canvas - 调试与性能监控面板样式 (Debug & Performance Monitor)
-   ========================================================================== */
+
+
+
 
 #debug-monitor-panel {
     position: fixed;
@@ -28,7 +28,7 @@
     user-select: none;
     -webkit-user-select: none;
     transition: box-shadow 0.2s ease, opacity 0.15s ease;
-    resize: both; /* 支持鼠标在右下角自由拖动缩放面板尺寸 */
+    resize: both;
     contain: layout style paint;
 }
 
@@ -59,9 +59,10 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     z-index: 1400;
 }
 
-/* 头部导航与拖动手柄 */
+
 .debug-monitor-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -79,6 +80,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
 
 .debug-monitor-title-group {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 6px;
     min-width: 0;
@@ -154,6 +156,8 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
 
 .debug-monitor-actions {
     display: flex;
+    flex-shrink: 0;
+    margin-inline-start: auto;
     align-items: center;
     gap: 4px;
 }
@@ -200,7 +204,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     color: var(--danger, #ef4444);
 }
 
-/* 标签切换栏 */
+
 .debug-monitor-tabs {
     display: flex;
     align-items: center;
@@ -245,7 +249,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     border-color: var(--accent-line, #bfdbfe);
 }
 
-/* 实时活动进行中状态横幅 (Active Tasks Banner) */
+
 .debug-monitor-banner {
     display: flex;
     align-items: center;
@@ -308,7 +312,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     color: var(--text-muted, #7b8aa0);
 }
 
-/* 主体内容滚动区域 */
+
 .debug-monitor-content {
     flex: 1 1 180px;
     overflow-y: auto;
@@ -321,7 +325,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     -webkit-user-select: text;
 }
 
-/* 分区标题 */
+
 .debug-section-title {
     display: flex;
     align-items: center;
@@ -338,7 +342,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     color: var(--accent, #2563eb);
 }
 
-/* 概览指标网格 */
+
 .debug-metrics-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -377,7 +381,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     font-weight: 400;
 }
 
-/* 进度量规条 (Meter) */
+
 .debug-meter-bar {
     width: 100%;
     height: 4px;
@@ -403,7 +407,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     background: var(--danger, #ef4444);
 }
 
-/* 智能诊断与优化建议框 */
+
 .debug-advice-box {
     padding: 8px 10px;
     border-radius: var(--radius-sm, 8px);
@@ -455,7 +459,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     font-weight: 500;
 }
 
-/* 耗时与活跃任务表格 */
+
 .debug-table {
     width: 100%;
     border-collapse: collapse;
@@ -483,7 +487,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     background: var(--surface-soft, #f8fafc);
 }
 
-/* 活跃任务卡片 */
+
 .debug-active-task-item {
     display: flex;
     align-items: center;
@@ -531,7 +535,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     white-space: nowrap;
 }
 
-/* 日志筛选与列表 */
+
 .debug-monitor-log-section {
     border-top: 1px solid var(--line, #dbe4f0);
     background: var(--surface-soft, #f8fafc);
@@ -648,7 +652,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     display: block;
 }
 
-/* 各种类型的颜色标记 (高对比度与主题友好) */
+
 .debug-log-error {
     border-left-color: var(--danger, #ef4444);
     background: rgba(239, 68, 68, 0.05);
@@ -695,7 +699,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     }
 }
 
-/* 调整大小手柄 (Resize Grip) */
+
 .debug-resize-handle {
     position: absolute;
     right: 3px;
@@ -725,11 +729,11 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     border-color: transparent transparent currentColor transparent;
 }
 
-/* ==========================================================================
-   动效压测与测试节点工作台 (Animation Stress Test Bench)
-   ========================================================================== */
 
-/* 概览页动效快捷栏 */
+
+
+
+
 .debug-overview-anim-quickbar {
     margin-top: 10px;
     padding: 8px 10px;
@@ -824,7 +828,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     border-color: var(--danger, #ef4444);
 }
 
-/* 动效压测专属标签页仪表盘 */
+
 .debug-animtest-dashboard {
     display: flex;
     flex-direction: column;
@@ -881,7 +885,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     gap: 6px;
 }
 
-/* 预设生成卡片网格 */
+
 .debug-anim-button-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -946,7 +950,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     border-color: var(--accent, #2563eb);
 }
 
-/* 压力测试条 */
+
 .debug-anim-stress-bar {
     display: flex;
     gap: 6px;
@@ -990,7 +994,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     border-color: var(--danger, #ef4444);
 }
 
-/* 控制按钮组 */
+
 .debug-anim-ctrl-group {
     display: flex;
     flex-wrap: wrap;
@@ -1034,7 +1038,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     50% { box-shadow: 0 0 0 4px rgba(16, 185, 129, 0); }
 }
 
-/* 清理区 */
+
 .debug-anim-clean-section {
     margin-top: 4px;
     padding-top: 8px;
@@ -1089,7 +1093,7 @@ body:has(.modal-overlay.show) #debug-monitor-panel.show {
     text-align: center;
 }
 
-/* === 160Hz 采样探针与匀速参照滑块样式 === */
+
 .debug-hz-probe-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

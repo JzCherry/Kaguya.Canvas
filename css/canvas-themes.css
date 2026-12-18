@@ -1,4 +1,4 @@
-/* ================== Canvas theme system ================== */
+
 :root[data-canvas-theme="bumblebee"] {
     --canvas-bg: #12161d;
     --app-bg:
@@ -155,7 +155,7 @@
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.35);
 }
 
-/* 连续曲率模式下的主题节点半径 1.35x 视觉补偿与超椭圆等距同心公式 */
+
 @supports (corner-shape: superellipse(1.5)) {
     :root[data-canvas-theme="bumblebee"],
     :root[data-canvas-theme="comic"] {
@@ -178,29 +178,34 @@
 }
 
 html[data-canvas-theme="comic"] #canvas-grid-bg {
-    background-image:
-        linear-gradient(rgba(23, 143, 198, 0.22) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(23, 143, 198, 0.22) 1px, transparent 1px),
-        linear-gradient(rgba(23, 143, 198, 0.38) 2px, transparent 2px),
-        linear-gradient(90deg, rgba(23, 143, 198, 0.38) 2px, transparent 2px);
-    background-size: 18px 18px, 18px 18px, 90px 90px, 90px 90px;
+    --grid-minor: rgba(23, 143, 198, 0.22);
+    --grid-major: rgba(23, 143, 198, 0.38);
+    --grid-major-width: 2;
+    --canvas-grid-size: 18px;
 }
 
 html[data-canvas-theme="coldgrid"] #canvas-grid-bg {
-    background-image:
-        linear-gradient(rgba(0, 0, 0, var(--coldgrid-grid-minor-alpha)) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(0, 0, 0, var(--coldgrid-grid-minor-alpha)) 1px, transparent 1px),
-        linear-gradient(rgba(0, 0, 0, var(--coldgrid-grid-major-alpha)) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(0, 0, 0, var(--coldgrid-grid-major-alpha)) 1px, transparent 1px);
-    background-size: 16px 16px, 16px 16px, 80px 80px, 80px 80px;
+    --grid-ink: 0, 0, 0;
+    --grid-minor: rgba(var(--grid-ink), var(--coldgrid-grid-minor-alpha));
+    --grid-major: rgba(var(--grid-ink), var(--coldgrid-grid-major-alpha));
+    --canvas-grid-size: 16px;
 }
 
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-grid-bg {
+    --grid-ink: 255, 255, 255;
+}
+
+html:is([data-canvas-theme="comic"], [data-canvas-theme="coldgrid"]) #canvas-grid-bg:not(.is-adaptive) {
+    --grid-major-size: calc(var(--canvas-grid-size) * 5);
+    --grid-line: calc(var(--grid-major-width, 1) * 1px);
     background-image:
-        linear-gradient(rgba(255, 255, 255, var(--coldgrid-grid-minor-alpha)) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, var(--coldgrid-grid-minor-alpha)) 1px, transparent 1px),
-        linear-gradient(rgba(255, 255, 255, var(--coldgrid-grid-major-alpha)) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, var(--coldgrid-grid-major-alpha)) 1px, transparent 1px);
+        linear-gradient(var(--grid-minor) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px),
+        linear-gradient(var(--grid-major) var(--grid-line), transparent var(--grid-line)),
+        linear-gradient(90deg, var(--grid-major) var(--grid-line), transparent var(--grid-line));
+    background-size:
+        var(--canvas-grid-size) var(--canvas-grid-size), var(--canvas-grid-size) var(--canvas-grid-size),
+        var(--grid-major-size) var(--grid-major-size), var(--grid-major-size) var(--grid-major-size);
 }
 
 html[data-canvas-theme="comic"] .node,
@@ -1956,7 +1961,7 @@ html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"][data-canvas-theme
     color: var(--text-muted);
 }
 
-/* 主题面板控件交互统一 */
+
 .canvas-theme-panel-close,
 .canvas-theme-mode button,
 .canvas-theme-option {
@@ -2020,8 +2025,8 @@ html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"][data-canvas-theme
     }
 }
 
-/* === 主题适配：3D 机位控制器节点 === */
-/* 1. 大黄蜂主题 */
+
+
 html[data-canvas-theme="bumblebee"] .node-type-camera .camera-face {
     border-color: #facc15;
 }
@@ -2046,7 +2051,7 @@ html[data-canvas-theme="bumblebee"] .node-type-camera .readout-axis {
     color: #facc15;
 }
 
-/* 2. 粗漫画主题 */
+
 html[data-canvas-theme="comic"] .node-type-camera .camera-viewport-card {
     border: 2px solid #111827;
     box-shadow: 3px 3px 0 #111827;
@@ -2116,7 +2121,7 @@ html[data-canvas-theme="comic"] .node-type-camera .camera-prompt-header {
     background: #fef08a;
 }
 
-/* 3. 冷峻田字格日间与夜间（黑色高对比强调色，圆角与节点同心同步） */
+
 html[data-canvas-theme="coldgrid"] .node-type-camera .camera-viewport-card {
     border: 1px solid #111827;
 }
@@ -2198,7 +2203,7 @@ html[data-canvas-theme="coldgrid"] .node-type-camera .camera-toggle-label input[
     accent-color: #000000;
 }
 
-/* 田字格夜间模式适配 (Coldgrid Night) */
+
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .node-type-camera .camera-viewport-card {
     border-color: #ffffff;
 }
@@ -2277,9 +2282,9 @@ html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .node-type-camera
     accent-color: #ffffff;
 }
 
-/* ================== 快捷操作提示栏 (HUD 指引) 主题适配 ================== */
 
-/* 1. 大黄蜂 (Bumblebee) */
+
+
 html[data-canvas-theme="bumblebee"] #shortcut-tips-bar {
     background: rgba(26, 31, 39, 0.92);
     border-color: rgba(255, 204, 25, 0.3);
@@ -2303,7 +2308,7 @@ html[data-canvas-theme="bumblebee"] .tip-sep {
     color: #4b5563;
 }
 
-/* 2. 粗漫画 (Comic) */
+
 html[data-canvas-theme="comic"] #shortcut-tips-bar {
     background: #fffdf5;
     border: 2px solid #111827;
@@ -2332,7 +2337,7 @@ html[data-canvas-theme="comic"] .tip-sep {
     color: #111827;
 }
 
-/* 3. 冷峻田字格 (ColdGrid) */
+
 html[data-canvas-theme="coldgrid"] #shortcut-tips-bar {
     border-radius: 0;
     box-shadow: none;
@@ -2368,9 +2373,9 @@ html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .tip-text {
     color: #e0f2fe;
 }
 
-/* ==========================================================================
-   透明图片专属透光规则 (Theme Passthrough for Transparent Checkerboard)
-   ========================================================================== */
+
+
+
 html[data-canvas-theme] .full-img-area.kaguya-has-transparency,
 html[data-canvas-theme] .preview-img-frame.kaguya-has-transparency,
 html[data-canvas-theme] .preview-thumb.kaguya-has-transparency,
@@ -2422,10 +2427,10 @@ html.is-canvas-background[data-canvas-theme] .kaguya-has-transparency {
     animation-play-state: paused !important;
 }
 
-/* ==========================================================================
-   图片处理与格式转换节点主题深度适配 (Image Processor Theme Adaptation)
-   ========================================================================== */
-/* 1. 冷峻田字格日间 (Coldgrid Day) */
+
+
+
+
 html[data-canvas-theme="coldgrid"] .processor-format-grid {
     background: #e8e8e8 !important;
     border-color: #b8b8b8 !important;
@@ -2451,7 +2456,7 @@ html[data-canvas-theme="coldgrid"] .qk-btn-primary.processor-export-btn {
     box-shadow: none !important;
 }
 
-/* 2. 冷峻田字格夜间 (Coldgrid Night) */
+
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .processor-format-grid {
     background: #1c1c1e !important;
     border-color: #38383a !important;
@@ -2477,7 +2482,7 @@ html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .qk-btn-primary.p
     box-shadow: none !important;
 }
 
-/* 3. 大黄蜂主题 (Bumblebee) */
+
 html[data-canvas-theme="bumblebee"] .processor-format-grid {
     background: #151a22 !important;
     border-color: rgba(255, 204, 25, 0.28) !important;
@@ -2505,7 +2510,7 @@ html[data-canvas-theme="bumblebee"] .qk-btn-primary.processor-export-btn {
     box-shadow: 0 4px 14px rgba(255, 204, 25, 0.28) !important;
 }
 
-/* 4. 粗漫画主题 (Comic) */
+
 html[data-canvas-theme="comic"] .processor-format-grid {
     background: #f8f1dc !important;
     border: 2px solid #111827 !important;
@@ -2533,17 +2538,17 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     box-shadow: 3px 3px 0 #111827 !important;
 }
 
-/* ==========================================================================
-   连续曲率 0-blur 单通抗锯齿描边通道与全站相邻内圆角精细体系 (Superellipse 1.5 AA & Inner-Corner System)
-   1. 彻底告别模糊阴影与原生 border 锯齿：Chromium/Skia 在光栅化超椭圆原生 border/outline 时
-      易在拐角产生断线白点与像素阶梯毛刺；而单侧高斯模糊 box-shadow 既会产生脏灰毛边又拖慢多节点帧率。
-      现全站统一采用 0-blur 单通 inset box-shadow 描边（媒体节点通过 ::before 贴合顶层封边），
-      固定浮层外框采用 0-blur 1px 外扩环，全程 6.2ms/frame（160Hz）零卡顿且消除一切毛刺与运动降级跳变。
-   2. 相邻内圆角收缩：多图预览网格、3 列比例网格、菜单项、分段按钮与多图缩略图组统一执行
-      「外侧角同心大圆角、相邻内侧角克制小圆角 (--radius-inner / --radius-inner-md)」。
-   ========================================================================== */
+
+
+
+
+
+
+
+
+
 @supports (corner-shape: superellipse(1.5)) {
-    /* 1. 节点外框 0-blur 单通 inset 描边（默认 kaguya 主题及基础状态） */
+
     #canvas-viewport .node:not(.node-type-group) {
         border: 0 !important;
         box-shadow: inset 0 0 0 1px var(--line-strong) !important;
@@ -2577,8 +2582,8 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
             0 0 0 calc(5px / var(--zoom-scale, 1)) rgba(220, 38, 38, 0.2) !important;
     }
 
-    /* 满幅媒体节点（图片 / 预览 / 对比）：内部图片/网格会遮挡父元素自身 inset 阴影，
-       将主体内描边移至 ::before 伪元素（z-index: 25，位于图片之上、按钮与端口之下）同时封住边缘白缝 */
+
+
     #canvas-viewport .node.node-type-img,
     #canvas-viewport .node.node-type-image,
     #canvas-viewport .node.node-type-preview,
@@ -2654,7 +2659,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 calc(1.5px / var(--zoom-scale, 1)) #dc2626;
     }
 
-    /* 2. 大黄蜂主题 (bumblebee) */
+
     html[data-canvas-theme="bumblebee"] #canvas-viewport .node:not(.node-type-group) {
         box-shadow: inset 0 0 0 1px var(--line) !important;
     }
@@ -2688,7 +2693,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 calc(1.5px / var(--zoom-scale, 1)) var(--selection-border);
     }
 
-    /* 3. 粗漫画主题 (comic) */
+
     html[data-canvas-theme="comic"] #canvas-viewport .node:not(.node-type-group) {
         box-shadow:
             inset 0 0 0 2px #111827,
@@ -2724,7 +2729,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 calc(2px / var(--zoom-scale, 1)) var(--selection-border);
     }
 
-    /* 4. 冷峻田字格主题 (coldgrid 日间与夜间) */
+
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node:not(.node-type-group) {
         box-shadow: inset 0 0 0 1.5px #141414 !important;
     }
@@ -2825,8 +2830,8 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
             0 0 0 6.25px var(--text-muted) !important;
     }
 
-    /* 4.5 节点内部面板、高对比度控件、按钮、标签与连接端口统一 0-blur inset 描边通道
-       （彻底消除内圆角原生 border 在 Skia 下的断线白点与台阶毛刺，且严禁误伤虚线占位框与透明容器） */
+
+
     #canvas-viewport .node .node-ai-prompt,
     #canvas-viewport .node .node-content-text:focus,
     #canvas-viewport .node .ai-control-panel,
@@ -2864,7 +2869,6 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     #canvas-viewport .node .reverse-prompt-input,
     #canvas-viewport .node .chat-history-count,
     #canvas-viewport .node .ai-param-options,
-    #canvas-viewport .node .ms-dropdown,
     #canvas-viewport .node .node-ai-timer-btn,
     #canvas-viewport .node .folder-btn,
     #canvas-viewport .node .crop-mode-btn,
@@ -2956,7 +2960,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 2px var(--surface-strong) !important;
     }
 
-    /* 4.6 粗漫画主题 (comic) 内部面板与控件 0-blur inset 描边覆写 */
+
     html[data-canvas-theme="comic"] #canvas-viewport .node .node-ai-prompt {
         box-shadow: inset 0 0 0 2px #111827, 3px 3px 0 rgba(17, 24, 39, 0.15) !important;
     }
@@ -2991,7 +2995,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 2px #111827, 4px 4px 0 #111827 !important;
     }
 
-    /* 4.7 冷峻田字格日间主题 (coldgrid) 内部面板与控件 0-blur inset 描边覆写 */
+
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-param-card {
         border: 0 !important;
         box-shadow: none !important;
@@ -3044,7 +3048,6 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .chat-history-count,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .node-ai-timer-btn,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-param-options,
-    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ms-dropdown,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .img-name-tag,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .img-res-tag,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .compare-name-label {
@@ -3101,7 +3104,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 1px #111111 !important;
     }
 
-    /* 4.8 冷峻田字格夜间主题 (coldgrid night) 内部面板与控件 0-blur inset 描边覆写 */
+
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-card {
         border: 0 !important;
         box-shadow: none !important;
@@ -3156,7 +3159,6 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 1px var(--line-strong) !important;
     }
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-options,
-    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ms-dropdown,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .img-name-tag,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .img-res-tag,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .compare-name-label,
@@ -3214,15 +3216,34 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: inset 0 0 0 2px var(--accent-line) !important;
     }
 
-    /* 5. 全站相邻内圆角收缩与同心外角体系 (全 4 套主题通用)
-       原则：贴近容器外缘的角与外框严格等距同心，内部两两相邻的缝隙角收紧为 --radius-inner (7px) / --radius-inner-md (9px) */
 
-    /* 5.1 多图预览节点网格 (.preview-grid)：外侧四角严格同心，内部十字/T 字相邻内角收紧为 9px */
+    #canvas-viewport .node .model-selector .ms-trigger,
+    #canvas-viewport .node.node-type-ai .ai-param-trigger {
+        corner-shape: round;
+        border-radius: max(var(--radius-sm), var(--node-ai-param-radius)) !important;
+    }
+    #canvas-viewport .node .ms-dropdown {
+        corner-shape: round;
+        border-radius: var(--radius-md) !important;
+        border: 1px solid var(--line-strong) !important;
+        box-shadow: none !important;
+    }
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ms-dropdown {
+        border-color: var(--accent) !important;
+    }
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ms-dropdown {
+        border-color: var(--line-strong) !important;
+    }
+
+
+
+
+
     #canvas-viewport .node .preview-grid .preview-grid-cell,
     #canvas-viewport .node .preview-grid .preview-img-container {
         border-radius: var(--radius-inner-md) !important;
     }
-    /* 生成中 / 下载中 / 下载失败占位格避免父级同超椭圆 overflow: hidden 在右/底边缘发生 1px 舍入裁切吃掉虚线边框 */
+
     #canvas-viewport .node .preview-grid .preview-pending-container,
     #canvas-viewport .node .preview-grid .preview-pending-state,
     #canvas-viewport .node .preview-grid .preview-pending-state > .preview-img-frame {
@@ -3247,7 +3268,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-radius: max(10px, calc(var(--node-radius) - 11px)) !important;
     }
 
-    /* 5.2 下拉选项菜单与 3 列比例网格：相邻项内角收紧，仅外围真外角走同心大圆角 */
+
     #canvas-viewport .node .ai-param-option,
     #canvas-viewport .node .ms-item {
         border-radius: var(--radius-inner-md) !important;
@@ -3261,7 +3282,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-bottom-left-radius: max(var(--radius-inner-md), calc(var(--radius-lg) - 8px)) !important;
         border-bottom-right-radius: max(var(--radius-inner-md), calc(var(--radius-lg) - 8px)) !important;
     }
-    /* 3 列比例网格：内部相邻格收紧至 7px，仅四角项的对应外角保留同心大圆角 */
+
     #canvas-viewport .node .node-ai-ratio .ai-param-option,
     #canvas-viewport .node .crop-ratio-select-wrap .ai-param-option,
     #canvas-viewport .node .crop-ratio-options .ai-param-option {
@@ -3289,7 +3310,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-bottom-left-radius: var(--radius-inner) !important;
         border-bottom-right-radius: max(9px, calc(var(--radius-lg) - 8px)) !important;
     }
-    /* 图片处理器下拉菜单 (md 容器) */
+
     #canvas-viewport .node-type-imageProcessor .processor-param-menu .ai-param-option:first-child {
         border-top-left-radius: max(var(--radius-inner), calc(var(--radius-md) - 8px)) !important;
         border-top-right-radius: max(var(--radius-inner), calc(var(--radius-md) - 8px)) !important;
@@ -3299,7 +3320,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-bottom-right-radius: max(var(--radius-inner), calc(var(--radius-md) - 8px)) !important;
     }
 
-    /* 5.3 右键菜单与对齐排列菜单项：中间相邻角收紧，首尾外角同心 */
+
     #context-menu .menu-item,
     #img-context-menu .menu-item,
     #selection-context-menu .menu-item,
@@ -3327,7 +3348,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-radius: var(--radius-inner);
     }
 
-    /* 5.4 并排分段按钮组：外侧随外框同心，内部相邻侧收紧至 7px */
+
     .canvas-theme-mode button:first-child {
         border-radius: 12px var(--radius-inner) var(--radius-inner) 12px;
     }
@@ -3352,7 +3373,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-bottom-right-radius: 9px;
     }
 
-    /* 5.5 紧密多图缩略图网格、参数芯片、主题选项与多标签页内角收缩 */
+
     .history-thumb-grid .history-thumb-wrap {
         border-radius: var(--radius-inner);
     }
@@ -3373,18 +3394,18 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-bottom-left-radius: 14px;
         border-bottom-right-radius: 14px;
     }
-    /* 5.6 左上角标签栏：外框受 40~44px 高度钳制为半高胶囊超椭圆 (R_out = 20/21/22px)，
-       内部标签页、右侧图标按钮与拖动把手按超椭圆等距同心公式 R_in = R_out - 1.35 * inset 精确贴合外框 */
+
+
     #canvas-tabs-bar {
-        /* kaguya / bumblebee：height 42px (1px 透明边框 + 5px padding -> inset 6px, R_out 21px -> 12.9px) */
+
         --tabs-bar-inner-radius: calc(21px - 6px * 1.35);
     }
     html[data-canvas-theme="comic"] #canvas-tabs-bar {
-        /* comic：height 44px (2px 透明边框 + 5px padding -> inset 7px, R_out 22px -> 12.55px) */
+
         --tabs-bar-inner-radius: calc(22px - 7px * 1.35);
     }
     html[data-canvas-theme="coldgrid"] #canvas-tabs-bar {
-        /* coldgrid 日/夜：border: 0，height 40px (5px padding -> inset 5px, R_out 20px -> 13.25px) */
+
         --tabs-bar-inner-radius: calc(20px - 5px * 1.35);
     }
     #canvas-tabs-bar #canvas-tabs-list,
@@ -3394,7 +3415,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border-radius: var(--tabs-bar-inner-radius);
     }
 
-    /* 6. 全局固定悬浮栏、菜单与弹窗外框 0-blur 清晰描边（恒 1:1 比例不缩放） */
+
     #dock-bar,
     #canvas-tabs-bar,
     #status-bar,

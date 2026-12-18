@@ -1,0 +1,18 @@
+[
+  {
+    "version": "9.0",
+    "items": [
+      { "id": "desktop-agents", "kind": "新增", "area": "本地 Agent", "text": "Windows 桌面版可在设置中启用已安装并登录的 Codex、豆包或 WorkBuddy，直接在节点中对话、看图、反推提示词和生成图片。调用会使用对应服务的账号和额度。", "level": "featured" },
+      { "id": "lovart-drawing", "kind": "新增", "area": "Lovart 绘图", "text": "在本机 Codex 连接 Lovart 后，从绘图节点的模型列表进入 Lovart，按模型选择参数。生成使用 Lovart 积分，上传参考图前会提示。", "level": "featured" },
+      { "id": "lovart-original", "kind": "新增", "area": "预览与取图", "text": "从预览打开 Lovart 项目。已收到任务编号时，下载失败或停止等待后可在当前画布按原任务取回图片。" },
+      { "id": "desktop-update", "kind": "新增", "area": "程序更新", "text": "默认自动检查新版本。也可以打开设置中的“程序更新”，点击“检查更新”。下载校验完成后，可点“打开新版”切换，普通退出不会切换。", "level": "featured" },
+      { "id": "desktop-runtime", "kind": "优化", "area": "Windows 运行环境", "text": "轻量版需要 x64 的 .NET 10 桌面运行时和 WebView2。", "level": "required" },
+      { "id": "desktop-recovery", "kind": "新增", "area": "版本恢复", "text": "切换时若新版未能启动，会尝试重新打开原版本。可在设置中创建桌面快捷方式、清理闲置程序缓存。" },
+      { "id": "generation-queue", "kind": "优化", "area": "多画布生成", "text": "生成进度、取消和结果跟随发起任务的画布。切换标签后，原任务继续在原画布处理。" },
+      { "id": "model-picker", "kind": "优化", "area": "模型选择", "text": "选中 Lovart 模型后立即收起列表，在模型框内显示加载状态。加载失败时保留原模型，也可重新打开列表改选。" },
+      { "id": "grid", "kind": "优化", "area": "画布网格", "text": "自适应网格随画布平移和缩放调整疏密，仍可使用固定背景。" },
+      { "id": "history-reset", "kind": "优化", "area": "存储与备份", "text": "清除生成历史和恢复出厂设置分开操作。恢复出厂设置会退出本应用的 Google 登录，保留已保存的工程、原图和云端备份。" },
+      { "id": "archive-originals", "kind": "修复", "area": "工程保存", "text": "修复部分原图暂存失败时的保存提示，以及覆盖保存后悬停在“图1”等引用上看不到预览的问题。" }
+    ]
+  }
+]

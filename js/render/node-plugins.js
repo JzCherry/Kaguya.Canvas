@@ -1,5 +1,5 @@
-// 辉夜姬.Canvas - 独立节点插件渲染与事件注册中心 (node-plugins.js)
-// 收录 text / parallel / folder / image / sketch / compare / crop / imageProcessor / stitch / group 节点插件
+
+
 
 function buildTextNodeContent(node) {
     const ph = node.placeholder || '';
@@ -76,7 +76,6 @@ function buildParallelNodeContent(node) {
 }
 
 let folderNodeThumbObserver = null;
-const folderNodeThumbLoading = new Set();
 
 function ensureFolderNodeThumbObserver() {
     if (folderNodeThumbObserver || typeof IntersectionObserver !== 'function') return folderNodeThumbObserver;
@@ -110,26 +109,20 @@ async function loadFolderNodeThumbForItem(item) {
     if (!item || item.dataset.thumbLoading === 'true') return;
     const nodeId = item.dataset.nodeid || '';
     const index = Number(item.dataset.index);
-    const node = state.nodes.find(n => n.id === nodeId);
+    const owner = CanvasDocument.active;
+    const node = owner?.findNode(nodeId);
     if (!node || node.type !== 'folder') return;
     
-    const refs = typeof getFolderNodeImageRefs === 'function' ? getFolderNodeImageRefs(node) : [];
-    const ref = refs[index];
+    const ref = getFolderImageRef(node, index);
     if (!ref || typeof loadFolderReferenceThumbnail !== 'function') return;
 
-    const identity = typeof getReferenceImageIdentity === 'function'
-        ? getReferenceImageIdentity(ref)
-        : `${ref.folderNodeId || ''}:${ref.relativePath || ref.path || ref.name || ''}`;
-    const loadingKey = `folder-node-thumb:${nodeId}:${index}:${identity}`;
-    if (folderNodeThumbLoading.has(loadingKey)) return;
-    folderNodeThumbLoading.add(loadingKey);
     item.dataset.thumbLoading = 'true';
     item.classList.add('ref-img-loading');
     window.updateCanvasStatus?.();
 
     try {
         const thumb = await loadFolderReferenceThumbnail(ref, 180);
-        if (!thumb || !item.isConnected) return;
+        if (!thumb || !item.isConnected || !owner.isCurrent(node) || node.folderImages?.[index] !== ref[folderPreviewEntry]) return;
         const placeholder = item.querySelector('.folder-preview-item-pending');
         if (placeholder) {
             placeholder.outerHTML = `<img src="${escapeHtml(thumb)}" draggable="false" />`;
@@ -137,7 +130,6 @@ async function loadFolderNodeThumbForItem(item) {
     } catch (e) {
         item.classList.add('ref-img-load-failed');
     } finally {
-        folderNodeThumbLoading.delete(loadingKey);
         item.dataset.thumbLoading = 'false';
         item.classList.remove('ref-img-loading');
         window.updateCanvasStatus?.();
@@ -152,7 +144,7 @@ function buildFolderNodeContent(node) {
     
     let previewHtml = '';
     if (images.length > 0) {
-        const isCollapsed = node.folderCollapsed !== false; // default to true
+        const isCollapsed = node.folderCollapsed !== false;
         previewHtml = `<div class="folder-preview-panel">`;
         if (isCollapsed) {
             const firstRef = images[0];
@@ -178,7 +170,7 @@ function buildFolderNodeContent(node) {
                     </div>
                 `;
             });
-            // Append collapse trigger
+
             previewHtml += `
                 <div class="folder-preview-item folder-preview-collapse-trigger" data-nodeid="${escapeHtml(node.id)}" title="收起文件夹预览">
                     <div class="ref-collapse-placeholder" style="width:100%; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center;">
@@ -403,7 +395,7 @@ function buildImageProcessorNodeContent(node) {
     const lockRatio = node.processorLockRatio !== false;
     const formatBytes = bytes => typeof formatImageProcessorBytes === 'function' ? formatImageProcessorBytes(bytes) : `${bytes} B`;
 
-    // 选中的图片 ID 集合
+
     const allIds = sourceInfos.map(s => s.id || s.node?.id).filter(Boolean);
     const selectedIds = Array.isArray(node.processorSelectedIds) ? node.processorSelectedIds : allIds;
     const isSelected = sid => selectedIds.includes(sid);
@@ -413,12 +405,12 @@ function buildImageProcessorNodeContent(node) {
         .filter(s => isSelected(s.id || s.node?.id))
         .reduce((sum, s) => sum + (Number(s.sourceBytes) || 0), 0);
 
-    // 格式切换按钮
+
     const formatButtons = Object.keys(formats).map(key => `
         <button class="processor-format-btn ${formatValue === key ? 'active' : ''}" type="button" data-processor-format="${escapeHtml(key)}">${escapeHtml(formats[key].label || key)}</button>
     `).join('');
 
-    // 构建表格行
+
     let rowsHtml = '';
     if (sourceInfos.length === 0) {
         rowsHtml = `
@@ -486,7 +478,7 @@ function buildImageProcessorNodeContent(node) {
 
     return `
         <div class="image-processor-card image-compressor-card">
-            <!-- 顶部标题栏 -->
+
             <div class="processor-top-bar">
                 <div class="processor-top-left">
                     <span class="processor-title-text">图片压缩</span>
@@ -505,17 +497,17 @@ function buildImageProcessorNodeContent(node) {
                 </div>
             </div>
 
-            <!-- 顶部微光流体进度条 -->
+
             <div class="processor-progress-track ${isBusy ? 'active' : ''}">
                 <div class="processor-progress-bar" style="width: ${progressPercent}%;"></div>
             </div>
 
-            <!-- 主区域左右分栏 -->
+
             <div class="processor-main-split">
-                <!-- 左侧：表格和底部操作栏（约 68%） -->
+
                 <div class="processor-left-col">
                     <div class="processor-table-container">
-                        <!-- 表头 -->
+
                         <div class="processor-table-head">
                             <div class="processor-th processor-col-check">
                                 <input type="checkbox" class="processor-select-all-checkbox" ${allChecked ? 'checked' : ''} ${isBusy ? 'disabled' : ''} title="全选 / 取消全选">
@@ -528,13 +520,13 @@ function buildImageProcessorNodeContent(node) {
                             <div class="processor-th processor-col-ratio"><span class="processor-th-chip">下降比</span></div>
                         </div>
 
-                        <!-- 表格内容 -->
+
                         <div class="processor-table-body custom-scrollbar">
                             ${rowsHtml}
                         </div>
                     </div>
 
-                    <!-- 左侧底部操作栏 -->
+
                     <div class="processor-bottom-bar">
                         <div class="processor-bottom-left">
                             <button type="button" class="processor-toggle-all-btn qk-btn-secondary" ${isBusy ? 'disabled' : ''}>${allChecked ? '取消全选' : '全选'}</button>
@@ -549,10 +541,10 @@ function buildImageProcessorNodeContent(node) {
                     </div>
                 </div>
 
-                <!-- 右侧：设置控制面板（约 32%） -->
+
                 <div class="processor-right-col">
                     <div class="processor-panel-inner">
-                        <!-- 压缩方式 -->
+
                         <div class="processor-setting-group">
                             <div class="processor-group-label"><span class="processor-label-chip">压缩方式</span></div>
                             <div class="processor-radios">
@@ -578,7 +570,7 @@ function buildImageProcessorNodeContent(node) {
                                 </label>
                             </div>
 
-                            <!-- 目标体积数值与单位输入 -->
+
                             <div class="processor-target-row ${mode === 'target' ? '' : 'disabled'}">
                                 <div class="processor-target-val-box">
                                     <span class="processor-sub-label">目标体积</span>
@@ -594,7 +586,7 @@ function buildImageProcessorNodeContent(node) {
                             </div>
                         </div>
 
-                        <!-- 分辨率控制 -->
+
                         <div class="processor-setting-group">
                             <div class="processor-group-label">
                                 <span class="processor-label-text">当前图片分辨率（单位：像素）</span>
@@ -611,7 +603,7 @@ function buildImageProcessorNodeContent(node) {
                             </label>
                         </div>
 
-                        <!-- 格式转换（融合画布现有功能） -->
+
                         <div class="processor-setting-group">
                             <div class="processor-group-label"><span class="processor-label-text">格式转换</span></div>
                             <div class="processor-format-grid">
@@ -676,6 +668,37 @@ function buildGroupNodeContent(node) {
     `;
 }
 
+const pendingImageChoices = new WeakMap();
+
+async function loadChosenImage(node, file) {
+    const owner = CanvasDocument.active;
+    if (!owner.owns(node)) return;
+    const request = {};
+    const current = () => pendingImageChoices.get(node) === request && canvasTabs.isOpen(owner) &&
+        owner.owns(node) && !node.content && !node.fullImage && !node.imageRef;
+    pendingImageChoices.set(node, request);
+    try {
+        const source = await prepareImageFileForCanvas(file, null, { resources: owner.imageResources, title: file.name, sourceKind: 'manual', assertActive() {
+            if (!current()) throw new DOMException('图片目标已变更', 'AbortError');
+        } });
+        const prepared = {};
+        await setupImageNodeFromSource(prepared, source.src, source.displaySrc, source);
+        if (!current()) return;
+        Object.assign(node, prepared, { title: file.name || '图片' });
+        canvasTabs.recordChange(owner, { changedNodeIds: [node.id], label: '选择图片' });
+    } catch (error) {
+        if (current() && error.name !== 'AbortError') showToast('图片读取失败');
+        return;
+    } finally {
+        if (pendingImageChoices.get(node) === request) pendingImageChoices.delete(node);
+    }
+    if (owner === CanvasDocument.active) {
+        markNodeDirty(node.id);
+        renderNodes();
+        renderEdges();
+    }
+}
+
 function bindPluginNodeSpecificEvents(el, node) {
     if (!el || !node) return;
     if (node.type === 'folder') {
@@ -699,22 +722,19 @@ function bindPluginNodeSpecificEvents(el, node) {
             refreshBtn.addEventListener('mousedown', e => e.stopPropagation());
             refreshBtn.addEventListener('click', async e => {
                 e.stopPropagation();
-                await refreshFolderNodeImages(node);
-                recordHistory();
+                await refreshFolderNodeImages(node, { recordHistory: true });
             });
         }
         if (subfoldersInput) {
             subfoldersInput.addEventListener('mousedown', e => e.stopPropagation());
             subfoldersInput.addEventListener('change', async e => {
-                node.includeSubfolders = !!e.target.checked;
-                node.orderedRefImages = null;
-                if (node.folderPath || window.folderNodeDirectoryHandles?.get(node.id)) {
-                    await refreshFolderNodeImages(node);
-                }
-                recordHistory();
-                markNodeDirty(node.id);
-                renderNodes();
-                renderEdges();
+                const owner = CanvasDocument.active;
+                if (!owner.owns(node) || node.includeSubfolders === !!e.target.checked) return;
+                changeFolderScope(node, !!e.target.checked);
+                const historyGroup = {};
+                canvasTabs.recordChange(owner, { historyGroup, changedNodeIds: [node.id] });
+                if (node.folderPath) await refreshFolderNodeImages(node, { recordHistory: true, historyGroup });
+                else renderFolderListing(node);
             });
         }
         if (pathInput) {
@@ -730,19 +750,8 @@ function bindPluginNodeSpecificEvents(el, node) {
             pathInput.addEventListener('change', async e => {
                 const newPath = e.target.value.trim();
                 if (newPath !== node.folderPath) {
-                    node.folderPath = newPath;
-                    if (newPath) {
-                        window.lastSelectedFolderPath = newPath;
-                    }
-                    delete node.folderManualSize;
-                    await refreshFolderNodeImages(node);
-                    if (typeof syncAllNodeOrderedReferenceImages === 'function') {
-                        syncAllNodeOrderedReferenceImages();
-                    }
-                    markNodeDirty(node.id);
-                    renderNodes();
-                    renderEdges();
-                    recordHistory();
+                    await selectFolderForNode(node.id, newPath);
+                    pathInput.value = node.folderPath || '';
                 }
             });
         }
@@ -760,17 +769,19 @@ function bindPluginNodeSpecificEvents(el, node) {
                     delete node.folderManualSize;
                     delete node.userManualSize;
                     markNodeDirty(node.id);
-                    renderNodes();
-                    recordHistory();
+                    commitCanvasEdit();
                 });
                 return;
             }
 
+            const currentPreview = (owner, view, index, ref) => owner.viewToken === view &&
+                owner.isCurrent(node) && node.folderImages?.[index] === ref[folderPreviewEntry];
             let previewTimer = null;
             item.addEventListener('mouseenter', (e) => {
                 const idx = parseInt(item.dataset.index);
-                const refs = typeof getFolderNodeImageRefs === 'function' ? getFolderNodeImageRefs(node) : [];
-                const refItem = refs[idx];
+                const owner = CanvasDocument.active;
+                const view = owner.viewToken;
+                const refItem = getFolderImageRef(node, idx);
                 if (!refItem) return;
                 
                 const imgSrc = getReferenceCanvasDisplayUrl(refItem);
@@ -778,6 +789,7 @@ function bindPluginNodeSpecificEvents(el, node) {
                 if (!largeUrl) return;
 
                 previewTimer = setTimeout(() => {
+                    if (!item.isConnected || !currentPreview(owner, view, idx, refItem)) return;
                     if (typeof showThumbnailLargePreview === 'function') {
                         showThumbnailLargePreview(largeUrl, e.clientX, e.clientY);
                     }
@@ -809,20 +821,20 @@ function bindPluginNodeSpecificEvents(el, node) {
             item.addEventListener('click', e => {
                 e.stopPropagation();
                 if (item.classList.contains('folder-preview-collapsed')) {
-                    node.folderCollapsed = false; // toggle expand
+                    node.folderCollapsed = false;
                     delete node.folderManualSize;
                     delete node.userManualSize;
                     markNodeDirty(node.id);
-                    renderNodes();
-                    recordHistory();
+                    commitCanvasEdit();
                 }
             });
 
             item.addEventListener('dblclick', async e => {
                 e.stopPropagation();
                 const idx = parseInt(item.dataset.index);
-                const refs = typeof getFolderNodeImageRefs === 'function' ? getFolderNodeImageRefs(node) : [];
-                const refItem = refs[idx];
+                const owner = CanvasDocument.active;
+                const view = owner.viewToken;
+                const refItem = getFolderImageRef(node, idx);
                 if (refItem) {
                     try {
                         let originalUrl = refItem.url || '';
@@ -831,6 +843,7 @@ function bindPluginNodeSpecificEvents(el, node) {
                                 originalUrl = await readFolderImageAsDataUrl(refItem);
                             }
                         }
+                        if (!currentPreview(owner, view, idx, refItem)) return;
                         const finalUrl = originalUrl || refItem.url || getReferenceCanvasDisplayUrl(refItem);
                         if (finalUrl && typeof openLightboxSingle === 'function') {
                             openLightboxSingle(finalUrl, {
@@ -841,7 +854,7 @@ function bindPluginNodeSpecificEvents(el, node) {
                             });
                         }
                     } catch (err) {
-                        if (typeof showToast === 'function') {
+                        if (currentPreview(owner, view, idx, refItem) && typeof showToast === 'function') {
                             showToast('无法加载原图：' + (err.message || err));
                         }
                     }
@@ -921,14 +934,7 @@ function bindPluginNodeSpecificEvents(el, node) {
             if (fileInput) {
                 fileInput.addEventListener('change', (e) => {
                     const file = e.target.files[0];
-                    if (file) {
-                        node.title = file.name || '图片';
-                        prepareImageFileForCanvas(file, null, { title: node.title, sourceKind: 'manual' }).then(source => setupImageNodeFromSource(node, source.src, source.displaySrc, source)).then(() => {
-                            markNodeDirty(node.id);
-                            renderNodes(); renderEdges();
-                            recordHistory();
-                        }).catch(() => showToast('图片读取失败'));
-                    }
+                    if (file) loadChosenImage(node, file);
                 });
             }
         }
@@ -986,8 +992,12 @@ window.buildCropNodeContent = buildCropNodeContent;
 window.buildImageProcessorNodeContent = buildImageProcessorNodeContent;
 window.buildStitchNodeContent = buildStitchNodeContent;
 
-// === 节点插件化注册表统一注册 ===
+
 if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
+    window.NodeRegistry.register('group', { title: '分组', renderContent: node => buildGroupNodeContent(node) });
+    window.NodeRegistry.register('ai', { title: '绘图', renderContent: (node, view) => buildAINodeContent(node, view.refPanelHtml) });
+    window.NodeRegistry.register('chat', { title: '聊天', renderContent: (node, view) => buildChatNodeContent(node, view.refPanelHtml) });
+    window.NodeRegistry.register('preview', { title: '预览', renderContent: node => buildPreviewNodeContent(node) });
     window.NodeRegistry.register('text', {
         type: 'text',
         title: '文本便签',
@@ -1032,7 +1042,7 @@ if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
             if (typeof bindImageProcessorNode === 'function') bindImageProcessorNode(el, node);
         }
     });
-    // 1. 对比节点插件
+
     window.NodeRegistry.register('compare', {
         type: 'compare',
         title: '对比',
@@ -1078,7 +1088,7 @@ if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
         }
     });
 
-    // 2. 拼回节点插件
+
     window.NodeRegistry.register('stitch', {
         type: 'stitch',
         title: '拼回',

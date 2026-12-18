@@ -37,7 +37,7 @@ function updateCanvasSpacePanState(isPressed, target) {
 }
 window.updateCanvasSpacePanState = updateCanvasSpacePanState;
 
-function stepPreviewNodeFocusPage(node, direction) {
+function stepPreviewNodeFocusPage(node, direction, batch) {
     if (!node || node.type !== 'preview' || node.previewMode !== 'focus') return false;
     const imageItems = typeof getPreviewImageItems === 'function' ? getPreviewImageItems(node) : [];
     if (imageItems.length <= 1) return false;
@@ -51,9 +51,9 @@ function stepPreviewNodeFocusPage(node, direction) {
     if (nextPos >= imageItems.length) nextPos = 0;
     const nextItem = imageItems[nextPos];
     if (nextItem) {
-        node.activePreviewIndex = nextItem.index;
-        if (typeof fitPreviewNodeToContent === 'function') fitPreviewNodeToContent(node);
-        if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
+        const item = { node, index: nextItem.index };
+        if (!batch) return selectPreviewOutputs([item]);
+        batch.push(item);
         return true;
     }
     return false;
@@ -66,7 +66,7 @@ window.addEventListener('keydown', (e) => {
     const isShortcutCaptureInput = e.target.closest && e.target.closest('.shortcut-key-input');
     if (isShortcutCaptureInput) return;
 
-    // 检查焦点是否在可编辑文本框内
+
     const isInputTarget = !!(e.target.closest && (
         e.target.closest('.node-content-text') ||
         e.target.closest('.node-ai-prompt') ||
@@ -78,13 +78,13 @@ window.addEventListener('keydown', (e) => {
         e.target.tagName === 'SELECT'
     ));
 
-    // 仅在非输入框内操作时，才记录全局按键状态与更新按键指示器，杜绝打字期间频繁操作 DOM
+
     if (!isInputTarget) {
         if (!pressedKeys.has(e.key)) { pressedKeys.add(e.key); updateKeyIndicator(); }
         if (typeof updatePreviewRegenerateHotkeyState === 'function') updatePreviewRegenerateHotkeyState();
     }
 
-    // 过滤输入法合成态（IME Composition），输入法打字选词时绝不视为实体空格或触发拦截
+
     const isIME = e.isComposing || e.keyCode === 229;
     if ((e.code === 'Space' || e.key === ' ') && !isIME) {
         if (!isInputTarget && !isCanvasTextInputActive(e.target)) {
@@ -93,7 +93,7 @@ window.addEventListener('keydown', (e) => {
         }
     }
 
-    // 如果焦点在输入框内，不触发快捷键（Ctrl+S / Ctrl+Shift+S 始终放行触发画布保存）
+
     let shouldIgnore = isInputTarget;
     if (shouldIgnore) {
         const isCtrl = e.ctrlKey || e.metaKey;
@@ -101,7 +101,7 @@ window.addEventListener('keydown', (e) => {
         if (isCtrl && key === 's') {
             shouldIgnore = false;
         } else {
-            // 特殊处理：如果是绘图节点的提示词焦点区域，允许非编辑性快捷键（如 F 功能键，或非 A/C/V/X/Z/Y/1-9 的 Ctrl/Alt 组合键）通过
+
             const isDrawingNodePrompt = e.target.closest && (e.target.closest('.node-ai-prompt') || e.target.closest('.rich-ref-editor')) && (e.target.closest('.node-type-ai') || e.target.closest('.node'));
             if (isDrawingNodePrompt) {
                 const isAlt = e.altKey;
@@ -125,7 +125,7 @@ window.addEventListener('keydown', (e) => {
         }
     }
 
-    // === 选中预览节点且在大图模式下，支持左右方向键与前进/后退翻页切换图 ===
+
     const isFocusPrevKey = e.key === 'ArrowLeft' || 
         e.key === 'BrowserBack' || 
         (e.altKey && e.key === 'ArrowLeft') || 
@@ -148,16 +148,9 @@ window.addEventListener('keydown', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 const direction = isFocusPrevKey ? -1 : 1;
-                let hasChanged = false;
-                selectedPreviewNodes.forEach(node => {
-                    if (stepPreviewNodeFocusPage(node, direction)) {
-                        hasChanged = true;
-                    }
-                });
-                if (hasChanged) {
-                    if (typeof renderNodes === 'function') renderNodes();
-                    if (typeof renderEdges === 'function') renderEdges();
-                }
+                const batch = [];
+                selectedPreviewNodes.forEach(node => stepPreviewNodeFocusPage(node, direction, batch));
+                selectPreviewOutputs(batch);
                 return;
             }
         }
@@ -178,15 +171,17 @@ window.addEventListener('keydown', (e) => {
         }
     }
     if ((e.key === 'Control' || e.key === 'Meta' || e.key === 'Shift') && typeof refreshCanvasEdgeInteractionState === 'function') {
-        setTimeout(() => refreshCanvasEdgeInteractionState(), 0);
+
+        if (state.keys.ctrl && state.keys.shift) refreshCanvasEdgeInteractionState();
+        else setTimeout(() => refreshCanvasEdgeInteractionState(), 0);
     }
     
-    // === Undo & Redo ===
+
     if (isCtrl && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
     if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); redo(); return; }
     if (isCtrl && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
 
-    // === F5 刷新缩略图 ===
+
     if (e.key === 'F5') {
         e.preventDefault();
         markAllNodesDirty();
@@ -197,13 +192,13 @@ window.addEventListener('keydown', (e) => {
 
     if (typeof handleConfiguredShortcut === 'function' && handleConfiguredShortcut(e)) return;
 
-    // === 粘贴快捷键监听 ===
+
     if (isCtrl && e.key.toLowerCase() === 'v') {
         if (e.target.closest('.node-content-text, .node-ai-prompt, .rich-ref-editor') || e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
             return;
         }
-        // 允许原生 paste 事件自然派发，由 drag-paste.js 统一智能识别剪贴板内容（外部图片/便签文本/结构化节点包）
-        // 绝不在此处无条件 preventDefault，确保系统剪贴板中的外部图片/截图能正常触发原生 paste 导入
+
+
         window.__lastCtrlVKeyDownTime = Date.now();
     }
 
@@ -268,13 +263,8 @@ function pasteDirectNodesAtCursor(options = {}) {
 
     const { newNodes, newEdges } = cloneNodesAndEdges(state.clipboard.nodes, offsetX, offsetY);
     if (newNodes.length > 0) {
-        state.nodes.push(...newNodes);
-        state.edges.push(...newEdges);
-        state.selectedNodes.clear();
-        newNodes.forEach(n => state.selectedNodes.add(n.id));
-        renderNodes();
-        renderEdges();
-        recordHistory();
+        insertCanvasGraph(newNodes, newEdges, { selection: newNodes.map(n => n.id) });
+        commitCanvasEdit({}, { edges: true });
         updateAlignPanelVisibility();
         showToast('模块粘贴成功');
         return true;
@@ -287,7 +277,7 @@ function deleteSelectedCanvasNodes() {
     if (!state.selectedNodes || state.selectedNodes.size === 0) return false;
 
     const toDelete = new Set(state.selectedNodes);
-    // 联动删除组内子节点
+
     state.selectedNodes.forEach(id => {
         const node = state.nodes.find(n => n.id === id);
         if (node && node.type === 'group') {
@@ -299,68 +289,29 @@ function deleteSelectedCanvasNodes() {
         }
     });
 
-    // 联动删除由于子节点全被删除而导致的空组
-    const remainingGroups = state.nodes.filter(n => n.type === 'group' && !toDelete.has(n.id));
-    remainingGroups.forEach(g => {
-        const remainingChildren = state.nodes.filter(n => n.groupId === g.id && !toDelete.has(n.id));
-        if (remainingChildren.length === 0) {
-            toDelete.add(g.id);
-        }
-    });
 
-    // 记录被移除的边与将被删除节点，用于刷新下游参考图与调用插件 destroy 生命周期
-    const removedEdges = state.edges.filter(edge => toDelete.has(edge.source) || toDelete.has(edge.target));
-    const deletedNodesList = state.nodes.filter(node => toDelete.has(node.id));
-    if (window.NodeRegistry && typeof window.NodeRegistry.safeDestroy === 'function') {
-        deletedNodesList.forEach(deletedNode => {
-            window.NodeRegistry.safeDestroy(deletedNode);
-        });
+    const touchedGroups = new Set();
+    const retainedGroups = new Set();
+    for (const node of state.nodes) {
+        if (node.groupId) (toDelete.has(node.id) ? touchedGroups : retainedGroups).add(node.groupId);
+    }
+    const remainingGroups = state.nodes.filter(n => n.type === 'group' && touchedGroups.has(n.id) && !toDelete.has(n.id));
+    for (const group of remainingGroups) {
+        if (!retainedGroups.has(group.id)) toDelete.add(group.id);
     }
 
-    // 过滤连线和节点数据
-    state.edges = state.edges.filter(edge => !toDelete.has(edge.source) && !toDelete.has(edge.target));
-    state.nodes = state.nodes.filter(node => !toDelete.has(node.id));
+    removeCanvasGraphNodes(state, toDelete);
 
-    // 刷新下游节点引用状态与脏标记
-    if (removedEdges.length > 0 && typeof refreshReferenceNodesAfterEdgesChanged === 'function') {
-        refreshReferenceNodesAfterEdgesChanged(removedEdges);
-    }
-    removedEdges.forEach(edge => {
-        if (!toDelete.has(edge.target) && typeof markNodeDirty === 'function') {
-            markNodeDirty(edge.target);
-        }
-    });
 
-    // 更新剩余非空组的包围盒
     remainingGroups.forEach(g => {
         if (!toDelete.has(g.id) && typeof updateGroupBounds === 'function') {
             updateGroupBounds(g.id);
         }
     });
 
-    // 彻底清理被删除节点的 DOM 元素、脏标记与观察器
-    toDelete.forEach(id => {
-        state.dirtyNodes?.delete(id);
-        const el = document.getElementById(id);
-        if (typeof window.disconnectNodeAutoSize === 'function') {
-            window.disconnectNodeAutoSize(el, id);
-        } else if (el) {
-            const obs = el.__nodeAutoSizeObservers || el._nodeAutoSizeObserver;
-            if (obs) {
-                obs.resizeObserver?.disconnect();
-                obs.mutationObserver?.disconnect();
-            }
-        }
-        if (el) {
-            el.remove();
-        }
-    });
 
     state.selectedNodes.clear();
-    renderNodes();
-    if (typeof updateAlignPanelVisibility === 'function') updateAlignPanelVisibility();
-    if (typeof renderEdges === 'function') renderEdges();
-    if (typeof recordHistory === 'function') recordHistory({ topologyChanged: true, label: '删除节点' });
+    commitCanvasEdit({ topologyChanged: true, label: '删除节点' }, { edges: true, align: true });
     showToast("已删除选中内容");
     return true;
 }
@@ -369,6 +320,7 @@ window.deleteSelectedCanvasNodes = deleteSelectedCanvasNodes;
 window.addEventListener('keyup', (e) => {
     pressedKeys.delete(e.key); updateKeyIndicator();
     if (typeof updatePreviewRegenerateHotkeyState === 'function') updatePreviewRegenerateHotkeyState();
+    if (e.key === 'Control' || e.key === 'Meta' || e.key === 'Shift') flushPendingScissorMove();
     if (e.key === 'Control' || e.key === 'Meta') state.keys.ctrl = false;
     if (e.key === 'Shift') {
         state.keys.shift = false;
@@ -450,7 +402,7 @@ function buildAlignItems(nodes, boundsList) {
     }).filter(item => item.node && item.bounds);
 }
 
-// 智能检测选中节点的几何排列意图（单列竖排 / 单行横排 / 多列网格）
+
 function detectNodeAlignmentIntent(items) {
     if (!items || items.length <= 1) return { intent: 'auto', columns: null };
 
@@ -474,15 +426,15 @@ function detectNodeAlignmentIntent(items) {
     const maxCxDiff = Math.max(...cxs) - Math.min(...cxs);
     const maxCyDiff = Math.max(...cys) - Math.min(...cys);
 
-    // 1. 单列竖排意图（Vertical Single Column Intent）
-    // 典型特征：所有节点的水平跨度极小（不超过单个节点平均宽度的1.6倍，或中心点横向偏差小），且纵向跨度显著
+
+
     const isNarrowColumn = totalW <= avgW * 1.6 || maxCxDiff <= avgW * 0.7;
     if (isNarrowColumn && (totalH >= avgH * 1.2 || maxCyDiff >= avgH * 0.75)) {
         return { intent: 'column', columns: 1 };
     }
 
-    // 2. 单行横排意图（Horizontal Single Row Intent）
-    // 典型特征：所有节点的垂直跨度极小（不超过单个节点平均高度的1.6倍，或中心点纵向偏差小），且横向跨度显著
+
+
     const isNarrowRow = totalH <= avgH * 1.6 || maxCyDiff <= avgH * 0.7;
     if (isNarrowRow && (totalW >= avgW * 1.2 || maxCxDiff >= avgW * 0.75)) {
         return { intent: 'row', columns: items.length };
@@ -491,7 +443,7 @@ function detectNodeAlignmentIntent(items) {
     return { intent: 'grid', columns: null };
 }
 
-// 传递性行聚类：严格按垂直重心聚类行，同时阻止水平重叠节点误并同行
+
 function clusterItemsIntoRows(items) {
     if (!items || items.length === 0) return [];
     const sorted = [...items].sort((a, b) =>
@@ -556,7 +508,7 @@ function clusterItemsIntoRows(items) {
     return rows.map(r => r.items);
 }
 
-// 传递性列聚类：严格按水平重心聚类列，同时阻止垂直重叠节点误并同列
+
 function clusterItemsIntoColumns(items) {
     if (!items || items.length === 0) return [];
     const sorted = [...items].sort((a, b) =>
@@ -621,7 +573,7 @@ function clusterItemsIntoColumns(items) {
     return cols.map(c => c.items);
 }
 
-// 保持相对结构与原有顺序的二维空间整理
+
 function tidySpatialItems(items, options = {}) {
     if (!items || items.length === 0) return { x: 0, y: 0, w: 0, h: 0 };
 
@@ -663,7 +615,7 @@ function tidySpatialItems(items, options = {}) {
     const sumOrigArea = items.reduce((s, it) => s + it.bounds.w * it.bounds.h, 0);
     const sumLayoutArea = items.reduce((s, it) => s + getLayoutW(it) * getLayoutH(it), 0);
 
-    // 严重堆叠兜底：当多个节点几乎叠在一起时才退回 1.25 紧凑网格铺开
+
     if (options.allowGridFallback !== false && items.length >= 4) {
         const cxs = items.map(it => it.bounds.cx);
         const cys = items.map(it => it.bounds.cy);
@@ -718,7 +670,7 @@ function tidySpatialItems(items, options = {}) {
         });
         candidates.push({ kind: 'single-col', pos, totalW: maxW, totalH: Math.max(0, currY - gap), bonus: 0 });
     } else {
-        // 候选 1：共享列槽矩阵（对齐各行对应列，适合 4x2、2x4、上3下2 等网格阵列）
+
         if (rowGroups.some(r => r.length > 1)) {
             const cols = Math.max(...rowGroups.map(r => r.length));
             const colWidths = Array(cols).fill(0);
@@ -779,7 +731,7 @@ function tidySpatialItems(items, options = {}) {
             });
         }
 
-        // 候选 2：自由行排（每行独立等距排布，保留行内顺序与整体左对齐/居中特征）
+
         {
             const rowMetas = rowGroups.map(row => {
                 const rowW = row.reduce((s, it) => s + getLayoutW(it), 0) + gap * Math.max(0, row.length - 1);
@@ -815,7 +767,7 @@ function tidySpatialItems(items, options = {}) {
             });
         }
 
-        // 候选 3：自由列排（每列独立等距排布，保留左大右小/多列不等高等列式结构）
+
         {
             const colMetas = colGroups.map(col => {
                 const colH = col.reduce((s, it) => s + getLayoutH(it), 0) + gap * Math.max(0, col.length - 1);
@@ -892,21 +844,21 @@ function layoutItemsInGrid(items, options = {}) {
 
     let fixedCols = options.columns ? Math.max(1, Math.min(maxCols, options.columns)) : null;
 
-    // 自动意图识别
+
     if (!fixedCols && options.autoDetectIntent !== false) {
         const intentResult = detectNodeAlignmentIntent(items);
         if (intentResult.intent === 'column') {
             fixedCols = 1;
-            // 单列竖排严格按 Y 轴中心升序排序，保持从上到下自然顺序
+
             items.sort((a, b) => a.bounds.cy - b.bounds.cy || a.originalIndex - b.originalIndex);
         } else if (intentResult.intent === 'row') {
             fixedCols = items.length;
-            // 单行横排严格按 X 轴中心升序排序，保持从左到右自然顺序
+
             items.sort((a, b) => a.bounds.cx - b.bounds.cx || a.originalIndex - b.originalIndex);
         }
     }
 
-    // 二维网格模式下使用传递性行聚类排序，避免非传递比较器导致斜排/错落时顺序颠倒
+
     if (!fixedCols) {
         const ordered = clusterItemsIntoRows(items).flat();
         items.splice(0, items.length, ...ordered);
@@ -943,7 +895,7 @@ function layoutItemsInGrid(items, options = {}) {
         const emptyPenalty = (emptyCells / items.length) * 3.5;
         const perfectBonus = emptyCells === 0 ? -0.75 : 0;
         
-        // 最后一行孤立单节点重度惩罚（避免 5 个排成 4+1 或 7 个排成 4+3 极其突兀的漏空格）
+
         const lastRowNodes = items.length - cols * (rows - 1);
         const orphanPenalty = (lastRowNodes === 1 && cols > 1 && items.length > 2) ? 1.5 : 0;
 
@@ -1051,7 +1003,7 @@ function getGroupBoundsUsingMap(nodes, boundsMap) {
     return { x, y, w: right - x, h: bottom - y };
 }
 
-// 保序一维 VPSC 块合并去重叠：严格维持 layerNodes 既定顺序，仅在局部发生碰撞时向两侧居中展开
+
 function resolveOverlapsPreserveOrder(layerNodes, boundsMap, GAP_Y) {
     if (layerNodes.length <= 1) return;
 
@@ -1104,7 +1056,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
     const edges = componentEdges.filter(edge => ids.has(edge.source) && ids.has(edge.target));
     const componentNodesMap = new Map(componentNodes.map(n => [n.id, n]));
 
-    // 记录各节点整理前的初始中心 X/Y 与原始索引，用于保留原有上下顺序与列位置
+
     const initialCxMap = new Map();
     const initialCyMap = new Map();
     const originalIndexMap = new Map();
@@ -1119,7 +1071,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         originalIndexMap.set(node.id, idx);
     });
 
-    // 1. 基于 BFS + 入度的防环拓扑分层
+
     const inDegree = new Map(componentNodes.map(n => [n.id, 0]));
     const adj = new Map(componentNodes.map(n => [n.id, []]));
     const revAdj = new Map(componentNodes.map(n => [n.id, []]));
@@ -1172,7 +1124,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         }
     }
 
-    // 1.2 尊重用户原列位置的层级微调：仅在更靠右的合法层确实更贴近该节点原 X 坐标时才右移
+
     const layerXsAccum = new Map();
     componentNodes.forEach(node => {
         const d = depth.get(node.id) || 0;
@@ -1223,7 +1175,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         }
     });
 
-    // 按深度对节点进行分组
+
     const layers = new Map();
     componentNodes.forEach(node => {
         const d = depth.get(node.id) || 0;
@@ -1233,7 +1185,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
 
     const orderedLayerIndices = Array.from(layers.keys()).sort((a, b) => a - b);
 
-    // 2. 同层严格保序：优先按用户原始 Y 中心排序，仅当原位置几乎重合 (<15px) 时按相邻拓扑重心打破平手
+
     const getNeighborInitialCy = (nodeId, fallback) => {
         const parents = revAdj.get(nodeId) || [];
         if (parents.length > 0) {
@@ -1264,7 +1216,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         });
     });
 
-    // 3. 初始坐标估计与保序重叠消除
+
     const GAP_X = 80;
     const GAP_Y = 40;
 
@@ -1273,7 +1225,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         return Math.max(...list.map(node => (boundsMap.get(node.id) || { w: Number(node.width) || 200 }).w));
     });
 
-    // 3.1 X 坐标按层居中排布
+
     let currentX = 0;
     orderedLayerIndices.forEach((idx, i) => {
         const list = layers.get(idx);
@@ -1291,7 +1243,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         return y + b.h / 2;
     };
 
-    // 3.2 正向 Y 坐标估计（从左到右，有父节点时对齐父重心，无父节点时保留原始垂直位置）
+
     orderedLayerIndices.forEach(idx => {
         const list = layers.get(idx);
         list.forEach(node => {
@@ -1307,7 +1259,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         resolveOverlapsPreserveOrder(list, boundsMap, GAP_Y);
     });
 
-    // 3.3 反向微调 Y 坐标（从右往左，对齐子重心并保持既有上下顺序）
+
     for (let i = orderedLayerIndices.length - 2; i >= 0; i--) {
         const idx = orderedLayerIndices[i];
         const list = layers.get(idx);
@@ -1322,7 +1274,7 @@ function layoutLinkedComponent(componentNodes, componentEdges, boundsMap) {
         resolveOverlapsPreserveOrder(list, boundsMap, GAP_Y);
     }
 
-    // 3.4 末端叶子层轻量补对齐：确保下游无子节点的输出节点对齐已更新后的父重心
+
     for (let i = 1; i < orderedLayerIndices.length; i++) {
         const idx = orderedLayerIndices[i];
         const list = layers.get(idx);
@@ -1370,7 +1322,7 @@ function segmentIntersectsRect(x1, y1, x2, y2, rect) {
 function clusterIsolatedNodes(nodes, boundsMap, linkedOriginalBounds = []) {
     if (nodes.length === 0) return [];
 
-    // 纯孤立节点选区：直接作为一个整体交由空间保结构引擎整理
+
     if (!linkedOriginalBounds || linkedOriginalBounds.length === 0) {
         return [{
             nodes: [...nodes],
@@ -1396,7 +1348,7 @@ function clusterIsolatedNodes(nodes, boundsMap, linkedOriginalBounds = []) {
     const avgSize = items.reduce((s, it) => s + (it.w + it.h) / 2, 0) / items.length;
     const threshold = Math.max(200, Math.min(480, avgSize * 1.15));
 
-    // 单链接聚类：距离贴近且中间不被任何连线工作流包围盒阻隔的散点才聚为一簇
+
     const visited = new Array(items.length).fill(false);
     const clusters = [];
 
@@ -1441,7 +1393,7 @@ function smartArrangeNodes(nodes, boundsList) {
     const selectedIds = new Set(nodes.map(node => node.id));
     const selectedGroupIds = new Set(nodes.filter(n => n.type === 'group').map(n => n.id));
     
-    // 记录所有 Group 及子节点在整理前的初始绝对坐标
+
     const initialGroupPositions = new Map();
     const initialChildPositions = new Map();
     state.nodes.forEach(node => {
@@ -1453,7 +1405,7 @@ function smartArrangeNodes(nodes, boundsList) {
         }
     });
 
-    // 1. 过滤掉被选中的 Group 下属的子节点，避免它们被打散拽出 Group 容器
+
     const layoutNodes = nodes.filter(node => !node.groupId || !selectedGroupIds.has(node.groupId));
     const boundsMap = new Map();
     layoutNodes.forEach(node => {
@@ -1462,7 +1414,7 @@ function smartArrangeNodes(nodes, boundsList) {
         boundsMap.set(node.id, b || getNodeBounds(node.id));
     });
 
-    // 2. 映射子节点连接到其父 Group，使 Group 能整体参与外部拓扑排列
+
     const nodeToLayoutId = new Map();
     nodes.forEach(node => {
         if (node.groupId && selectedGroupIds.has(node.groupId)) {
@@ -1488,7 +1440,7 @@ function smartArrangeNodes(nodes, boundsList) {
         }
     });
 
-    // 3. 计算有连接的连通分量
+
     const linkedIdsSet = new Set();
     layoutEdges.forEach(edge => {
         linkedIdsSet.add(edge.source);
@@ -1512,7 +1464,7 @@ function smartArrangeNodes(nodes, boundsList) {
         return { x: minX, y: minY, w, h, right: maxX, bottom: maxY, cx: minX + w / 2, cy: minY + h / 2 };
     };
 
-    // 对每个弱连通分量进行拓扑布局
+
     getSelectedConnectedComponents(Array.from(linkedIdsSet), layoutEdges).forEach(componentIds => {
         const componentNodes = componentIds.map(id => layoutNodes.find(node => node.id === id)).filter(Boolean);
         const origRect = computeOriginalBounds(componentNodes);
@@ -1521,7 +1473,7 @@ function smartArrangeNodes(nodes, boundsList) {
         groups.push({ nodes: componentNodes, bounds, originalBounds: origRect, kind: 'linked' });
     });
 
-    // 4. 对孤立节点进行空间邻近聚类与保结构二维整理
+
     const isolatedNodes = layoutNodes.filter(node => !linkedIdsSet.has(node.id));
     const isolatedClusters = clusterIsolatedNodes(isolatedNodes, boundsMap, linkedOriginalBounds);
 
@@ -1541,7 +1493,7 @@ function smartArrangeNodes(nodes, boundsList) {
 
     if (groups.length === 0) return;
 
-    // 5. 大组相对位置保持排布：基于各组整理前的原空间结构，按整理后真实尺寸规整铺开
+
     if (groups.length === 1) {
         const onlyGroup = groups[0];
         const shiftDx = originX - onlyGroup.bounds.x;
@@ -1575,7 +1527,7 @@ function smartArrangeNodes(nodes, boundsList) {
         });
     }
 
-    // 7. 统一结算所有受影响编组（Group）内子节点的相对坐标，防止子节点错位与飞散
+
     selectedGroupIds.forEach(gid => {
         const groupNode = state.nodes.find(n => n.id === gid);
         const origPos = initialGroupPositions.get(gid);
@@ -1594,7 +1546,7 @@ function smartArrangeNodes(nodes, boundsList) {
     });
 }
 
-// === 节点对齐/整理平滑补间动画控制器 ===
+
 let _alignAnimationRAF = null;
 let _alignAnimationFinalizer = null;
 
@@ -1619,14 +1571,14 @@ function runAlignAction(action, options = {}) {
     const nodes = selectedIds.map(id => state.nodes.find(n => n.id === id)).filter(Boolean);
     if (nodes.length < 2) return;
 
-    // 1. 批量获取选中节点尺寸与边界
+
     const boundsList = selectedIds.map(id => getNodeBounds(id));
     const minX = Math.min(...boundsList.map(b => b.x));
     const maxX = Math.max(...boundsList.map(b => b.right));
     const minY = Math.min(...boundsList.map(b => b.y));
     const maxY = Math.max(...boundsList.map(b => b.bottom));
 
-    // 2. 记录所有受影响节点（选中节点、编组节点及编组内子节点）在对齐前的初始绝对坐标与尺寸
+
     const initialPositions = new Map();
     const collectNodePos = (n) => {
         if (!n || initialPositions.has(n.id)) return;
@@ -1651,7 +1603,7 @@ function runAlignAction(action, options = {}) {
         }
     });
 
-    // 3. 执行对齐算法（计算最终目标坐标）
+
     switch(action) {
         case 'left': nodes.forEach((n, i) => n.x = minX); break;
         case 'right': nodes.forEach((n, i) => n.x = maxX - boundsList[i].w); break;
@@ -1681,7 +1633,7 @@ function runAlignAction(action, options = {}) {
         }
     }
 
-    // 非 smart 对齐仅移动了编组外壳坐标，需要同步平移组内子节点，避免随后 updateGroupBounds 把编组拉回原位
+
     if (action !== 'smart') {
         nodes.forEach(n => {
             if (n.type !== 'group') return;
@@ -1700,7 +1652,7 @@ function runAlignAction(action, options = {}) {
         });
     }
 
-    // 重新更新所有受影响的编组边框数据与最终尺寸
+
     const affectedGroupIds = new Set();
     nodes.forEach(n => {
         if (n.type === 'group') affectedGroupIds.add(n.id);
@@ -1710,7 +1662,7 @@ function runAlignAction(action, options = {}) {
         if (typeof updateGroupBounds === 'function') updateGroupBounds(gid);
     });
 
-    // 4. 收集真正产生位移或尺寸变化的补间目标
+
     const tweenItems = [];
     initialPositions.forEach((start, id) => {
         const node = state.nodes.find(n => n.id === id);
@@ -1742,11 +1694,10 @@ function runAlignAction(action, options = {}) {
         }
     });
 
+
+    commitCanvasEdit({}, { nodes: false });
     if (alignPanel) alignPanel.style.display = 'none';
     showToast(action === 'array' ? "阵列对齐成功" : (action === 'smart' ? "智能整理成功" : "对齐成功"));
-
-    // 坐标已立即生效，立刻提交历史快照，避免补间动画期间按 Ctrl+Z 导致撤销错位或覆盖历史栈
-    if (typeof recordHistory === 'function') recordHistory();
 
     const finalizeAlignLayout = () => {
         tweenItems.forEach(item => {
@@ -1763,7 +1714,7 @@ function runAlignAction(action, options = {}) {
         return;
     }
 
-    // 5. 启动轻量高性能 FLIP 补间位移动画 (~180ms，彻底消除 DOM 重建阻塞)
+
     const DURATION = 180;
     const startTime = performance.now();
     const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
@@ -1821,19 +1772,19 @@ alignPanel.addEventListener('click', (e) => {
     runAlignAction(btn.dataset.align);
 });
 
-// === 拖拽与粘贴图片/文本/历史导入 ===
+
 
 window.updateKeyIndicator = updateKeyIndicator;
 window.runAlignAction = runAlignAction;
 
-// === 鼠标快捷键监听及侧键防导航 ===
+
 window.addEventListener('mousedown', (e) => {
     if (e.button !== 1 && e.button !== 3 && e.button !== 4) return;
     
-    // 如果是在快捷键录入框中，不作为全局快捷键触发
+
     if (e.target && e.target.closest && e.target.closest('.shortcut-key-input')) return;
 
-    // 侧键总是阻止默认行为，防止浏览器前进/后退
+
     if (e.button === 3 || e.button === 4) {
         e.preventDefault();
         e.stopPropagation();
@@ -1842,7 +1793,7 @@ window.addEventListener('mousedown', (e) => {
     if (typeof handleConfiguredShortcut === 'function') {
         const handled = handleConfiguredShortcut(e);
         if (handled) {
-            // 如果成功触发了快捷键动作，中键也要阻止默认行为（侧键已阻止）
+
             if (e.button === 1) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1851,11 +1802,11 @@ window.addEventListener('mousedown', (e) => {
         }
     }
 
-    // 侧键未绑定自定义快捷键时的默认前进/后退翻页行为
+
     if (e.button === 3 || e.button === 4) {
         const dir = (e.button === 3) ? -1 : 1;
 
-        // 若全屏大图预览处于打开状态，交由全屏大图翻页
+
         const elLightbox = window.elLightbox || document.getElementById('lightbox');
         if (elLightbox && elLightbox.classList.contains('show')) {
             if (typeof navLightbox === 'function') {
@@ -1864,14 +1815,15 @@ window.addEventListener('mousedown', (e) => {
             return;
         }
 
-        // 若全屏未打开，检查是否在大图查看（Focus 模式）预览节点上
+
+        const pageSelections = [];
         let handledFocusPage = false;
         const hoveredNodeEl = e.target && e.target.closest ? e.target.closest('.node') : null;
         const hoveredNodeId = hoveredNodeEl ? (hoveredNodeEl.dataset?.id || hoveredNodeEl.id) : '';
         if (hoveredNodeId && typeof state !== 'undefined' && Array.isArray(state.nodes)) {
             const hoveredNode = state.nodes.find(n => n.id === hoveredNodeId);
             if (hoveredNode && hoveredNode.type === 'preview' && hoveredNode.previewMode === 'focus') {
-                if (stepPreviewNodeFocusPage(hoveredNode, dir)) {
+                if (stepPreviewNodeFocusPage(hoveredNode, dir, pageSelections)) {
                     handledFocusPage = true;
                 }
             }
@@ -1880,15 +1832,14 @@ window.addEventListener('mousedown', (e) => {
         if (!handledFocusPage && typeof state !== 'undefined' && state.selectedNodes && state.selectedNodes.size > 0 && Array.isArray(state.nodes)) {
             const selectedFocusNodes = state.nodes.filter(n => n.type === 'preview' && n.previewMode === 'focus' && state.selectedNodes.has(n.id));
             selectedFocusNodes.forEach(node => {
-                if (stepPreviewNodeFocusPage(node, dir)) {
+                if (stepPreviewNodeFocusPage(node, dir, pageSelections)) {
                     handledFocusPage = true;
                 }
             });
         }
 
         if (handledFocusPage) {
-            if (typeof renderNodes === 'function') renderNodes();
-            if (typeof renderEdges === 'function') renderEdges();
+            selectPreviewOutputs(pageSelections);
             return;
         }
     }

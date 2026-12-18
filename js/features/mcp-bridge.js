@@ -1,13 +1,13 @@
-// === MCP 本地服务与画布远程控制桥接 (Kaguya.Canvas MCP Bridge) ===
+
 (function () {
-    const MCP_CONFIG_KEY = 'kaguya_mcp_config_v1';
     const MCP_LOGS_KEY = 'kaguya_mcp_operation_logs_v1';
     const MAX_MCP_LOGS = 200;
     const MAX_DEBUG_ERRORS = 60;
 
     const recentConsoleErrors = [];
     let mcpLogs = [];
-    let mcpConfig = { enabled: false, port: 38439, allowEvalJs: false, authToken: '' };
+    const defaultMcpConfig = { enabled: false, port: 38439, allowEvalJs: false, authToken: '' };
+    let mcpConfig = { ...defaultMcpConfig };
     let mcpTokenRevealed = false;
     let lastMcpStatus = {
         enabled: false,
@@ -42,7 +42,7 @@
         return `${raw.slice(0, 6)}••••••••••••${raw.slice(-4)}`;
     }
 
-    // 轻量异常捕获环缓冲（仅记录，不改变原有行为）
+
     function installErrorRingBuffer() {
         if (window.__kaguyaMcpErrorHooked) return;
         window.__kaguyaMcpErrorHooked = true;
@@ -85,9 +85,11 @@
     }
 
     function loadMcpConfig() {
+
+        mcpConfig = { ...defaultMcpConfig };
         let shouldSave = false;
         try {
-            const raw = localStorage.getItem(MCP_CONFIG_KEY);
+            const raw = localStorage.getItem(mcpConfigStorageKey);
             if (raw) {
                 const parsed = JSON.parse(raw);
                 mcpConfig.enabled = parsed.enabled === true;
@@ -106,13 +108,15 @@
             mcpConfig.authToken = generateMcpAuthToken();
             shouldSave = true;
         }
-        if (shouldSave) saveMcpConfig();
+        if (shouldSave && !saveMcpConfig(mcpConfig)) {
+            mcpConfig = { ...defaultMcpConfig, enabled: false, authToken: '' };
+        }
     }
 
-    function saveMcpConfig() {
-        try {
-            localStorage.setItem(MCP_CONFIG_KEY, JSON.stringify(mcpConfig));
-        } catch { }
+    function saveMcpConfig(next) {
+        if (!saveConfigurationRecords([[mcpConfigStorageKey, next]])) return false;
+        mcpConfig = next;
+        return true;
     }
 
     function loadMcpLogs() {
@@ -156,7 +160,7 @@
         renderMcpLogsUI();
     }
 
-    // 过滤超大 base64 字段，避免把上下文撑爆
+
     function sanitizeNodeForMcp(node, full = false) {
         if (!node || typeof node !== 'object') return null;
         const base = {
@@ -170,7 +174,9 @@
         };
         if (node.content !== undefined) {
             const text = String(node.content || '');
-            base.content = full ? text : (text.length > 300 ? text.slice(0, 300) + `... [len=${text.length}]` : text);
+
+            if (node.type !== 'text' && /^data:image\//i.test(text)) base.hasThumb = true;
+            else base.content = full ? text : (text.length > 300 ? text.slice(0, 300) + `... [len=${text.length}]` : text);
         }
         if (node.prompt) {
             const p = String(node.prompt);
@@ -219,23 +225,16 @@
             };
         }
         if (full) {
-            base.hasThumb = Boolean(node.thumb);
+            base.hasThumb = Boolean(node.thumb || base.hasThumb);
             base.hasFullImage = Boolean(node.fullImage);
             base.imageRef = node.imageRef || '';
         }
         return base;
     }
 
-    function refreshCanvasAfterMutation(changedNodeIds = [], recordHist = true) {
-        if (Array.isArray(changedNodeIds) && typeof window.markNodeDirty === 'function') {
-            changedNodeIds.forEach(id => window.markNodeDirty(id));
-        }
-        if (typeof window.renderNodes === 'function') window.renderNodes();
-        if (typeof window.renderEdges === 'function') window.renderEdges();
-        if (recordHist && typeof window.recordHistory === 'function') {
-            window.recordHistory({ changedNodeIds });
-        }
-        window.canvasDirty = true;
+    function refreshCanvasAfterMutation(changedNodeIds = []) {
+        changedNodeIds.forEach(id => window.markNodeDirty?.(id));
+        commitCanvasEdit({ changedNodeIds }, { edges: true });
     }
 
     const MCP_TOOLS = [
@@ -458,24 +457,23 @@
                     deferRender: true,
                     _keepContent: true
                 };
+                for (const id of [args.connectFromNodeId, args.connectToNodeId]) {
+                    if (id && !st.nodes.some(n => n.id === id)) throw new Error('连接目标不存在，未创建节点');
+                }
                 const newId = window.createNode(opts);
+                const links = [];
                 if (args.connectFromNodeId) {
-                    const src = st.nodes.find(n => n.id === args.connectFromNodeId);
-                    if (src) {
-                        st.edges.push({ source: src.id, target: newId, sourcePort: 'output', targetPort: 'input' });
-                    }
+                    links.push({ source: args.connectFromNodeId, target: newId, sourcePort: 'output', targetPort: 'input' });
                 }
                 if (args.connectToNodeId) {
-                    const tgt = st.nodes.find(n => n.id === args.connectToNodeId);
-                    if (tgt) {
-                        st.edges.push({ source: newId, target: tgt.id, sourcePort: 'output', targetPort: 'input' });
-                    }
+                    links.push({ source: newId, target: args.connectToNodeId, sourcePort: 'output', targetPort: 'input' });
                 }
+                appendCanvasEdges(links);
                 if (args.select) {
                     st.selectedNodes.clear();
                     st.selectedNodes.add(newId);
                 }
-                refreshCanvasAfterMutation([newId, args.connectFromNodeId, args.connectToNodeId].filter(Boolean), true);
+                refreshCanvasAfterMutation([newId, args.connectFromNodeId, args.connectToNodeId].filter(Boolean));
                 const created = st.nodes.find(n => n.id === newId);
                 return { summary: `创建 ${opts.type} 节点 (${newId})`, data: { nodeId: newId, node: sanitizeNodeForMcp(created, false) } };
             }
@@ -489,17 +487,16 @@
                 const appliedKeys = [];
                 Object.keys(patch).forEach(k => {
                     if (forbiddenKeys.has(k)) return;
-                    if (numericKeys.has(k)) {
-                        const numVal = Number(patch[k]);
-                        if (!Number.isFinite(numVal)) return;
-                        node[k] = numVal;
-                    } else {
-                        node[k] = patch[k];
-                    }
+                    const value = numericKeys.has(k) ? Number(patch[k]) : patch[k];
+                    if (numericKeys.has(k) && !Number.isFinite(value)) return;
+                    if (Object.is(node[k], value) ||
+                        (value && typeof value === 'object' && JSON.stringify(node[k]) === JSON.stringify(value))) return;
+                    node[k] = value;
                     appliedKeys.push(k);
                 });
-                refreshCanvasAfterMutation([node.id], true);
-                return { summary: `更新节点 ${node.id} (${appliedKeys.join(', ')})`, data: sanitizeNodeForMcp(node, false) };
+                if (!appliedKeys.length) throw new Error('没有可应用的节点变化');
+                refreshCanvasAfterMutation([node.id]);
+                return { summary: '更新节点 ' + node.id + ' (' + appliedKeys.join(', ') + ')', data: sanitizeNodeForMcp(node, false) };
             }
 
             case 'delete_nodes': {
@@ -510,21 +507,9 @@
                     if (n.type === 'ai' && (n.isGenerating || Number(n.activeGenerationCount || 0) > 0) && typeof window.cancelAIImageGeneration === 'function') {
                         try { window.cancelAIImageGeneration(n.id); } catch (_) { }
                     }
-                    if (window.NodeRegistry && typeof window.NodeRegistry.safeDestroy === 'function') {
-                        window.NodeRegistry.safeDestroy(n);
-                    }
                 });
-                const removedEdges = st.edges.filter(e => ids.has(e.source) || ids.has(e.target));
-                const before = st.nodes.length;
-                st.nodes = st.nodes.filter(n => !ids.has(n.id));
-                st.edges = st.edges.filter(e => !ids.has(e.source) && !ids.has(e.target));
-                ids.forEach(id => st.selectedNodes.delete(id));
-                if (removedEdges.length > 0 && typeof window.refreshReferenceNodesAfterEdgesChanged === 'function') {
-                    window.refreshReferenceNodesAfterEdgesChanged(removedEdges);
-                }
-                const affectedTargets = removedEdges.map(e => e.target).filter(id => !ids.has(id));
-                const deletedCount = before - st.nodes.length;
-                refreshCanvasAfterMutation(affectedTargets, true);
+                const { deletedCount, affected } = removeCanvasGraphNodes(st, ids);
+                if (deletedCount) refreshCanvasAfterMutation([...affected]);
                 return { summary: `删除 ${deletedCount} 个节点`, data: { deletedCount, requestedIds: Array.from(ids) } };
             }
 
@@ -537,25 +522,20 @@
                 const targetPort = args.targetPort || 'input';
                 const exists = st.edges.some(e => e.source === src.id && e.target === tgt.id && (e.sourcePort || 'output') === sourcePort && (e.targetPort || 'input') === targetPort);
                 if (!exists) {
-                    st.edges.push({ source: src.id, target: tgt.id, sourcePort, targetPort });
-                    refreshCanvasAfterMutation([src.id, tgt.id], true);
+                    appendCanvasEdges([{ source: src.id, target: tgt.id, sourcePort, targetPort }]);
+                    refreshCanvasAfterMutation([src.id, tgt.id]);
                 }
                 return { summary: `连接节点 ${src.id} -> ${tgt.id}`, data: { connected: true, alreadyExisted: exists } };
             }
 
             case 'disconnect_nodes': {
-                const before = st.edges.length;
-                st.edges = st.edges.filter(e => {
-                    if (args.sourceId && args.targetId) {
-                        return !(e.source === args.sourceId && e.target === args.targetId);
-                    }
-                    if (args.sourceId) return e.source !== args.sourceId;
-                    if (args.targetId) return e.target !== args.targetId;
-                    return true;
-                });
-                const removed = before - st.edges.length;
-                refreshCanvasAfterMutation([], true);
-                return { summary: `断开 ${removed} 条连线`, data: { removedCount: removed } };
+                const { removed } = detachCanvasEdges(edge =>
+                    !!(args.sourceId || args.targetId) &&
+                    (!args.sourceId || edge.source === args.sourceId) &&
+                    (!args.targetId || edge.target === args.targetId));
+                for (const edge of removed) window.clearCanvasEdgeHoverIfMatches?.(edge);
+                if (removed.length) refreshCanvasAfterMutation([]);
+                return { summary: `断开 ${removed.length} 条连线`, data: { removedCount: removed.length } };
             }
 
             case 'select_nodes': {
@@ -633,31 +613,23 @@
             case 'run_node': {
                 const node = st.nodes.find(n => n.id === args.nodeId);
                 if (!node) throw new Error(`Node not found: ${args.nodeId}`);
-                if (node.type === 'ai') {
-                    if (typeof window.generateAIImage !== 'function') throw new Error('generateAIImage is not available');
-                    const p = window.generateAIImage(node.id);
-                    if (args.wait) await p;
-                    return { summary: `触发 AI 绘图节点生成 (${node.id})`, data: { started: true, waited: !!args.wait, nodeId: node.id } };
-                }
-                if (node.type === 'chat') {
-                    if (typeof window.sendChatMessage !== 'function') throw new Error('sendChatMessage is not available');
-                    if (args.message !== undefined) node.chatDraft = String(args.message);
-                    const p = window.sendChatMessage(node.id);
-                    if (args.wait) await p;
-                    return { summary: `触发对话节点发送 (${node.id})`, data: { started: true, waited: !!args.wait, nodeId: node.id } };
-                }
-                throw new Error(`Unsupported node type for run_node: ${node.type}`);
+                if (node.type !== 'ai' && node.type !== 'chat') throw new Error(`Unsupported node type for run_node: ${node.type}`);
+                const task = startCanvasNodeTask(node.id, { remote: true, chat: node.type === 'chat', message: args.message });
+                if (!await task.started) throw new Error('节点未启动，请检查输入、服务配置和当前任务状态');
+                if (args.wait && !await task.finished) throw new Error('节点任务已启动，但未全部完成，请核对画布结果后再决定是否重试');
+                const status = args.wait ? '执行完成' : '已启动';
+                return { summary: `节点${status} (${node.id})`, data: { started: true, waited: !!args.wait, nodeId: node.id } };
             }
 
             case 'undo_redo': {
                 if (args.action === 'undo') {
                     if (typeof window.undo !== 'function') throw new Error('undo is not available');
-                    window.undo();
+                    if (!window.undo()) throw new Error('当前没有可撤销的操作');
                     return { summary: '执行画布撤销', data: { ok: true, action: 'undo' } };
                 }
                 if (args.action === 'redo') {
                     if (typeof window.redo !== 'function') throw new Error('redo is not available');
-                    window.redo();
+                    if (!window.redo()) throw new Error('当前没有可重做的操作');
                     return { summary: '执行画布重做', data: { ok: true, action: 'redo' } };
                 }
                 throw new Error(`Invalid action: ${args.action}`);
@@ -688,6 +660,7 @@
                 if (!mcpConfig.allowEvalJs) {
                     throw new Error('eval_js is disabled by default for security. Enable "允许调试脚本执行 (eval_js)" in Settings -> MCP 服务 first.');
                 }
+                if (localAgent.enabled()) throw new Error('本地 Agent 启用期间无法运行远程调试脚本');
                 const code = String(args.code || '');
                 if (!code.trim()) throw new Error('code is empty');
                 const fn = new Function(`return (async () => {\n${code}\n})();`);
@@ -792,7 +765,9 @@
         });
     }
 
+    let mcpRequestIndex = 0;
     async function syncMcpServerWithHost(showNoticeOnFallback = false) {
+        const requestIndex = ++mcpRequestIndex;
         if (!window.nativeBridge || typeof window.nativeBridge.isAvailable !== 'function' || !window.nativeBridge.isAvailable()) {
             lastMcpStatus = {
                 enabled: mcpConfig.enabled,
@@ -813,7 +788,9 @@
                 port: mcpConfig.port,
                 authToken: mcpConfig.authToken
             });
-            lastMcpStatus = status || lastMcpStatus;
+            if (requestIndex !== mcpRequestIndex) return { status: 'superseded' };
+            if (!status?.status) throw new Error('桌面服务未返回配置结果');
+            lastMcpStatus = status;
             if (showNoticeOnFallback && lastMcpStatus.status === 'fallback') {
                 if (typeof window.showToast === 'function') {
                     window.showToast(`MCP 端口 ${lastMcpStatus.requestedPort} 已被占用，已自动顺延至 ${lastMcpStatus.actualPort}`, 'warning');
@@ -824,6 +801,7 @@
                 }
             }
         } catch (err) {
+            if (requestIndex !== mcpRequestIndex) return { status: 'superseded' };
             lastMcpStatus = {
                 enabled: mcpConfig.enabled,
                 running: false,
@@ -950,8 +928,9 @@
         const toggle = document.getElementById('cfg-mcp-enabled');
         const allowEvalToggle = document.getElementById('cfg-mcp-allow-eval');
         const portInput = document.getElementById('cfg-mcp-port');
-        if (toggle) mcpConfig.enabled = !!toggle.checked;
-        if (allowEvalToggle) mcpConfig.allowEvalJs = !!allowEvalToggle.checked;
+        const next = { ...mcpConfig };
+        if (toggle) next.enabled = !!toggle.checked;
+        if (allowEvalToggle) next.allowEvalJs = !!allowEvalToggle.checked;
         if (portInput) {
             const parsed = parseInt(portInput.value, 10);
             if (!Number.isFinite(parsed) || parsed < 1024 || parsed > 65535) {
@@ -959,9 +938,13 @@
                 portInput.value = String(mcpConfig.port);
                 return;
             }
-            mcpConfig.port = parsed;
+            next.port = parsed;
         }
-        saveMcpConfig();
+        if (!next.authToken) next.authToken = generateMcpAuthToken();
+        if (!saveMcpConfig(next)) {
+            renderMcpSettingsUI();
+            return false;
+        }
         const status = await syncMcpServerWithHost(true);
         if (status.status === 'running' && typeof window.showToast === 'function') {
             window.showToast(`MCP 服务已就绪 (${status.endpointUrl})`);
@@ -1009,26 +992,32 @@
 
     function copyMcpAuthToken() {
         if (!mcpConfig.authToken) {
-            mcpConfig.authToken = generateMcpAuthToken();
-            saveMcpConfig();
+            if (!saveMcpConfig({ ...mcpConfig, authToken: generateMcpAuthToken() })) return;
             renderMcpSettingsUI();
         }
         copyTextToClipboard(mcpConfig.authToken, '已复制 MCP 访问密钥');
     }
 
     async function regenerateMcpAuthToken() {
+        if (!syncConfiguration()) return false;
+        const revision = configRevision;
+        const current = mcpConfig;
         const msg = '重置访问密钥后，已配置的外部 AI 客户端需要同步更新 Authorization 请求头。确定重置吗？';
         const confirmed = typeof window.showCustomConfirm === 'function'
             ? await window.showCustomConfirm(msg, '重置 MCP 访问密钥')
             : window.confirm(msg);
-        if (!confirmed) return;
-
-        mcpConfig.authToken = generateMcpAuthToken();
+        if (!confirmed || !await configurationUnchangedAfterDialog(revision) || current !== mcpConfig) return false;
+        const next = { ...mcpConfig, authToken: generateMcpAuthToken() };
+        if (!saveMcpConfig(next)) return false;
         mcpTokenRevealed = true;
-        saveMcpConfig();
         renderMcpSettingsUI();
-        if (mcpConfig.enabled) {
-            await syncMcpServerWithHost(false);
+        if (next.enabled) {
+            const status = await syncMcpServerWithHost(false);
+            if (next !== mcpConfig || status.status === 'superseded') return false;
+            if (!status.running || !['running', 'fallback'].includes(status.status)) {
+                window.showToast?.('新密钥已保存在本机，桌面服务尚未确认生效。请重新应用 MCP 设置', 'warning');
+                return false;
+            }
         }
         if (typeof window.showToast === 'function') {
             window.showToast('已生成新的 MCP 访问密钥，请重新复制配置 JSON');
@@ -1053,11 +1042,23 @@
             window.nativeBridge.on('mcpBridgeRequest', handleMcpBridgeRequest);
         }
 
-        // 根据配置同步本地 MCP 服务状态（默认关闭时不弹错误提示）
+
         setTimeout(() => {
             syncMcpServerWithHost(!!mcpConfig.enabled);
         }, 300);
     }
+
+
+    window.refreshMcpAuthorization = function () {
+        if (!mcpInitialized) return;
+        const previous = mcpConfig.authToken;
+        const enabled = mcpConfig.enabled;
+        loadMcpConfig();
+        if (previous === mcpConfig.authToken && enabled === mcpConfig.enabled) return;
+        mcpTokenRevealed = false;
+        renderMcpSettingsUI();
+        if (enabled || mcpConfig.enabled) syncMcpServerWithHost(false);
+    };
 
     window.initMcpBridge = initMcpBridge;
     window.refreshMcpSettingsUI = renderMcpSettingsUI;

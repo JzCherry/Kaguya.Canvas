@@ -1,9 +1,9 @@
-// === 3D 空间机位与视角控制器 (Camera Angle Node) ===
+
 
 (function() {
     'use strict';
 
-    // 常用机位预设
+
     const CAMERA_PRESETS = [
         { id: 'front', label: '正视 0°', yaw: 0, pitch: 0, roll: 0, desc: '正面平视' },
         { id: 'iso_front', label: '45°侧微俯', yaw: 45, pitch: 28, roll: 0, desc: '经典侧俯视展示' },
@@ -15,7 +15,7 @@
         { id: 'dutch_angle', label: '动态倾斜角', yaw: 35, pitch: 15, roll: 18, desc: '荷兰角倾斜' }
     ];
 
-    // 景别距离
+
     const CAMERA_DISTANCES = [
         { id: 'macro', label: '微距特写', desc: '微观材质与工艺' },
         { id: 'close', label: '近景特写', desc: '主体核心轮廓' },
@@ -24,14 +24,14 @@
         { id: 'wide', label: '广角远景', desc: '广阔环境纵深' }
     ];
 
-    // 镜头焦段
+
     const CAMERA_FOCALS = [
         { id: 'wide', label: '广角 (24mm)', desc: '透视拉伸' },
         { id: 'standard', label: '标准 (50mm)', desc: '真实自然' },
         { id: 'tele', label: '长焦 (100mm)', desc: '背景压缩' }
     ];
 
-    // 题材增强模式
+
     const CAMERA_TARGET_MODES = [
         { id: 'universal', label: '纯机位 (通用)', desc: '纯摄影机位，不限题材' },
         { id: 'product', label: '产品/静物', desc: '商业静物布光与质感' },
@@ -55,7 +55,7 @@
         } catch (e) {}
     }
 
-    // 格式化规范化角度
+
     function normalizeAngle360(deg) {
         let val = Number(deg) || 0;
         val = val % 360;
@@ -73,32 +73,23 @@
         return Math.max(-45, Math.min(45, Math.round(val)));
     }
 
-    // 获取上游输入图片（若有连线）
+
     function getCameraNodeInputImage(node) {
         if (!node || !window.state) return null;
         const inEdges = state.edges.filter(e => e.target === node.id);
         for (const edge of inEdges) {
             const src = state.nodes.find(n => n.id === edge.source);
             if (!src) continue;
-            if (src.type === 'image' || src.type === 'sketch') {
-                const url = typeof getNodeOutputImageUrl === 'function' ? getNodeOutputImageUrl(src) : (src.fullImage || src.content || src.thumb);
-                if (url) return url;
-            }
-            if (src.type === 'preview' && Array.isArray(src.results)) {
-                const item = src.results.find(r => r && r.type === 'image' && (r.url || r.thumb));
-                if (item) return item.url || item.thumb;
-            }
-            if (src.type === 'crop' && (src.cropResultUrl || src.fullImage || src.content)) {
-                return src.cropResultUrl || src.fullImage || src.content;
-            }
-            if (src.type === 'imageProcessor' && (src.processedUrl || src.fullImage || src.thumb)) {
-                return src.processedUrl || src.fullImage || src.thumb;
-            }
+            if (!['image', 'sketch', 'preview', 'crop', 'imageProcessor'].includes(src.type)) continue;
+
+            const url = getNodeOutputImageUrl(src);
+            if (url) return url;
+            if (src.type === 'imageProcessor' && src.processedUrl) return src.processedUrl;
         }
         return null;
     }
 
-    // 核心：生成中文高质量机位与摄影构图提示词
+
     function generateCameraPrompt(node) {
         if (!node) return '';
         const yaw = normalizeAngle360(node.yaw != null ? node.yaw : 45);
@@ -111,7 +102,7 @@
 
         const parts = [];
 
-        // 1. 水平方位与透视描述
+
         let yawDesc = '';
         if ((yaw >= 345 && yaw <= 360) || (yaw >= 0 && yaw <= 15)) {
             yawDesc = '正前方正视视角，对称正面机位';
@@ -132,7 +123,7 @@
         }
         parts.push(yawDesc);
 
-        // 2. 垂直高低机位与俯仰视角
+
         let pitchDesc = '';
         if (pitch >= 70) {
             pitchDesc = '90度正上方垂直顶视鸟瞰视角，纯俯瞰平视排布';
@@ -147,12 +138,12 @@
         }
         parts.push(pitchDesc);
 
-        // 3. 镜头滚转/倾斜角 (Roll)
+
         if (Math.abs(roll) >= 6) {
             parts.push(`荷兰角${Math.abs(roll)}度微倾斜动态构图，对角线视觉张力`);
         }
 
-        // 4. 景别距离
+
         const distMap = {
             macro: '局部微距特写机位，极致浅景深浅焦拍摄，背景自然柔和虚化奶油般散景，清晰展现微观细节与细腻肌理',
             close: '近景特写景别构图，突出主体核心轮廓与精致细节，景深层次分明',
@@ -162,7 +153,7 @@
         };
         if (distMap[distance]) parts.push(distMap[distance]);
 
-        // 5. 镜头焦段与透视感
+
         const focalMap = {
             wide: '24mm广角镜头透视，透视拉伸感强，画面富有动态冲击力',
             standard: '50mm标准镜头焦段，真实自然的空间透视，无畸变',
@@ -170,7 +161,7 @@
         };
         if (focalMap[focal]) parts.push(focalMap[focal]);
 
-        // 6. 题材模式增强
+
         if (mode === 'product') {
             parts.push('专业商业静物产品摄影，柔和漫反射工作室布光，细腻真实的材质肌理与表面反射，自然的落地柔和接触阴影');
         } else if (mode === 'character') {
@@ -179,7 +170,7 @@
             parts.push('大师级室内与空间建筑摄影，丰富的光影空间层次与自然漫射光，纵深感鲜明，优雅从容的氛围感');
         }
 
-        // 7. 画质与光影修饰
+
         if (quality) {
             parts.push('8k分辨率，顶级商业摄影画质，精致的光影层次与明暗过渡，Octane渲染级光影，清晰锐利的轮廓边缘');
         }
@@ -187,7 +178,7 @@
         return parts.filter(Boolean).join('，');
     }
 
-    // 构建机位节点的 Inner HTML
+
     function buildCameraNodeContent(node) {
         if (!node) return '';
         const yaw = normalizeAngle360(node.yaw != null ? node.yaw : 45);
@@ -207,28 +198,28 @@
 
         const inputImageUrl = getCameraNodeInputImage(node);
 
-        // 3D 变换样式：rotateX(-pitch) rotateY(yaw) rotateZ(roll)
+
         const cubeTransform = `rotateX(${-pitch}deg) rotateY(${yaw}deg) rotateZ(${roll}deg)`;
 
-        // 预设芯片 HTML
+
         const presetChipsHtml = CAMERA_PRESETS.map(p => {
             const isMatch = Math.abs(normalizeAngle360(node.yaw) - p.yaw) <= 10 && Math.abs(clampPitch(node.pitch) - p.pitch) <= 10;
             return `<button type="button" class="camera-preset-chip ${isMatch ? 'active' : ''}" data-camera-preset="${p.id}" title="${p.desc}">${p.label}</button>`;
         }).join('');
 
-        // 景别选项 HTML
+
         const distanceOptionsHtml = CAMERA_DISTANCES.map(d => {
             const isSel = distance === d.id;
             return `<button type="button" class="camera-seg-btn ${isSel ? 'active' : ''}" data-camera-distance="${d.id}" title="${d.desc}">${d.label}</button>`;
         }).join('');
 
-        // 焦段选项 HTML
+
         const focalOptionsHtml = CAMERA_FOCALS.map(f => {
             const isSel = focal === f.id;
             return `<button type="button" class="camera-seg-btn ${isSel ? 'active' : ''}" data-camera-focal="${f.id}" title="${f.desc}">${f.label}</button>`;
         }).join('');
 
-        // 题材模式选项 HTML
+
         const modeOptionsHtml = CAMERA_TARGET_MODES.map(m => {
             const isSel = mode === m.id;
             return `<button type="button" class="camera-mode-chip ${isSel ? 'active' : ''}" data-camera-mode="${m.id}" title="${m.desc}">${m.label}</button>`;
@@ -236,11 +227,11 @@
 
         return `
             <div class="camera-node-container" data-nodeid="${node.id}">
-                <!-- 顶部：3D 空间交互转盘视口 -->
+
                 <div class="camera-viewport-card" data-camera-viewport="${node.id}" title="按住左键拖拽旋转空间角度，Shift+拖拽调节倾斜角">
                     <div class="camera-viewport-3d">
                         <div class="camera-stage" style="transform: ${cubeTransform};">
-                            <!-- 3D 方位立方体 -->
+
                             <div class="camera-cube">
                                 <div class="camera-face face-front">
                                     ${inputImageUrl ? `<img src="${inputImageUrl}" class="camera-ref-img" alt="前视参考" />` : ''}
@@ -261,13 +252,13 @@
                                 <div class="camera-face face-bottom">
                                     <span class="camera-face-tag">底 (-90°)</span>
                                 </div>
-                                <!-- 中心立柱与基底盘 -->
+
                                 <div class="camera-grid-ring"></div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- 视口左上角状态与重置 -->
+
                     <div class="camera-viewport-overlay">
                         <div class="camera-angle-readout">
                             <span class="readout-item" title="水平偏航角 Yaw"><i class="readout-axis">Y</i> ${yaw}°</span>
@@ -280,7 +271,7 @@
                     </div>
                 </div>
 
-                <!-- 8向常用机位一键秒切 -->
+
                 <div class="camera-section">
                     <div class="camera-section-title">
                         <span>经典机位预设</span>
@@ -290,7 +281,7 @@
                     </div>
                 </div>
 
-                <!-- 景别与焦段选择 -->
+
                 <div class="camera-section">
                     <div class="camera-section-row">
                         <div class="camera-row-item">
@@ -310,7 +301,7 @@
                     </div>
                 </div>
 
-                <!-- 题材模式与画质/参考图传递开关 -->
+
                 <div class="camera-section">
                     <div class="camera-section-title">
                         <span>题材适配增强</span>
@@ -332,7 +323,7 @@
                     </div>
                 </div>
 
-                <!-- 提示词输出预览区 -->
+
                 <div class="camera-prompt-card">
                     <div class="camera-prompt-header">
                         <span class="camera-prompt-title">生成的中文机位提示词</span>
@@ -349,11 +340,11 @@
         `;
     }
 
-    // 绑定机位节点的 DOM 事件
+
     function bindCameraNodeEvents(nodeEl, node) {
         if (!nodeEl || !node) return;
 
-        // 1. 3D 视口拖拽旋转与滚轮缩放
+
         const viewportEl = nodeEl.querySelector('.camera-viewport-card');
         if (viewportEl) {
             let isDragging = false;
@@ -364,7 +355,7 @@
             let initialRoll = 0;
 
             const onMouseDown = (e) => {
-                // 如果点击的是重置按钮，不触发拖拽
+
                 if (e.target.closest('.camera-reset-btn')) return;
                 e.preventDefault();
                 e.stopPropagation();
@@ -386,17 +377,17 @@
                     const dx = moveEvent.clientX - startX;
                     const dy = moveEvent.clientY - startY;
 
-                    // 按住 Shift 时调节 Roll 倾斜角，否则调节 Yaw / Pitch
+
                     if (moveEvent.shiftKey) {
                         node.roll = clampRoll(initialRoll + dx * 0.4);
                     } else {
-                        // 水平偏航角
+
                         node.yaw = normalizeAngle360(initialYaw + dx * 0.8);
-                        // 垂直俯仰角 (已反转为顺手操作方向)
+
                         node.pitch = clampPitch(initialPitch + dy * 0.6);
                     }
 
-                    // 实时原地更新 3D stage 与数字指示，避免每次 move 全量 DOM 重建导致闪烁
+
                     updateCameraNodeUIInPlace(nodeEl, node);
                 };
 
@@ -407,10 +398,10 @@
                     window.removeEventListener('mousemove', onMouseMove, true);
                     window.removeEventListener('mouseup', onMouseUp, true);
 
-                    // 记录历史并标记脏节点
-                    if (typeof recordHistory === 'function') recordHistory();
-                    if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                    if (typeof renderNodes === 'function') renderNodes();
+
+                    if (!CanvasDocument.active?.owns(node)) return;
+                    markNodeDirty(node.id);
+                    commitCanvasEdit({}, { node });
                 };
 
                 window.addEventListener('mousemove', onMouseMove, true);
@@ -420,7 +411,7 @@
             viewportEl.addEventListener('mousedown', onMouseDown);
         }
 
-        // 2. 预设芯片点击
+
         nodeEl.querySelectorAll('[data-camera-preset]').forEach(btn => {
             btn.addEventListener('mousedown', e => e.stopPropagation());
             btn.addEventListener('click', e => {
@@ -434,12 +425,11 @@
                 node.roll = preset.roll || 0;
 
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit();
             });
         });
 
-        // 3. 重置按钮点击
+
         const resetBtn = nodeEl.querySelector('[data-action="reset-camera"]');
         if (resetBtn) {
             resetBtn.addEventListener('mousedown', e => e.stopPropagation());
@@ -452,48 +442,44 @@
                 node.focalLength = 'standard';
 
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit();
             });
         }
 
-        // 4. 景别档位切换
+
         nodeEl.querySelectorAll('[data-camera-distance]').forEach(btn => {
             btn.addEventListener('mousedown', e => e.stopPropagation());
             btn.addEventListener('click', e => {
                 e.stopPropagation();
                 node.distance = btn.dataset.cameraDistance;
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit();
             });
         });
 
-        // 5. 焦段切换
+
         nodeEl.querySelectorAll('[data-camera-focal]').forEach(btn => {
             btn.addEventListener('mousedown', e => e.stopPropagation());
             btn.addEventListener('click', e => {
                 e.stopPropagation();
                 node.focalLength = btn.dataset.cameraFocal;
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit();
             });
         });
 
-        // 6. 题材模式切换
+
         nodeEl.querySelectorAll('[data-camera-mode]').forEach(btn => {
             btn.addEventListener('mousedown', e => e.stopPropagation());
             btn.addEventListener('click', e => {
                 e.stopPropagation();
                 node.targetMode = btn.dataset.cameraMode;
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit();
             });
         });
 
-        // 7. 参考图透传开关 (带记忆功能)
+
         const passthroughCheckbox = nodeEl.querySelector('.camera-passthrough-checkbox');
         if (passthroughCheckbox) {
             passthroughCheckbox.addEventListener('mousedown', e => e.stopPropagation());
@@ -505,16 +491,14 @@
                     syncAllNodeOrderedReferenceImages();
                 }
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof renderEdges === 'function') renderEdges();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit({}, { edges: true });
                 if (typeof showToast === 'function') {
                     showToast(passthroughCheckbox.checked ? '已开启：连线同时传递参考图与提示词' : '已关闭：连线仅传递提示词');
                 }
             });
         }
 
-        // 8. 画质开关
+
         const qualityCheckbox = nodeEl.querySelector('.camera-quality-checkbox');
         if (qualityCheckbox) {
             qualityCheckbox.addEventListener('mousedown', e => e.stopPropagation());
@@ -522,12 +506,11 @@
                 e.stopPropagation();
                 node.lightingQuality = qualityCheckbox.checked;
                 if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof recordHistory === 'function') recordHistory();
+                commitCanvasEdit();
             });
         }
 
-        // 9. 复制提示词按钮
+
         const copyBtn = nodeEl.querySelector('[data-action="copy-camera-prompt"]');
         if (copyBtn) {
             copyBtn.addEventListener('mousedown', e => e.stopPropagation());
@@ -562,20 +545,20 @@
         }
     }
 
-    // 拖拽过程中的轻量原地 DOM 更新（高帧率丝滑响应）
+
     function updateCameraNodeUIInPlace(nodeEl, node) {
         if (!nodeEl || !node) return;
         const yaw = normalizeAngle360(node.yaw != null ? node.yaw : 45);
         const pitch = clampPitch(node.pitch != null ? node.pitch : 28);
         const roll = clampRoll(node.roll != null ? node.roll : 0);
 
-        // 更新 3D 变换
+
         const stageEl = nodeEl.querySelector('.camera-stage');
         if (stageEl) {
             stageEl.style.transform = `rotateX(${-pitch}deg) rotateY(${yaw}deg) rotateZ(${roll}deg)`;
         }
 
-        // 更新数字指示
+
         const readoutEl = nodeEl.querySelector('.camera-angle-readout');
         if (readoutEl) {
             readoutEl.innerHTML = `
@@ -585,7 +568,7 @@
             `;
         }
 
-        // 实时重新生成提示词并更新预览
+
         const prompt = generateCameraPrompt(node);
         node.generatedPrompt = prompt;
         const promptContentEl = nodeEl.querySelector('.camera-prompt-content');
@@ -594,7 +577,7 @@
         }
     }
 
-    // 全局导出
+
     window.CAMERA_PRESETS = CAMERA_PRESETS;
     window.CAMERA_DISTANCES = CAMERA_DISTANCES;
     window.CAMERA_FOCALS = CAMERA_FOCALS;
@@ -607,7 +590,7 @@
     window.getCameraPassthroughMemory = getCameraPassthroughMemory;
     window.setCameraPassthroughMemory = setCameraPassthroughMemory;
 
-    // 向节点插件注册表注册机位节点插件 (解耦接入)
+
     if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
         window.NodeRegistry.register('camera', {
             type: 'camera',

@@ -26,7 +26,7 @@
 Windows 桌面端打包模板 `tools/package-exe.ps1` 在编译时会通过 .NET SDK 还原以下官方组件：
 
 - **Microsoft.Web.WebView2**：Microsoft WebView2 SDK（MIT / Microsoft Software License Terms）
-- **.NET 8 Desktop Runtime**（MIT License）
+- **.NET 10 Desktop Runtime**（MIT License）
 
 ---
 

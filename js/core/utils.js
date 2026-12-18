@@ -1,13 +1,24 @@
-// === Toast 与通用工具 ===
+
 window.toastTimeout = undefined;
 window.currentMouseX = window.innerWidth / 2;
 window.currentMouseY = window.innerHeight / 2;
 
-window.showToast = function showToast(msg) {
+let toastProtectedUntil = 0;
+window.showToast = function showToast(msg, levelOrDuration) {
     const t = document.getElementById('toast');
-    t.textContent = msg; t.classList.add('show');
+    if (!t || !msg) return;
+    const important = ['warning', 'danger', 'error'].includes(levelOrDuration) ||
+        (typeof levelOrDuration === 'number' && levelOrDuration >= 5000);
+    const now = performance.now();
+    if (now < toastProtectedUntil && ['success', 'info'].includes(levelOrDuration)) return;
+    if (t.classList.contains('show') && t.textContent === msg && !important) return;
+    const duration = typeof levelOrDuration === 'number' && Number.isFinite(levelOrDuration)
+        ? Math.max(1000, Math.min(15000, levelOrDuration)) : important ? 5000 : 2500;
+    toastProtectedUntil = important ? now + duration : 0;
+    t.textContent = msg;
+    t.classList.add('show');
     clearTimeout(window.toastTimeout);
-    window.toastTimeout = setTimeout(() => t.classList.remove('show'), 2500);
+    window.toastTimeout = setTimeout(() => t.classList.remove('show'), duration);
 };
 
 window.formatFileSize = function formatFileSize(bytes) {
@@ -29,13 +40,13 @@ window.formatResolution = function formatResolution(w, h, bytes) {
     return res;
 };
 
-window.escapeHtml = function escapeHtml(text = '') {
-    return String(text)
+window.escapeHtml = function escapeHtml(str) {
+    return String(str || '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+        .replace(/'/g, '&#039;');
 };
 
 window.screenToWorld = function screenToWorld(x, y) {
@@ -66,8 +77,8 @@ window.copyFeedbackQQ = function copyFeedbackQQ(qqNumber = '1157759406') {
     }
 };
 
-// 轻量兜底形变实现：仅在完整的 Morphicons 弹簧引擎（js/core/morph-engine.js）缺席时接管，
-// 避免两处同名定义因脚本加载顺序变化而互相覆盖，导致物理形变被静默降级
+
+
 window.morphIconFallback = function morphIconFallback(el, newHtmlOrIcon, preset = 'snappy') {
     if (!el || !newHtmlOrIcon) return;
     const target = el.tagName && el.tagName.toLowerCase() === 'svg' ? el : el.querySelector('svg');
@@ -76,7 +87,7 @@ window.morphIconFallback = function morphIconFallback(el, newHtmlOrIcon, preset 
         return;
     }
     target.classList.remove('morph-animating');
-    // 强制触发重绘以确保多次快速调用时弹簧动画均能正常播放
+
     void target.offsetWidth;
     target.classList.add('morph-animating');
 

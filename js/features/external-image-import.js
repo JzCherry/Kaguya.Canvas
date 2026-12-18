@@ -1,6 +1,6 @@
-// 外部图片路径导入模块
-// 通过命令行参数 / 单实例命名管道 / getStartupImageFiles 通道接收宿主传入的本地图片绝对路径，
-// 读取为 Blob 后复用 importImageJobsInBatches 把图片落到当前画布视口中心。
+
+
+
 
 (function setupExternalImageImport() {
     const STARTUP_PULL_DELAY_MS = 600;
@@ -123,7 +123,7 @@
             if (files.length === 0) return;
             await importExternalImagePaths(files);
         } catch (e) {
-            // 启动兜底拉取失败保持静默，pipe 推送和命令行直传仍可继续工作。
+
         }
     }
 

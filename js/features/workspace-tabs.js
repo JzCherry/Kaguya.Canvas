@@ -1,14 +1,13 @@
-// === Multi-tab canvas workspace ===
+
 (function initWorkspaceTabsModule() {
     const hiddenKey = 'canvas_tabs_hidden';
     let tabs = [];
-    let activeTabId = '';
     let tabSeq = 0;
     let isRestoring = false;
     const fixedTabsIcon = '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg>';
     const autoHideTabsIcon = '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 15 12 9l-6 6"/><path d="M4 19h16"/></svg>';
 
-    // 内存中的最近关闭标签页历史记录（缓存完整 snapshot 用于恢复）
+
     let closedTabsInMemory = [];
 
     const dbName = 'kaguya_recent_handles_db';
@@ -24,17 +23,35 @@
                 }
             };
             request.onsuccess = (e) => resolve(e.target.result);
+            request.onblocked = () => {
+                request.onsuccess = () => request.result.close();
+                reject(new Error('最近文件记录被其他窗口占用'));
+            };
             request.onerror = (e) => reject(e.target.error);
         });
     }
 
-    async function saveHandleToDb(key, handle) {
-        if (!handle) return;
+    const recentHandleIds = new WeakMap();
+    const recentUntitledIds = new WeakMap();
+    function recentIdFor(tab) {
+        if (tab.filePath) return '';
+        const source = tab.fileHandle || tab;
+        const ids = tab.fileHandle ? recentHandleIds : recentUntitledIds;
+        if (!ids.has(source)) ids.set(source, 'recent:' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
+        return ids.get(source);
+    }
+
+    async function saveHandleToDb(key, handle, evictedIds) {
+        if (!handle && !evictedIds.length) return;
         try {
             const db = await getDb();
             const tx = db.transaction(storeName, 'readwrite');
             const store = tx.objectStore(storeName);
-            store.put(handle, key);
+            if (handle) store.put(handle, key);
+            for (const id of evictedIds) {
+                if (!getRecentFiles().some(item => item.recentId === id)) store.delete(id);
+            }
+            db.close();
             await new Promise((resolve, reject) => {
                 tx.oncomplete = () => resolve();
                 tx.onerror = () => reject(tx.error);
@@ -50,6 +67,7 @@
             const tx = db.transaction(storeName, 'readonly');
             const store = tx.objectStore(storeName);
             const request = store.get(key);
+            db.close();
             return await new Promise((resolve, reject) => {
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
@@ -60,36 +78,43 @@
         }
     }
 
-    // 从 localStorage 读取最近打开的文件历史记录
+
     function getRecentFiles() {
         try {
-            return JSON.parse(localStorage.getItem('kaguya_recent_files') || '[]');
+            const list = JSON.parse(localStorage.getItem('kaguya_recent_files') || '[]');
+            return Array.isArray(list) ? list.filter(Boolean) : [];
         } catch {
             return [];
         }
     }
 
-    // 添加到 localStorage 最近打开的文件历史记录中（去重并保留最多 10 个）
-    function addToRecentFiles(title, filePath, fileHandle) {
-        const key = filePath || title;
-        if (!key || key === '未命名画布') return;
-        let list = getRecentFiles();
-        list = list.filter(item => (item.filePath || item.title) !== key);
+
+    function addToRecentFiles(tab) {
+        const { filePath, fileHandle } = tab;
+        const title = tab.fileName || tab.title;
+        if (!filePath && (!title || title === '未命名画布')) return;
+        const recentId = recentIdFor(tab);
+        const list = getRecentFiles().filter(item => filePath ? item.filePath !== filePath : item.recentId !== recentId);
         list.unshift({
             title: title || '未命名画布',
             filePath: filePath || '',
+            recentId,
             timestamp: Date.now()
         });
-        if (list.length > 10) list.pop();
-        localStorage.setItem('kaguya_recent_files', JSON.stringify(list));
+        const evictedIds = list.splice(10).map(item => item.recentId).filter(id => /^recent:[0-9-]+$/.test(id));
+        try {
+            localStorage.setItem('kaguya_recent_files', JSON.stringify(list));
+        } catch (err) {
 
-        if (fileHandle) {
-            saveHandleToDb(key, fileHandle);
+            console.warn('最近画布记录未更新', err);
+            return;
         }
-        updateLastClosedCanvasRecord({ title, filePath });
+
+        saveHandleToDb(recentId, recentId ? fileHandle : null, evictedIds);
+        updateLastClosedCanvasRecord({ title, filePath, size: tab.lastFileSize });
     }
 
-    // === 上一次关闭画布记录管理 ===
+
     function getLastClosedCanvasRecord() {
         try {
             const raw = localStorage.getItem('kaguya_last_closed_canvas');
@@ -101,7 +126,7 @@
             }
         } catch (e) {}
 
-        // 兜底方案：从最近打开的文件中提取最新项
+
         const recent = getRecentFiles();
         if (recent && recent.length > 0 && recent[0].filePath) {
             return {
@@ -135,7 +160,7 @@
 
     function setStartupRestoreAction(action) {
         const valid = (action === 'never' || action === 'always') ? action : 'ask';
-        localStorage.setItem('sys_startup_restore_action', valid);
+        if (!commitAppPreference('startupRestoreMode', valid)) return false;
         const selectEl = document.getElementById('cfg-startup-restore-mode');
         if (selectEl && selectEl.value !== valid) {
             selectEl.value = valid;
@@ -192,31 +217,12 @@
     }
 
     function createBlankSnapshot() {
-        return {
-            nodes: [createDefaultNode()],
-            edges: [],
-            selectedNodes: [],
-            clipboard: { nodes: [], pasteCount: 0 },
-            zoom: 1,
-            panX: 0,
-            panY: 0,
-            imageResources: new Map(),
-            blobUrls: [],
-            historyStates: [],
-            historyIndex: -1,
-            canvasHistoryReady: false,
-            dirty: false,
-            fileName: '',
-            filePath: '',
-            fileHandle: null,
-            lastFileSize: 0
-        };
+        return { nodes: [createDefaultNode()] };
     }
-
     function isInitialBlankTab(tab) {
         if (!tab) return false;
         if (tab.filePath) return false;
-        if (tab.dirty) return false;
+        if (tab.dirty || window.hasWorkspaceImageImport?.(tab)) return false;
         if (tab.fileName && tab.fileName !== '未命名画布') return false;
         if (Array.isArray(tab.edges) && tab.edges.length > 0) return false;
 
@@ -238,104 +244,111 @@
         return false;
     }
 
-    function captureGlobals() {
-        return {
-            nodes: state.nodes || [],
-            edges: state.edges || [],
-            selectedNodes: Array.from(state.selectedNodes || []),
-            clipboard: state.clipboard || { nodes: [], pasteCount: 0 },
-            zoom: state.zoom || 1,
-            panX: state.panX || 0,
-            panY: state.panY || 0,
-            imageResources: window.canvasImageResources || new Map(),
-            blobUrls: window.canvasBlobUrls || [],
-            historyStates: window.historyStates || [],
-            historyIndex: Number.isFinite(window.historyIndex) ? window.historyIndex : -1,
-            canvasHistoryReady: !!window.canvasHistoryReady,
-            dirty: !!window.canvasDirty,
-            fileName: window.currentCanvasFileName || '',
-            filePath: window.currentCanvasFilePath || '',
-            fileHandle: window.currentCanvasFileHandle || null,
-            lastFileSize: window.currentCanvasFileSize || 0
-        };
+
+    function applySnapshot(data) {
+        data.activate();
+        window.prepareWorkspaceResources(data);
+        window.mountWorkspaceView(data);
     }
 
-    function applySnapshot(snapshot) {
-        const data = snapshot || createBlankSnapshot();
-        isRestoring = true;
-        state.nodes = data.nodes || [];
-        state.edges = data.edges || [];
-        state.selectedNodes = new Set(data.selectedNodes || []);
-        state.clipboard = data.clipboard || { nodes: [], pasteCount: 0 };
-        state.zoom = data.zoom || 1;
-        state.panX = data.panX || 0;
-        state.panY = data.panY || 0;
-        window.canvasImageResources = data.imageResources || new Map();
-        window.canvasBlobUrls = data.blobUrls || [];
-        window.historyStates = data.historyStates || [];
-        window.historyIndex = Number.isFinite(data.historyIndex) ? data.historyIndex : -1;
-        window.canvasHistoryReady = !!data.canvasHistoryReady;
-        window.canvasDirty = !!data.dirty;
-        window.currentCanvasFileName = data.fileName || '';
-        window.currentCanvasFilePath = data.filePath || '';
-        window.currentCanvasFileHandle = data.fileHandle || null;
-        window.currentCanvasFileSize = data.lastFileSize || 0;
-        if (data.filePath && window.canvasImageResources && typeof window.canvasImageResources.forEach === 'function') {
-            window.canvasImageResources.forEach(entry => {
-                if (entry && !entry.archiveSourcePath) {
-                    entry.archiveSourcePath = data.filePath;
-                }
-            });
-        }
-        window.hydrateWorkspaceNodeResourceUrls?.(state.nodes);
-        window.restoreWorkspaceImageResources?.();
-        window.markAllNodesDirty?.();
-        window.renderViewport?.({ skipNavigatorViewport: true });
-        try {
-            window.renderNodes?.({ forceAll: true });
-        } catch (renderErr) {
-            console.error('[workspace-tabs:applySnapshot] 节点渲染异常，执行自愈降级:', renderErr);
-            window.renderNodes?.({ forceAll: true });
-        }
-        window.renderEdges?.();
-        window.updateAlignPanelVisibility?.();
-        window.updateCanvasStatus?.();
 
-        // 视口节点自愈看门狗：防止切换标签页时节点挂载遗漏导致只剩线条
-        if (state.nodes.length > 0) {
-            requestAnimationFrame(() => {
-                const mounted = (window.viewport ? window.viewport.querySelectorAll('.node').length : 0);
-                if (mounted === 0 && state.nodes.length > 0) {
-                    console.warn('[workspace-tabs:applySnapshot] 检测到标签页切换后节点挂载缺失，自动触发自愈重绘');
-                    window.markAllNodesDirty?.();
-                    window.renderNodes?.({ forceAll: true });
-                    window.renderEdges?.();
+    const retiredImages = new Map();
+    const retiredUrls = new Set();
+    let retireTimer = null;
+
+    function scheduleImageRelease() {
+        if (!retireTimer && (retiredImages.size || retiredUrls.size)) {
+            retireTimer = setTimeout(releaseUnusedImages, 120);
+        }
+    }
+
+    function releaseUnusedImages() {
+        retireTimer = null;
+        if (window.isWorkspaceFileBusy?.() || window.isCanvasClipboardPending?.() || window.photoshopImportCancelHandler) {
+            scheduleImageRelease();
+            return;
+        }
+        const byOwner = new Map();
+        const used = new Set();
+        const historyRefs = new Set();
+        window.canvasTabs.forEachWorkspaceSnapshot(tab => {
+            const local = byOwner.get(tab.imageResources) || new Set();
+            collectWorkspaceImagePaths(tab, local);
+            byOwner.set(tab.imageResources, local);
+            for (const path of local) used.add(path);
+        });
+        for (const item of window.globalHistory || []) {
+            if (item?.imageRef) historyRefs.add(item.imageRef);
+            for (const key of [item?.url, item?.fullImage, item?.thumb]) if (key) used.add(key);
+        }
+        for (const [resources, candidates] of retiredImages) {
+            const local = byOwner.get(resources);
+            for (const [ref, entry] of candidates) {
+                if (entry !== resources.get(ref) || local?.has(ref) || historyRefs.has(ref) ||
+                    used.has(entry.url) || used.has(entry.originalUrl)) continue;
+                resources.delete(ref);
+                if (entry.url) retiredUrls.add(entry.url);
+                if (window.importedImageObjectUrls?.has(entry.originalUrl)) retiredUrls.add(entry.originalUrl);
+            }
+        }
+        retiredImages.clear();
+        for (const url of retiredUrls) {
+            if (used.has(url) || !String(url).startsWith('blob:')) continue;
+            URL.revokeObjectURL(url);
+            window.importedImageObjectUrls?.delete(url);
+            window.workspaceImageUrlRefCache?.delete(url);
+            window.imageBlobCache?.delete(url);
+            window.imageClipboardPngCache?.delete(url);
+        }
+        if (retiredUrls.size) {
+            window.canvasTabs.forEachWorkspaceSnapshot(snapshot => {
+                const urls = snapshot.blobUrls || [];
+                for (let i = urls.length - 1; i >= 0; i--) {
+                    if (retiredUrls.has(urls[i]) && !used.has(urls[i])) urls.splice(i, 1);
                 }
             });
+            retiredUrls.clear();
         }
-        isRestoring = false;
+    }
+
+    function retireHistoryImages(resources, versions, currentNodes) {
+        if (!resources?.size || !versions.length) return;
+        const candidates = retiredImages.get(resources) || new Map();
+        const retained = new Set(currentNodes);
+        const consider = item => {
+            const ref = item?.imageRef;
+            const entry = ref && resources.get(ref);
+            if (entry) candidates.set(ref, entry);
+        };
+        for (const version of versions) for (const node of version.nodes || []) {
+            if (retained.has(node)) continue;
+            consider(node);
+            if (Array.isArray(node.results)) node.results.forEach(consider);
+            if (Array.isArray(node.processorResults)) node.processorResults.forEach(consider);
+        }
+        if (candidates.size) retiredImages.set(resources, candidates);
+        scheduleImageRelease();
     }
 
     function releaseTabResourceUrls(tab) {
-        if (!tab) return;
-        (tab.blobUrls || []).forEach(url => {
-            try { URL.revokeObjectURL(url); } catch (e) {}
+        generationRuntime.discardChats(tab);
+        for (const url of tab.blobUrls || []) retiredUrls.add(url);
+        tab.imageResources?.forEach(entry => {
+            if (entry?.url) retiredUrls.add(entry.url);
+            if (window.importedImageObjectUrls?.has(entry?.originalUrl)) retiredUrls.add(entry.originalUrl);
         });
-        tab.blobUrls = [];
-        if (tab.imageResources && typeof tab.imageResources.forEach === 'function') {
-            tab.imageResources.forEach(entry => {
-                if (entry && entry.url) {
-                    if (String(entry.url).startsWith('blob:')) {
-                        try { URL.revokeObjectURL(entry.url); } catch (e) {}
-                    }
-                    entry.url = '';
-                }
-            });
-        }
+        scheduleImageRelease();
+    }
+
+    function getUnsavedTabs() {
+        const current = getActiveTab();
+        const pending = tabs.filter(tab => tab !== current && tab.dirty);
+        if (current && window.canvasDirty) pending.unshift(current);
+        return pending;
     }
 
     function getActiveTab() {
-        return tabs.find(tab => tab.id === activeTabId) || null;
+        return CanvasDocument.active;
     }
 
     function setButtonIconIfDockInactive(button, icon) {
@@ -403,10 +416,7 @@
         if (isRestoring) return;
         const tab = getActiveTab();
         if (!tab) return;
-        const prevTitle = getTabTitle(tab);
-        const prevDirty = !!tab.dirty;
-        Object.assign(tab, captureGlobals());
-        if (prevTitle !== getTabTitle(tab) || prevDirty !== !!tab.dirty) renderTabs();
+        if (displayedTitle !== getTabTitle(tab) || displayedDirty !== !!tab.dirty) renderTabs();
     }
 
     function getTabTitle(tab) {
@@ -424,7 +434,7 @@
         if (detailEl) {
             const nodeCount = Array.isArray(tab?.nodes) ? tab.nodes.length : 0;
             const edgeCount = Array.isArray(tab?.edges) ? tab.edges.length : 0;
-            detailEl.textContent = `当前标签页包含 ${nodeCount} 个节点、${edgeCount} 条连线。关闭前保存可保留这些修改。`;
+            detailEl.textContent = `当前标签页包含 ${nodeCount} 个节点、${edgeCount} 条连线。关闭前保存可保留这些修改。` + workspaceDraftNotice(tab.nodes);
         }
         if (modal) {
             modal.classList.add('show');
@@ -446,11 +456,14 @@
         resolver(action || 'cancel');
     }
 
+    let displayedTitle, displayedDirty;
     function renderTabs() {
+        displayedTitle = getTabTitle(getActiveTab());
+        displayedDirty = !!getActiveTab()?.dirty;
         const list = document.getElementById('canvas-tabs-list');
         if (!list) return;
         list.innerHTML = tabs.map(tab => `
-            <button class="canvas-tab${tab.id === activeTabId ? ' active' : ''}${tab.dirty ? ' dirty' : ''}" type="button" data-tab-id="${escapeHtml(tab.id)}" title="${escapeHtml(getTabTitle(tab))}">
+            <button class="canvas-tab${tab === getActiveTab() ? ' active' : ''}${tab.dirty ? ' dirty' : ''}" type="button" data-tab-id="${escapeHtml(tab.id)}" title="${escapeHtml(getTabTitle(tab))}">
                 <span class="canvas-tab-dirty"></span>
                 <span class="canvas-tab-title">${escapeHtml(getTabTitle(tab))}</span>
                 <span class="canvas-tab-close" data-close-tab-id="${escapeHtml(tab.id)}" title="关闭标签">
@@ -460,20 +473,75 @@
         `).join('');
     }
 
-    function switchToTab(tabId) {
-        if (tabId === activeTabId) return;
-        const next = tabs.find(tab => tab.id === tabId);
-        if (!next) return;
+
+    function activateTab(next, initialize = false, replace = false) {
+
+        if (state.interaction.mode === 'selecting') {
+            flushPendingCanvasPointerMove();
+            resetCanvasInteractionState();
+        }
+        window.finishCanvasScissorSession?.({ notify: false });
+        window.flushCanvasTextEdit();
         syncActiveFromGlobals();
-        activeTabId = tabId;
-        applySnapshot(next);
-        renderTabs();
+        const previous = getActiveTab();
+        const replaceIndex = replace ? tabs.indexOf(previous) : -1;
+        const adding = replaceIndex < 0 && !tabs.includes(next);
+        isRestoring = true;
+        try {
+            if (adding) tabs.push(next);
+            if (replaceIndex >= 0) tabs[replaceIndex] = next;
+            applySnapshot(next);
+            if (initialize && !window.historyStates.length) {
+                window.recordHistory?.({ fullSnapshot: true, label: next.fileName ? '打开画布' : '初始画布' });
+                window.markCanvasClean?.();
+            }
+            renderTabs();
+            next.viewToken = Symbol();
+        } catch (err) {
+            if (adding) tabs = tabs.filter(tab => tab !== next);
+            if (replaceIndex >= 0) tabs[replaceIndex] = previous;
+            if (previous) {
+                previous.viewToken = null;
+                applySnapshot(previous);
+                renderTabs();
+                previous.viewToken = Symbol();
+            }
+            throw err;
+        } finally {
+            isRestoring = false;
+        }
+        if (replaceIndex >= 0) {
+            window.stopWorkspaceImageImport?.(previous);
+            window.stopTabGenerations?.(previous);
+            releaseTabResourceUrls(previous);
+        }
+        CanvasBus.emit(CanvasEvents.CANVAS_TAB_SWITCHED, next);
+        window.restoreWorkspaceImageResources?.();
+    }
+
+
+    function replaceCurrent(snapshot, initialize) {
+        const previous = getActiveTab();
+        const next = new CanvasDocument({ ...snapshot, id: previous?.id || makeTabId(),
+            title: snapshot.fileName || previous?.title });
+        try {
+            activateTab(next, initialize, true);
+        } catch (error) {
+            if (next !== getActiveTab()) releaseTabResourceUrls(next);
+            throw error;
+        }
+        return next;
+    }
+
+    function switchToTab(tabId) {
+        const next = tabs.find(tab => tab.id === tabId);
+        if (!next || (next === getActiveTab() && next.viewToken)) return;
+        activateTab(next);
     }
 
     function createTab(options = {}) {
-        syncActiveFromGlobals();
         const snapshot = options.snapshot || createBlankSnapshot();
-        const tab = {
+        const tab = new CanvasDocument({
             id: makeTabId(),
             title: options.title || '',
             ...snapshot,
@@ -482,18 +550,10 @@
             fileHandle: options.fileHandle ?? snapshot.fileHandle ?? null,
             lastFileSize: options.lastFileSize ?? snapshot.lastFileSize ?? 0,
             dirty: options.dirty ?? snapshot.dirty ?? false
-        };
-        tabs.push(tab);
-        activeTabId = tab.id;
-        applySnapshot(tab);
-        if (!window.historyStates.length) {
-            window.recordHistory?.({ fullSnapshot: true, label: tab.fileName ? '打开画布' : '初始画布' });
-            window.markCanvasClean?.();
-            syncActiveFromGlobals();
-        }
-        renderTabs();
+        });
+        activateTab(tab, true);
         if (tab.fileName && tab.fileName !== '未命名画布') {
-            addToRecentFiles(tab.fileName || tab.title, tab.filePath, tab.fileHandle);
+            addToRecentFiles(tab);
         }
         return tab;
     }
@@ -502,19 +562,29 @@
         const tab = tabs.find(item => item.id === tabId);
         if (!tab) return false;
 
-        // 存入最近关闭历史
+
+        if (getActiveTab() === tab) {
+            const index = tabs.indexOf(tab);
+            const next = tabs[index + 1] || tabs[index - 1];
+            if (next) activateTab(next);
+            else createTab({ title: '未命名画布' });
+        }
+
+
         try {
-            if (activeTabId === tabId) {
-                tab.snapshot = captureGlobals();
-            }
-            closedTabsInMemory = closedTabsInMemory.filter(item => item.id !== tab.id && (!item.filePath || item.filePath !== tab.filePath));
+            closedTabsInMemory = closedTabsInMemory.filter(item => {
+                if (item.id === tab.id) return false;
+                if (!item.filePath || item.filePath !== tab.filePath) return true;
+                releaseTabResourceUrls(item);
+                return false;
+            });
             closedTabsInMemory.unshift(tab);
             if (closedTabsInMemory.length > 10) {
                 const discarded = closedTabsInMemory.pop();
                 releaseTabResourceUrls(discarded);
             }
             if (tab.fileName && tab.fileName !== '未命名画布') {
-                addToRecentFiles(tab.fileName || tab.title, tab.filePath, tab.fileHandle);
+                addToRecentFiles(tab);
             }
             if (tab.filePath || (tab.fileName && tab.fileName !== '未命名画布')) {
                 updateLastClosedCanvasRecord({ title: tab.fileName || tab.title, filePath: tab.filePath });
@@ -523,26 +593,19 @@
             console.error('Failed to save tab to history:', err);
         }
 
-        if (tabs.length <= 1) createTab({ title: '未命名画布' });
-        const index = tabs.findIndex(item => item.id === tabId);
+        window.stopWorkspaceImageImport?.(tab);
+        window.stopTabGenerations?.(tab);
         tabs = tabs.filter(item => item.id !== tabId);
-        if (activeTabId === tabId) {
-            const next = tabs[Math.max(0, Math.min(index, tabs.length - 1))];
-            activeTabId = next?.id || '';
-            if (next) applySnapshot(next);
-        }
-        // 内存缓存以备恢复，不再立即释放
+
         renderTabs();
         return true;
     }
 
     function restoreTabFromHistory(historyTab) {
-        closedTabsInMemory = closedTabsInMemory.filter(item => item.id !== historyTab.id);
         syncActiveFromGlobals();
         const initialBlankTabId = (tabs.length === 1 && isInitialBlankTab(tabs[0])) ? tabs[0].id : null;
-        tabs.push(historyTab);
-        activeTabId = historyTab.id;
-        applySnapshot(historyTab);
+        activateTab(historyTab);
+        closedTabsInMemory = closedTabsInMemory.filter(item => item.id !== historyTab.id);
         if (initialBlankTabId) {
             const blankTab = tabs.find(t => t.id === initialBlankTabId);
             if (blankTab) releaseTabResourceUrls(blankTab);
@@ -552,56 +615,46 @@
     }
 
     async function closeTab(tabId) {
-        syncActiveFromGlobals();
-        const tab = tabs.find(item => item.id === tabId);
-        if (!tab) return;
-        if (tab.dirty) {
-            const action = await openTabCloseConfirmModal(tab);
-            if (action === 'cancel') return;
-            if (action === 'save') {
-                const previousActiveTabId = activeTabId;
-                if (activeTabId !== tabId) switchToTab(tabId);
-                const saved = await window.saveWorkspaceWithDialog?.();
-                syncActiveFromGlobals();
-                if (!saved) {
-                    if (previousActiveTabId !== tabId && tabs.some(item => item.id === previousActiveTabId)) {
-                        switchToTab(previousActiveTabId);
-                    }
-                    return;
-                }
-                removeTab(tabId);
-                if (previousActiveTabId !== tabId && tabs.some(item => item.id === previousActiveTabId)) {
-                    switchToTab(previousActiveTabId);
-                }
-                return;
-            }
-        }
-        removeTab(tabId);
+        await runWorkspaceClose(() => closeWorkspaceTab(tabId, false));
     }
 
     async function closeCurrentTabOrApp() {
-        syncActiveFromGlobals();
-        const currentTabs = tabs || [];
-        if (currentTabs.length <= 1) {
-            const tab = currentTabs[0];
-            if (tab && tab.dirty) {
-                const action = await openTabCloseConfirmModal(tab);
-                if (action === 'cancel') return;
-                if (action === 'save') {
-                    const saved = await window.saveWorkspaceWithDialog?.();
-                    if (!saved) return;
-                }
-            }
-            if (typeof window.postNativeCloseConfirmResult === 'function' && window.chrome?.webview) {
-                window.postNativeCloseConfirmResult('discard');
-            } else {
-                window.close();
-            }
+        if (tabs.length === 1 && window.chrome?.webview?.postMessage) {
+            window.chrome.webview.postMessage({ type: 'requestCanvasClose' });
             return;
         }
-        if (activeTabId) {
-            await closeTab(activeTabId);
+        await runWorkspaceClose(() => closeWorkspaceTab(getActiveTab()?.id, tabs.length === 1));
+    }
+
+    async function closeWorkspaceTab(tabId, exitAfterClose) {
+        const tab = tabs.find(item => item.id === tabId);
+        if (!tab) return;
+        if (tab === getActiveTab()) window.flushCanvasTextEdit();
+        syncActiveFromGlobals();
+        const previous = getActiveTab();
+        if (tab.dirty) {
+            const version = workspaceRevision(tab);
+            const activeView = previous?.viewToken;
+            const action = await openTabCloseConfirmModal(tab);
+            if (action !== 'save' && action !== 'discard') return;
+            if (!canApplyCloseDecision(tab, version, activeView)) return;
+            if (action === 'save') {
+                if (previous !== tab) switchToTab(tabId);
+                const saved = await window.saveWorkspaceWithDialog?.({ closing: true });
+                syncActiveFromGlobals();
+                if (!saved || getActiveTab() !== tab || tab.dirty || !matchesWorkspaceRevision(tab, version)) {
+                    if (getActiveTab() === tab && previous !== tab && tabs.includes(previous)) switchToTab(previous.id);
+                    return;
+                }
+            }
         }
+        if (exitAfterClose) {
+            if (tabs.length !== 1 || getActiveTab() !== tab) return;
+            window.close();
+            return;
+        }
+        removeTab(tabId);
+        if (previous !== tab && tabs.includes(previous)) switchToTab(previous.id);
     }
 
     function makeOpenProgressReporter() {
@@ -631,26 +684,36 @@
             });
             syncActiveFromGlobals();
             const initialBlankTabId = (tabs.length === 1 && isInitialBlankTab(tabs[0])) ? tabs[0].id : null;
-            const tab = createTab({
-                title: snapshot.fileName || options.title || '未命名画布',
-                snapshot,
-                fileName: snapshot.fileName,
-                filePath: snapshot.filePath,
-                fileHandle: snapshot.fileHandle,
-                lastFileSize: snapshot.lastFileSize,
-                dirty: false
-            });
+            let tab;
+            try {
+                window.throwIfWorkspaceImportAborted?.(controller?.signal);
+                if (options.startupRequest && options.startupRequest !== startupRequest) {
+                    releaseTabResourceUrls(snapshot);
+                    window.operationLog?.record('打开画布', '已取消');
+                    return null;
+                }
+                tab = createTab({
+                    title: snapshot.fileName || options.title || '未命名画布',
+                    snapshot,
+                    dirty: false
+                });
+            } catch (err) {
+                releaseTabResourceUrls(snapshot);
+                throw err;
+            }
             if (tab && initialBlankTabId) {
                 const blankTab = tabs.find(t => t.id === initialBlankTabId);
                 if (blankTab) releaseTabResourceUrls(blankTab);
                 tabs = tabs.filter(t => t.id !== initialBlankTabId);
                 renderTabs();
             }
-            window.showSaveProgress?.('正在导入画布...', '导入完成', 100);
-            setTimeout(() => window.hideOpenWorkspacePending?.(), 160);
-            if (!options.suppressImportToast) window.showToast?.('画布已导入');
+            CanvasBus.emit(CanvasEvents.WORKSPACE_COMMITTED, {
+                message: options.suppressImportToast ? '' : '画布已导入', delay: 160
+            });
+            window.operationLog?.record('打开画布', '完成');
             return tab;
         } catch (err) {
+            window.operationLog?.record('打开画布', err?.name === 'AbortError' ? '已中止' : '失败');
             window.hideOpenWorkspacePending?.();
             if (err && err.name === 'AbortError') {
                 window.showToast?.('已中止画布导入');
@@ -693,7 +756,8 @@
                 path: normalizedPath,
                 size: fileData.size || fileSize || 0,
                 importController: controller,
-                suppressImportToast: options.suppressImportToast
+                suppressImportToast: options.suppressImportToast,
+                startupRequest: options.startupRequest
             });
         } catch (err) {
             window.hideOpenWorkspacePending?.();
@@ -708,29 +772,22 @@
         }
     }
 
-    function updateActiveFileInfo(info = {}) {
-        const tab = getActiveTab();
-        if (!tab) return;
+    function updateActiveFileInfo(info = {}, tab = getActiveTab()) {
+        if (!tab || !tabs.includes(tab)) return;
         if (info.name !== undefined) tab.fileName = info.name || '';
         if (info.path !== undefined) tab.filePath = info.path || '';
         if (info.handle !== undefined) tab.fileHandle = info.handle || null;
         if (info.size !== undefined) tab.lastFileSize = Number(info.size || 0);
         if (info.dirty !== undefined) tab.dirty = !!info.dirty;
-        window.currentCanvasFileName = tab.fileName || '';
-        window.currentCanvasFilePath = tab.filePath || '';
-        window.currentCanvasFileHandle = tab.fileHandle || null;
-        window.currentCanvasFileSize = tab.lastFileSize || 0;
 
-        // 记录到最近文件历史
+
+
         if (tab.fileName && tab.fileName !== '未命名画布') {
-            addToRecentFiles(tab.fileName || tab.title, tab.filePath, tab.fileHandle);
-        }
-        if (tab.filePath || (tab.fileName && tab.fileName !== '未命名画布')) {
+            addToRecentFiles(tab);
+        } else if (tab.filePath) {
             updateLastClosedCanvasRecord({ title: tab.fileName || tab.title, filePath: tab.filePath, size: tab.lastFileSize });
         }
-
-        renderTabs();
-        window.updateCanvasStatus?.();
+        CanvasBus.emit(CanvasEvents.CANVAS_DIRTY, { background: tab !== getActiveTab() });
     }
 
     function renderHistoryMenu() {
@@ -754,7 +811,7 @@
                 const title = tab.title || tab.fileName || '未命名画布';
                 item.innerHTML = `
                     <svg class="svg-icon" viewBox="0 0 24 24" style="flex-shrink:0;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="9" x2="15" y2="9"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg>
-                    <span class="menu-item-text" title="${title}">${title}</span>
+                    <span class="menu-item-text" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
                     <span class="menu-item-tip">内存缓存</span>
                 `;
                 item.addEventListener('click', () => {
@@ -775,23 +832,24 @@
             recentFiles.forEach(file => {
                 const item = document.createElement('div');
                 item.className = 'menu-item';
-                const key = file.filePath || file.title;
+                const key = /^recent:[0-9-]+$/.test(file.recentId) ? file.recentId : '';
                 const fileName = file.filePath ? (file.filePath.split(/[\\/]/).pop() || file.title) : file.title;
                 item.innerHTML = `
                     <svg class="svg-icon" viewBox="0 0 24 24" style="flex-shrink:0;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                    <span class="menu-item-text" title="${file.filePath || file.title}">${fileName}</span>
-                    <span class="menu-item-tip" title="${file.filePath || file.title}">${file.filePath ? '本地文件' : '历史画布'}</span>
+                    <span class="menu-item-text" title="${escapeHtml(file.filePath || file.title)}">${escapeHtml(fileName)}</span>
+                    <span class="menu-item-tip" title="${escapeHtml(file.filePath || file.title)}">${file.filePath ? '本地文件' : '历史画布'}</span>
                 `;
                 item.addEventListener('click', async () => {
                     document.getElementById('canvas-tab-history-menu').style.display = 'none';
-                    // 检查是否已经在已打开的页签中
-                    const existing = tabs.find(t => (t.filePath && t.filePath === file.filePath) || (t.fileName && t.fileName === file.title && !t.filePath));
+
+
+                    const existing = tabs.find(t => file.filePath ? t.filePath === file.filePath : key && recentIdFor(t) === key);
                     if (existing) {
                         switchToTab(existing.id);
                         window.showToast?.('已切换到已打开页签');
                         return;
                     }
-                    // 1. 如果有 filePath，且是在宿主环境，我们直接读取路径
+
                     if (file.filePath && typeof window.openKagyvFileFromNativePath === 'function') {
                         try {
                             await window.openKagyvFileFromNativePath(file.filePath, fileName);
@@ -800,10 +858,18 @@
                         }
                         return;
                     }
-                    // 2. 如果在浏览器环境下，尝试从 IndexedDB 获取 FileHandle
+
                     try {
-                        const handle = await getHandleFromDb(key);
-                        if (handle) {
+                        const handle = key && await getHandleFromDb(key);
+                        if (handle && handle.name === file.title) {
+                            for (const tab of tabs) {
+                                const openHandle = tab.fileHandle;
+                                if (!openHandle || !await handle.isSameEntry?.(openHandle)) continue;
+                                if (!tabs.includes(tab) || openHandle !== tab.fileHandle) continue;
+                                switchToTab(tab.id);
+                                return;
+                            }
+                            recentHandleIds.set(handle, key);
                             const permission = await handle.queryPermission({ mode: 'read' });
                             if (permission === 'granted' || (await handle.requestPermission({ mode: 'read' })) === 'granted') {
                                 const fileData = await handle.getFile();
@@ -814,7 +880,7 @@
                     } catch (err) {
                         console.warn('Failed to restore handle from db:', err);
                     }
-                    // 3. Fallback：如果都失败了，弹提示并引导用户重新选择
+
                     window.showToast?.(`安全限制：请重新选择并导入画布 ${fileName}`);
                     window.openKagyvFile?.();
                 });
@@ -879,26 +945,25 @@
         });
     }
 
-    // === 启动时恢复上一次画布弹窗与执行逻辑 ===
+
     async function promptStartupRestoreIfAvailable() {
-        // 1. 如果通过命令行传入了具体文件或外部已打开启动画布，跳过询问
-        if (window.startupWorkspaceOpened) return;
 
-        // 2. 检查策略偏好
+        if (startupRequest) return;
+
+
         const action = getStartupRestoreAction();
-        if (action === 'never') return; // 用户已勾选“不再提示”，默认直接进入空白画布
+        if (action === 'never') return;
 
-        // 3. 读取上一次关闭的画布记录
+
         const lastRecord = getLastClosedCanvasRecord();
         if (!lastRecord || !lastRecord.filePath) return;
 
-        // 4. 若配置为“总是自动恢复”
+
         if (action === 'always') {
-            restoreLastClosedCanvas(lastRecord);
-            return;
+            return restoreLastClosedCanvas(lastRecord);
         }
 
-        // 5. 默认 'ask' 模式：弹窗询问
+
         const modal = document.getElementById('startup-restore-confirm-modal');
         if (!modal) return;
 
@@ -928,35 +993,48 @@
         modal.classList.add('show');
     }
 
-    async function restoreLastClosedCanvas(record) {
-        if (!record || !record.filePath) return;
-        try {
-            if (typeof openNativePathInNewTab === 'function') {
-                syncActiveFromGlobals();
-                const initialBlankTab = (tabs.length === 1 && isInitialBlankTab(tabs[0]))
-                    ? tabs[0].id
-                    : null;
 
-                const newTab = await openNativePathInNewTab(record.filePath, record.title || '', {
-                    size: record.size || 0,
-                    suppressImportToast: true
-                });
-                if (newTab && initialBlankTab) {
-                    const blankTab = tabs.find(t => t.id === initialBlankTab);
-                    if (blankTab) releaseTabResourceUrls(blankTab);
-                    tabs = tabs.filter(t => t.id !== initialBlankTab);
-                    renderTabs();
-                }
-                if (typeof window.showToast === 'function') {
-                    window.showToast(`✅ 已恢复上一次画布「${record.title || ''}」`);
-                }
-                return;
+    let startupRequest = null;
+
+    async function openStartupWorkspace(record, explicit = false) {
+        const path = String(record?.filePath || '').trim();
+        if (!path) return null;
+        const prior = startupRequest;
+        if (explicit) document.getElementById('startup-restore-confirm-modal')?.classList.remove('show');
+        if (prior && (prior.path === path || !explicit || prior.explicit)) {
+            if (explicit && prior.path === path) prior.explicit = true;
+            return !!(await prior.promise);
+        }
+        const request = { path, explicit };
+        startupRequest = request;
+        request.promise = (async () => {
+            if (prior) await prior.promise.catch(() => null);
+            const tab = await openNativePathInNewTab(path, record.title || '', {
+                size: record.size || 0,
+                suppressImportToast: !request.explicit,
+                startupRequest: request
+            });
+            if (tab && !request.explicit && request === startupRequest) {
+                window.showToast?.('✅ 已恢复上一次画布「' + (record.title || '') + '」');
             }
+            return !!tab;
+        })();
+        let opened = false;
+        try {
+            opened = !!(await request.promise);
+            return opened;
+        } finally {
+            if (!opened && request === startupRequest) startupRequest = null;
+        }
+    }
+
+    async function restoreLastClosedCanvas(record) {
+        try {
+            return await openStartupWorkspace(record);
         } catch (err) {
             console.warn('[workspace-tabs] 恢复上一次画布失败:', err);
-            if (typeof window.showToast === 'function') {
-                window.showToast('无法自动恢复画布，请手动打开：' + (err.message || err));
-            }
+            window.showToast?.('无法自动恢复画布，请手动打开：' + (err.message || err));
+            return false;
         }
     }
 
@@ -965,8 +1043,7 @@
         const checkEl = document.getElementById('startup-restore-dont-ask-check');
         const dontAskAgain = checkEl ? checkEl.checked : false;
 
-        if (dontAskAgain) {
-            setStartupRestoreAction('never');
+        if (dontAskAgain && setStartupRestoreAction('never')) {
             if (typeof window.showToast === 'function') {
                 window.showToast('已设为不再提示，下次启动默认打开空白画布');
             }
@@ -987,20 +1064,54 @@
         if (!tabs.length) {
             createTab({
                 title: window.currentCanvasFileName || '未命名画布',
-                snapshot: captureGlobals()
+                snapshot: CanvasDocument.initialSnapshot()
             });
         }
         renderTabs();
         setTimeout(promptStartupRestoreIfAvailable, 400);
     });
 
+    CanvasBus.on(CanvasEvents.CANVAS_DIRTY, change => {
+        if (change?.background) renderTabs();
+        else syncActiveFromGlobals();
+    });
+    window.applyWorkspaceSnapshot = function applyWorkspaceSnapshot(snapshot, options = {}) {
+        return replaceCurrent(snapshot || {}, !!options.recordInitialHistory);
+    };
+
     window.canvasTabs = {
+        async clearRecentHandles() {
+            const db = await getDb();
+            try {
+                await new Promise((resolve, reject) => {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    tx.oncomplete = resolve;
+                    tx.onabort = () => reject(tx.error);
+                    tx.objectStore(storeName).clear();
+                });
+            } finally { db.close(); }
+        },
+        retireHistoryImages,
+        isOpen(tab) { return tabs.includes(tab); },
+        isRetained(tab) { return tabs.includes(tab) || closedTabsInMemory.includes(tab); },
+        recordChange(tab, options = {}) {
+
+            if (tab) return window.recordHistory(options, tab);
+        },
+        forEachWorkspaceSnapshot(visit) {
+            const current = getActiveTab();
+            if (current) visit(current);
+            for (const tab of tabs) if (tab !== current) visit(tab);
+            for (const tab of closedTabsInMemory) visit(tab);
+        },
+        getUnsavedTabs,
         createTab,
         switchToTab,
         closeTab,
         closeCurrentTabOrApp,
         getActiveTab,
         syncActiveFromGlobals,
+        replaceCurrent,
         openWorkspaceSourceInNewTab,
         openFileInNewTab,
         openNativePathInNewTab,
@@ -1013,6 +1124,7 @@
         updateLastClosedCanvasRecord,
         getStartupRestoreAction,
         setStartupRestoreAction,
+        openStartupWorkspace,
         promptStartupRestoreIfAvailable
     };
     window.closeCurrentTabOrApp = closeCurrentTabOrApp;
@@ -1028,7 +1140,7 @@
     window.setStartupRestoreAction = setStartupRestoreAction;
     window.promptStartupRestoreIfAvailable = promptStartupRestoreIfAvailable;
 
-    // 标签页关闭确认弹窗及启动恢复弹窗快捷键绑定
+
     window.addEventListener('keydown', event => {
         const restoreModal = document.getElementById('startup-restore-confirm-modal');
         if (restoreModal && restoreModal.classList.contains('show')) {
@@ -1053,7 +1165,7 @@
         if (!modal || !modal.classList.contains('show')) return;
         if (event.isComposing) return;
 
-        // 防御输入框输入
+
         const active = document.activeElement;
         const isEditing = active && (
             active.tagName === 'INPUT' || 

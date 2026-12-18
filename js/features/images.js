@@ -1,19 +1,22 @@
-// === 图片处理、强制抓取及专属右键菜单系统 ===
+
         window.globalSelectedImage = null; 
         window.rightClickedImgUrl = null;
         window.rightClickedImageItems = [];
         window.rightClickedImageTarget = null;
-        window.folderNodeDirectoryHandles = window.folderNodeDirectoryHandles || new Map();
-        window.folderNodeFileHandles = window.folderNodeFileHandles || new Map();
+        const pendingFolderSelections = new WeakMap();
+        const pendingFolderRefreshes = new WeakMap();
+        let folderListingVersion = 0;
+
+        const folderPreviewEntry = Symbol('folderPreviewEntry');
+        const folderPreviewJobs = new WeakMap();
+        const folderOriginalJobs = new WeakMap();
+        const pendingFolderRenders = new WeakSet();
 
         const FOLDER_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif'];
         const IMPORTED_IMAGE_PREVIEW_SIZE = 600;
         const IMAGE_SAFE_DECODE_MAX_PIXELS = 80 * 1000 * 1000;
         const IMAGE_SAFE_LARGE_FILE_BYTES = 48 * 1024 * 1024;
         const IMAGE_SAFE_PREVIEW_MAX_PIXELS = 720 * 720;
-        const DEFAULT_CANVAS_PREVIEW_IMAGE_SIZE = 420;
-        const savedImageQuality = localStorage.getItem('sys_canvas_image_quality');
-        window.CANVAS_PREVIEW_IMAGE_SIZE = savedImageQuality === 'original' ? 99999 : (Number(savedImageQuality) || DEFAULT_CANVAS_PREVIEW_IMAGE_SIZE);
         const IMAGE_BLOB_CACHE_MAX_BYTES = 160 * 1024 * 1024;
         const IMAGE_BLOB_CACHE_MAX_ITEMS = 12;
         const IMAGE_PNG_CACHE_MAX_BYTES = 120 * 1024 * 1024;
@@ -70,7 +73,8 @@
         }
 
         function putLimitedCache(cache, key, value, maxBytes, maxItems) {
-            if (!cache || !key || !value) return value;
+
+            if (!cache || !key || !value || value instanceof File || window.canvasImageResources?.has(key)) return value;
             const bytes = Number(value.size || value.byteLength || 0) || 0;
             cache.set(key, { value, bytes, time: Date.now() });
             let total = 0;
@@ -92,85 +96,22 @@
             return value;
         }
 
-        async function getNativeImagePathBlob(path, mime = 'image/png') {
-            const nativePath = String(path || '').trim();
-            if (!nativePath || !window.nativeBridge || !window.nativeBridge.isAvailable()) return null;
-            const result = await window.nativeBridge.request('readFolderImage', { path: nativePath }, { timeoutMs: 300000 });
-            if (!result || !result.dataBase64) return null;
-            const sourceMime = result.mimeType || mime || 'image/png';
-            const response = await fetch(`data:${sourceMime};base64,${result.dataBase64}`);
-            return await response.blob();
-        }
-
         async function getCachedWorkspaceImageBlobByUrl(url) {
             const key = String(url || '').trim();
-            if (!key || !window.canvasImageResources) return null;
-            
-            // 1. 若 key 直接是 imageRef 标识
-            if (window.canvasImageResources.has(key)) {
-                const directEntry = window.canvasImageResources.get(key);
-                if (directEntry) {
-                    if (directEntry.blob instanceof Blob && directEntry.blob.size > 0) return directEntry.blob;
-                    if (directEntry.data instanceof Blob && directEntry.data.size > 0) return directEntry.data;
-                    if (directEntry.tempPath) {
-                        const blob = await getNativeImagePathBlob(directEntry.tempPath, directEntry.mime || directEntry.sourceMime || 'image/png');
-                        if (blob && blob.size > 0) {
-                            directEntry.blob = blob;
-                            return blob;
-                        }
-                    }
-                    if (directEntry.data instanceof ArrayBuffer || ArrayBuffer.isView(directEntry.data)) {
-                        const blob = new Blob([directEntry.data], { type: directEntry.mime || 'image/png' });
-                        directEntry.blob = blob;
-                        return blob;
-                    }
-                }
-            }
+            const images = window.canvasImageResources;
+            if (!key || !images?.size || key.startsWith('data:')) return null;
 
-            // 2. 查 workspaceImageUrlRefCache
-            const directRef = window.workspaceImageUrlRefCache && window.workspaceImageUrlRefCache.get(key);
-            const directEntry = directRef ? window.canvasImageResources.get(directRef) : null;
-            let entries = directEntry
-                ? [[directRef, directEntry]]
-                : Array.from(window.canvasImageResources.entries()).filter(([, entry]) => entry && (entry.originalUrl === key || entry.url === key || entry.tempUrl === key));
-            
-            // 3. 若常规未命中，遍历画布所有节点反向查寻关联资源的 imageRef / tempPath
-            if (entries.length === 0 && window.state && Array.isArray(window.state.nodes)) {
-                for (const n of window.state.nodes) {
-                    if (!n) continue;
-                    const matchNode = (n.fullImage === key || n.thumb === key || n.content === key || n.cropResultUrl === key || n.stitchResultUrl === key || n.processorResultUrl === key);
-                    if (matchNode && n.imageRef && window.canvasImageResources.has(n.imageRef)) {
-                        entries.push([n.imageRef, window.canvasImageResources.get(n.imageRef)]);
-                        break;
-                    }
-                    if (n.type === 'preview' && Array.isArray(n.results)) {
-                        const matchRes = n.results.find(r => r && (r.url === key || r.originalUrl === key || r.thumb === key || r.fullImage === key));
-                        if (matchRes && matchRes.imageRef && window.canvasImageResources.has(matchRes.imageRef)) {
-                            entries.push([matchRes.imageRef, window.canvasImageResources.get(matchRes.imageRef)]);
-                            break;
-                        }
-                    }
+            const matches = entry => entry && (entry.url === key || entry.originalUrl === key || entry.tempUrl === key);
+            let ref = images.has(key) ? key : window.workspaceImageUrlRefCache?.get(key);
+            if (!images.has(key) && !matches(images.get(ref))) {
+                ref = null;
+                for (const [id, entry] of images) {
+                    if (matches(entry)) { ref = id; break; }
                 }
             }
-
-            for (const [, entry] of entries) {
-                if (!entry) continue;
-                if (entry.blob instanceof Blob && entry.blob.size > 0) return entry.blob;
-                if (entry.data instanceof Blob && entry.data.size > 0) return entry.data;
-                if (entry.tempPath) {
-                    const blob = await getNativeImagePathBlob(entry.tempPath, entry.mime || entry.sourceMime || 'image/png');
-                    if (blob && blob.size > 0) {
-                        entry.blob = blob;
-                        return blob;
-                    }
-                }
-                if (entry.data instanceof ArrayBuffer || ArrayBuffer.isView(entry.data)) {
-                    const blob = new Blob([entry.data], { type: entry.mime || 'image/png' });
-                    entry.blob = blob;
-                    return blob;
-                }
-            }
-            return null;
+            const entry = images.get(ref);
+            if (!entry || !(entry.blob || entry.data || entry.tempPath || entry.sliceSource || entry.archiveOffset)) return null;
+            return window.readWorkspaceOriginal(ref);
         }
 
         function formatImageBytes(bytes) {
@@ -357,7 +298,53 @@
                     throw e;
                 }
             }
-            return `${parsed.base}_${Date.now()}.${parsed.ext}`;
+            throw new Error('同名文件过多，无法确定可用名称');
+        }
+
+
+        let folderWriteQueue = Promise.resolve();
+        function writeFolderImage(handle, filename, blob) {
+            const directory = 'kaguya:folder:' + handle.name.toLowerCase();
+            const save = async () => {
+                const occupied = new Error('同名文件正在被写入，请稍后重试');
+                if (!blob.size) throw new Error('图片内容为空');
+                const expected = await window.workspaceFileVersion(blob);
+                for (let attempt = 0; attempt < 8; attempt++) {
+                    const name = await getUniqueFolderFileName(handle, filename);
+                    const file = await handle.getFileHandle(name, { create: true });
+                    let stream;
+                    try {
+                        stream = await file.createWritable({ mode: 'exclusive' });
+                        const checkEmpty = async () => {
+                            if ((await file.getFile()).size) throw occupied;
+                        };
+                        const write = async renew => {
+                            await checkEmpty();
+                            await stream.write(blob);
+                            if (renew) await renew(checkEmpty);
+                            else await checkEmpty();
+                            await stream.close();
+                        };
+
+                        if (stream.mode === 'exclusive') await write();
+                        else await commitWithDatabaseLock(directory + ':' + name.toLowerCase(), write, () => occupied);
+                    } catch (error) {
+                        try { await stream?.abort(); } catch {}
+                        if (error === occupied || (!stream && error.name === 'NoModificationAllowedError')) continue;
+                        throw error;
+                    }
+                    const saved = await file.getFile();
+                    if (saved.size !== blob.size || (await window.workspaceFileVersion(saved)).split(':')[2] !== expected.split(':')[2]) {
+                        throw new Error('图片写入后内容不符，请检查输出文件');
+                    }
+                    return { path: name };
+                }
+                throw occupied;
+            };
+            return requestCanvasLock(directory, {}, save, () => {
+                folderWriteQueue = folderWriteQueue.then(save, save);
+                return folderWriteQueue;
+            });
         }
 
         function blobToDataUrl(blob) {
@@ -375,6 +362,7 @@
             return {
                 type: 'folder-image',
                 folderNodeId: options.folderNodeId || '',
+                [folderBinding]: options[folderBinding],
                 name: options.name || options.relativePath || '文件夹图片',
                 path: options.path || '',
                 relativePath: options.relativePath || options.name || '',
@@ -388,14 +376,17 @@
             };
         }
 
+        function getFolderImageRef(node, index) {
+            const item = node.folderImages?.[index];
+            if (!item) return null;
+            const ref = buildFolderImageEntry({ ...item, folderNodeId: node.id, index });
+            ref[folderPreviewEntry] = item;
+            return ref;
+        }
+
         function getFolderNodeImageRefs(node) {
             if (!node || node.type !== 'folder' || !Array.isArray(node.folderImages)) return [];
-            return node.folderImages
-                .map((item, index) => buildFolderImageEntry({
-                    ...item,
-                    folderNodeId: node.id,
-                    index
-                }));
+            return node.folderImages.map((item, index) => getFolderImageRef(node, index));
         }
 
         function getThumbnailSize(width, height, maxSize = 400) {
@@ -513,11 +504,11 @@
 
         async function buildCanvasPreviewImage(src, maxSize = null, outMeta = null) {
             if (!src) return '';
-            const limit = maxSize ?? (window.CANVAS_PREVIEW_IMAGE_SIZE || 420);
+            const limit = maxSize ?? (getCanvasPreviewImageSizeLimit());
             let objectUrl = '';
             const meta = outMeta || {};
             try {
-                // 1. 如果直接传入 Blob 对象（零转换极速路径）
+
                 if (src instanceof Blob) {
                     try { return await getThumbnailFromBlob(src, limit, meta); }
                     catch (e) {
@@ -525,7 +516,7 @@
                         return await getThumbnail(objectUrl, limit, meta);
                     }
                 }
-                // 2. 如果传入的是 imageRef 标识，优先从内存资源池直接提取 Blob
+
                 if (typeof src === 'string' && !src.startsWith('data:') && !src.startsWith('blob:') && !src.startsWith('http') && window.canvasImageResources?.has(src)) {
                     const entry = window.canvasImageResources.get(src);
                     const directBlob = (entry?.blob instanceof Blob && entry.blob.size > 0) ? entry.blob : (entry?.data instanceof Blob ? entry.data : null);
@@ -534,13 +525,13 @@
                         catch (e) {}
                     }
                 }
-                // 3. Data URL 格式
+
                 if (typeof src === 'string' && src.startsWith('data:image/')) {
                     const blob = await fetchImageBlob(src);
                     try { return await getThumbnailFromBlob(blob, limit, meta); }
                     catch (e) { return await getThumbnail(src, limit, meta); }
                 }
-                // 4. Blob URL 格式：优先通过反查直接定位原始内存 Blob，免除 Chromium 网络层 fetch(blobUrl) 的排队与竞争
+
                 if (typeof src === 'string' && src.startsWith('blob:')) {
                     const foundBlob = await getCachedWorkspaceImageBlobByUrl(src);
                     if (foundBlob instanceof Blob && foundBlob.size > 0) {
@@ -551,7 +542,7 @@
                     try { return await getThumbnailFromBlob(blob, limit, meta); }
                     catch (e) { return await getThumbnail(src, limit, meta); }
                 }
-                // 5. 普通网络或本地虚拟流 URL
+
                 const blob = await fetchImageBlob(src);
                 try { return await getThumbnailFromBlob(blob, limit, meta); }
                 catch (e) {
@@ -599,8 +590,21 @@
         async function prepareImageFileForCanvas(file, signal, options = {}) {
             if (!file) throw new Error('Image file is empty');
             throwIfImageImportAborted(signal);
+            const resources = options.resources || window.getImageImportResources?.(signal) || window.canvasImageResources;
             
-            // 为了兼顾 Web 版与 EXE 版，先创建一个 ObjectURL（Web版用来显示，EXE版用来做缩略图或临时使用）
+
+            const method = ({ file: '拖入', manual: '选择文件', paste: '粘贴', 'lightbox-drop': '拖入' })[options.sourceKind] || '外部导入';
+            if (file instanceof File && options.sourceKind !== 'external-path') {
+                try {
+                    const copy = await new Response(file.stream()).blob();
+                    if (!copy.size || copy.size !== file.size) throw new Error('导入图片不完整');
+                    file = new File([copy], file.name, { type: file.type, lastModified: file.lastModified });
+                } catch (error) {
+                    window.operationLog?.record('导入图片', '失败', { method, reason: '原图读取失败' });
+                    throw error;
+                }
+                throwIfImageImportAborted(signal);
+            }
             const objectUrl = URL.createObjectURL(file);
             registerImportedImageObjectUrl(objectUrl);
             try {
@@ -624,6 +628,7 @@
                     ? window.createWorkspaceImageRef(options.prefix || 'img_import')
                     : `img_import_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+                options.assertActive?.();
                 const resourceEntry = (typeof createArchiveResource === 'function')
                     ? createArchiveResource(imageRef, file.type || 'image/png', file, {
                         originalUrl: objectUrl,
@@ -639,35 +644,14 @@
                         filename: file.name || options.filename || options.title || '图片'
                     };
 
-                window.canvasImageResources = window.canvasImageResources || new Map();
-                window.canvasImageResources.set(imageRef, resourceEntry);
-                window.workspaceImageUrlRefCache = window.workspaceImageUrlRefCache || new Map();
-                window.workspaceImageUrlRefCache.set(objectUrl, imageRef);
-
-                // 物理磁盘暂存以完全异步后台模式触发，绝不阻塞拖入导入的主线程 UI
-                const localFilePath = String(file.path || options.path || '').trim();
-                if (localFilePath && typeof window.stageLocalImageResource === 'function') {
-                    window.stageLocalImageResource(imageRef, localFilePath, {
-                        filename: file.name || options.filename || options.title || '图片',
-                        mime: file.type || ''
-                    }).then(staged => {
-                        if (staged && staged.tempPath) {
-                            resourceEntry.tempPath = staged.tempPath;
-                        }
-                    }).catch(stageErr => {
-                        console.warn('[ImageImport] 本地物理图片快速暂存失败:', stageErr);
-                    });
-                } else if (typeof cacheWorkspaceImageBlobToTemp === 'function' && window.nativeBridge && window.nativeBridge.isAvailable()) {
-                    cacheWorkspaceImageBlobToTemp(imageRef, file, {
-                        filename: file.name || options.filename || options.title || '图片'
-                    }).then(tempInfo => {
-                        if (tempInfo && tempInfo.tempPath) {
-                            resourceEntry.tempPath = tempInfo.tempPath;
-                        }
-                    }).catch(e => {
-                        console.warn('[ImageImport] 异步生成图片缓存失败:', e);
-                    });
+                resources.set(imageRef, resourceEntry);
+                if (resources === window.canvasImageResources) {
+                    window.workspaceImageUrlRefCache = window.workspaceImageUrlRefCache || new Map();
+                    window.workspaceImageUrlRefCache.set(objectUrl, imageRef);
                 }
+
+                window.operationLog?.record('导入图片', '完成', { method }, resourceEntry);
+                window.stageWorkspaceImage(resourceEntry, file, { filename: resourceEntry.filename });
 
                 putLimitedCache(window.imageBlobCache, objectUrl, file, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
 
@@ -690,6 +674,7 @@
             } catch (err) {
                 try { URL.revokeObjectURL(objectUrl); } catch (e) {}
                 window.importedImageObjectUrls.delete(objectUrl);
+                window.operationLog?.record('导入图片', err?.name === 'AbortError' ? '已中止' : '失败', { method, reason: '导入失败' });
                 throw err;
             }
         }
@@ -713,15 +698,16 @@
             });
         }
 
-        async function readDirectoryHandleImages(handle, recursive, folderNodeId, prefix = '') {
+        async function readDirectoryHandleImages(handle, recursive, access, prefix = '') {
             const images = [];
             for await (const [name, entry] of handle.entries()) {
                 if (entry.kind === 'file') {
                     if (!isSupportedImageFileName(name)) continue;
                     const relativePath = prefix ? `${prefix}/${name}` : name;
-                    window.folderNodeFileHandles.set(`${folderNodeId}:${relativePath}`, entry);
+                    access.files.set(relativePath, entry);
                     images.push(buildFolderImageEntry({
-                        folderNodeId,
+                        folderNodeId: access.id,
+                        [folderBinding]: access,
                         name,
                         relativePath,
                         path: relativePath,
@@ -729,7 +715,7 @@
                     }));
                 } else if (recursive && entry.kind === 'directory') {
                     const nextPrefix = prefix ? `${prefix}/${name}` : name;
-                    images.push(...await readDirectoryHandleImages(entry, recursive, folderNodeId, nextPrefix));
+                    images.push(...await readDirectoryHandleImages(entry, recursive, access, nextPrefix));
                 }
             }
             return images;
@@ -745,120 +731,164 @@
             return permission === 'granted';
         }
 
-        async function selectFolderForNode(nodeId) {
-            const node = state.nodes.find(n => n.id === nodeId);
+        function folderAccess(node) {
+            const access = node?.[folderBinding];
+            return access && access.id === node.id && access.path === node.folderPath ? access : null;
+        }
+
+
+        async function loadFolderListing(node, path, handle) {
+            const recursive = !!node.includeSubfolders;
+            let images = [], skipped = 0, access = null;
+            if (path && window.nativeBridge?.isAvailable()) {
+                const result = await window.nativeBridge.request('listFolderImages', {
+                    directory: path, recursive
+                }, { timeoutMs: 300000 });
+                if (!Array.isArray(result?.files)) throw new Error('无法确认文件夹内容');
+                images = result.files.map((file, index) => buildFolderImageEntry({
+                    folderNodeId: node.id,
+                    name: file.name || file.relativePath || '图片 ' + (index + 1),
+                    path: file.path || '',
+                    relativePath: file.relativePath || file.name || '',
+                    url: file.dataBase64 ? 'data:' + (file.mimeType || getMimeTypeFromFileName(file.name)) + ';base64,' + file.dataBase64 : '',
+                    mimeType: file.mimeType || getMimeTypeFromFileName(file.name),
+                    index
+                }));
+                skipped = result.skipped || 0;
+            } else if (path) {
+                if (!handle) throw new Error('请使用选择按钮重新授权文件夹');
+                if (!await requestDirectoryHandlePermission(handle, 'read')) throw new Error('没有文件夹读取权限');
+                access = { id: node.id, path, handle, files: new Map(), version: ++folderListingVersion };
+                images = await readDirectoryHandleImages(handle, recursive, access);
+            }
+            return {
+                [folderBinding]: access,
+                folderPath: path, folderImages: images, folderImageCount: images.length,
+                folderSkippedCount: skipped, folderError: '',
+                folderStatus: !path ? '等待选择' : images.length ? images.length + ' 张图片' : '未找到图片',
+                folderRefreshedAt: path ? new Date().toLocaleTimeString('zh-CN', { hour12: false }) : ''
+            };
+        }
+
+        function renderFolderListing(node) {
+            markCanvasOutputsChanged([node.id]);
+            if (typeof syncAllNodeOrderedReferenceImages === 'function') syncAllNodeOrderedReferenceImages();
+            renderNodes();
+            renderEdges();
+        }
+
+        async function selectFolderForNode(nodeId, typedPath) {
+            const owner = CanvasDocument.active;
+            const node = owner?.findNode(nodeId);
             if (!node || node.type !== 'folder') return;
+            const request = {};
+            pendingFolderSelections.set(node, request);
+            const current = () => pendingFolderSelections.get(node) === request && owner.isCurrent(node);
             try {
-                const defaultPath = node.folderPath || window.lastSelectedFolderPath || '';
-                if (window.nativeBridge && window.nativeBridge.isAvailable()) {
-                    const result = await window.nativeBridge.request('chooseFolder', { currentPath: defaultPath }, { timeoutMs: 120000 });
-                    if (!result.path) return;
-                    node.folderPath = result.path;
-                    window.lastSelectedFolderPath = result.path;
-                } else if (window.showDirectoryPicker) {
-                    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-                    const canRead = await requestDirectoryHandlePermission(handle, 'read');
-                    if (!canRead) throw new Error('没有文件夹读取权限');
-                    window.folderNodeDirectoryHandles.set(node.id, handle);
-                    node.folderPath = handle.name || '浏览器文件夹';
-                } else {
-                    showToast('当前网页环境不支持选择文件夹，请在打包后的 exe 中使用');
-                    return;
+                let path = typedPath, handle = null;
+                if (path === undefined) {
+                    if (window.nativeBridge?.isAvailable()) {
+                        const currentPath = node.folderPath || window.lastSelectedFolderPath || '';
+                        const result = await window.nativeBridge.request('chooseFolder', { currentPath }, { timeoutMs: 0 });
+                        if (!result.path) return;
+                        path = result.path;
+                    } else if (window.showDirectoryPicker) {
+                        handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+                        path = handle.name || '浏览器文件夹';
+                    } else {
+                        showToast('当前网页环境不支持选择文件夹，请在打包后的 exe 中使用');
+                        return;
+                    }
                 }
-
-
+                if (!current()) return;
+                const listing = await loadFolderListing(node, path, handle);
+                if (!current()) return;
+                pendingFolderRefreshes.delete(node);
+                Object.assign(node, listing);
                 delete node.folderManualSize;
-                await refreshFolderNodeImages(node, { silent: true });
-                markNodeDirty(node.id);
-                if (typeof syncAllNodeOrderedReferenceImages === 'function') {
-                    syncAllNodeOrderedReferenceImages();
-                }
-                renderNodes(); renderEdges();
-                recordHistory();
-                showToast(`已载入 ${getFolderNodeImageRefs(node).length} 张文件夹图片`);
+                if (path && !handle) window.lastSelectedFolderPath = path;
+                canvasTabs.recordChange(owner);
+                renderFolderListing(node);
+                if (path) showToast('已载入 ' + listing.folderImageCount + ' 张文件夹图片');
             } catch (e) {
-                if (e.message !== 'cancelled' && e.name !== 'AbortError') {
+                if (current() && e.message !== 'cancelled' && e.name !== 'AbortError') {
                     showToast('选择文件夹失败：' + (e.message || e));
                 }
             }
         }
 
+        function changeFolderScope(node, recursive) {
+
+            pendingFolderSelections.delete(node);
+            pendingFolderRefreshes.delete(node);
+            const access = folderAccess(node);
+            if (access) node[folderBinding] = { ...access, files: new Map() };
+            Object.assign(node, {
+                includeSubfolders: recursive, orderedRefImages: null, folderImages: [],
+                folderImageCount: 0, folderSkippedCount: 0, folderRefreshedAt: '', folderError: '',
+                folderStatus: node.folderPath ? '读取中...' : '等待选择'
+            });
+            syncAllNodeOrderedReferenceImages();
+        }
+
+
+        function scheduleFolderListingRender(owner, node) {
+            if (!owner.isCurrent(node)) return;
+            markCanvasOutputsChanged([node.id]);
+            if (pendingFolderRenders.has(owner)) return;
+            pendingFolderRenders.add(owner);
+            requestAnimationFrame(() => {
+                pendingFolderRenders.delete(owner);
+                if (owner !== CanvasDocument.active) return;
+                syncAllNodeOrderedReferenceImages();
+                renderNodes();
+            });
+        }
+
         async function refreshFolderNodeImages(node, options = {}) {
-            if (!node || node.type !== 'folder') return [];
-            
-            if (!node.folderPath) {
-                if (window.folderNodeDirectoryHandles) {
-                    window.folderNodeDirectoryHandles.delete(node.id);
-                }
-                node.folderImages = [];
-                node.folderImageCount = 0;
-                node.folderStatus = '等待选择';
-                node.folderError = '';
-                delete node.folderRefreshedAt;
-                if (!options.silent) {
-                    markNodeDirty(node.id);
-                    if (typeof syncAllNodeOrderedReferenceImages === 'function') {
-                        syncAllNodeOrderedReferenceImages();
-                    }
-                    renderNodes();
-                    renderEdges();
-                }
-                return [];
+            if (!node || node.type !== 'folder') return null;
+            const owner = options.owner || CanvasDocument.active;
+            const path = node.folderPath || '';
+            const handle = folderAccess(node)?.handle;
+            const recursive = !!node.includeSubfolders;
+            const pending = pendingFolderRefreshes.get(node);
+            if (options.silent && pending?.current()) return pending.done;
+            const request = { current };
+            function current() {
+                return pendingFolderRefreshes.get(node) === request && owner.owns(node) && canvasTabs.isOpen(owner)
+                    && (node.folderPath || '') === path && folderAccess(node)?.handle === handle
+                    && !!node.includeSubfolders === recursive;
+            }
+            pendingFolderRefreshes.set(node, request);
+            request.done = read();
+            try {
+                return await request.done;
+            } finally {
+                if (pendingFolderRefreshes.get(node) === request) pendingFolderRefreshes.delete(node);
             }
 
-            node.folderStatus = '读取中...';
-            node.folderError = '';
-            if (!options.silent) { markNodeDirty(node.id); renderNodes(); }
-
-            try {
-                let images = [];
-                if (window.nativeBridge && window.nativeBridge.isAvailable() && node.folderPath) {
-                    const result = await window.nativeBridge.request('listFolderImages', {
-                        directory: node.folderPath,
-                        recursive: !!node.includeSubfolders
-                    }, { timeoutMs: 300000 });
-                    images = (result.files || []).map((file, index) => buildFolderImageEntry({
-                        folderNodeId: node.id,
-                        name: file.name || file.relativePath || `图片 ${index + 1}`,
-                        path: file.path || '',
-                        relativePath: file.relativePath || file.name || '',
-                        url: file.dataBase64 ? `data:${file.mimeType || getMimeTypeFromFileName(file.name)};base64,${file.dataBase64}` : '',
-                        mimeType: file.mimeType || getMimeTypeFromFileName(file.name),
-                        index
-                    }));
-                    node.folderSkippedCount = result.skipped || 0;
-                } else {
-                    const handle = window.folderNodeDirectoryHandles.get(node.id);
-                    if (handle) {
-                        const canRead = await requestDirectoryHandlePermission(handle, 'read');
-                        if (!canRead) throw new Error('没有文件夹读取权限');
-                        for (const key of window.folderNodeFileHandles.keys()) {
-                            if (key.startsWith(`${node.id}:`)) window.folderNodeFileHandles.delete(key);
-                        }
-                        images = await readDirectoryHandleImages(handle, !!node.includeSubfolders, node.id);
-                    } else {
-                        images = getFolderNodeImageRefs(node);
-                    }
-                }
-
-                node.folderImages = images;
-                node.folderImageCount = images.length;
-                node.folderStatus = images.length > 0 ? `${images.length} 张图片` : '未找到图片';
-                node.folderRefreshedAt = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-                return images;
-            } catch (e) {
-                node.folderStatus = '读取失败';
-                node.folderError = e.message || String(e);
-                if (!options.silent) showToast('读取文件夹失败：' + node.folderError);
-                return getFolderNodeImageRefs(node);
-            } finally {
+            async function read() {
                 if (!options.silent) {
+                    node.folderStatus = '读取中...';
                     markNodeDirty(node.id);
-                    if (typeof syncAllNodeOrderedReferenceImages === 'function') {
-                        syncAllNodeOrderedReferenceImages();
-                    }
                     renderNodes();
-                    renderEdges();
+                }
+                try {
+                    const listing = await loadFolderListing(node, path, handle);
+                    if (!current()) return null;
+                    Object.assign(node, listing);
+                    if (options.silent) scheduleFolderListingRender(owner, node);
+                    if (options.recordHistory) canvasTabs.recordChange(owner, { historyGroup: options.historyGroup, changedNodeIds: [node.id] });
+                    return getFolderNodeImageRefs(node);
+                } catch (error) {
+                    if (current()) {
+                        node.folderStatus = '读取失败';
+                        node.folderError = error.message || String(error);
+                        if (!options.silent) showToast('读取文件夹失败：' + node.folderError);
+                    }
+                    return null;
+                } finally {
+                    if (current() && !options.silent && owner.isCurrent(node)) renderFolderListing(node);
                 }
             }
         }
@@ -871,20 +901,31 @@
             if (!ref || !isFolderRef) return getReferenceImageUrl(ref);
             if (ref.originalUrl && ref.originalUrl.startsWith('data:image/')) return ref.originalUrl;
             if (ref.url && ref.url.startsWith('data:image/') && ref.url !== ref.thumb) return ref.url;
+            const entry = ref[folderPreviewEntry] || ref;
+            const pending = folderOriginalJobs.get(entry);
+            if (pending) return pending;
+            const job = readFolderOriginal(ref);
+            folderOriginalJobs.set(entry, job);
+            try { return await job; }
+            finally { if (folderOriginalJobs.get(entry) === job) folderOriginalJobs.delete(entry); }
+        }
+
+        async function readFolderOriginal(ref) {
             if (window.nativeBridge && window.nativeBridge.isAvailable() && ref.path) {
                 const result = await window.nativeBridge.request('readFolderImage', {
                     path: ref.path
                 }, { timeoutMs: 300000 });
                 if (!result || !result.dataBase64) throw new Error('文件夹图片读取失败');
                 const origUrl = `data:${result.mimeType || ref.mimeType || getMimeTypeFromFileName(ref.name)};base64,${result.dataBase64}`;
-                ref.originalUrl = origUrl;
+
                 return origUrl;
             }
-            const handle = window.folderNodeFileHandles.get(`${ref.folderNodeId}:${ref.relativePath || ref.path || ref.name || ''}`);
+            const access = ref[folderBinding];
+            const handle = access?.id === ref.folderNodeId && access?.files.get(ref.relativePath || ref.path || ref.name || '');
             if (!handle) throw new Error('文件夹图片权限已失效，请重新选择文件夹');
             const file = await handle.getFile();
             const origUrl = await readFileAsDataURL(file);
-            ref.originalUrl = origUrl;
+
             return origUrl;
         }
 
@@ -894,43 +935,33 @@
                 (ref.type === 'parallel-ref' && ref.refType === 'folder-image')
             );
             if (!ref || !isFolderRef) return getReferenceImageUrl(ref);
-            if (ref.thumb && (ref.thumb.startsWith('data:image/') || ref.thumb.startsWith('blob:'))) return ref.thumb;
+            const entry = ref[folderPreviewEntry];
+            if (entry?.thumb || ref.thumb) return entry?.thumb || ref.thumb;
             if (ref.url && (ref.url.startsWith('data:image/') || ref.url.startsWith('blob:'))) return ref.url;
 
-            const cacheKey = ref.path || `${ref.folderNodeId}:${ref.relativePath || ref.path || ref.name || ''}`;
-            if (cacheKey && window.thumbnailCache && window.thumbnailCache.has(cacheKey)) {
-                const cached = window.thumbnailCache.get(cacheKey);
-                if (cached) {
-                    ref.thumb = cached;
-                    const folderNode = state.nodes.find(n => n.id === ref.folderNodeId && n.type === 'folder');
-                    const folderImages = Array.isArray(folderNode?.folderImages) ? folderNode.folderImages : [];
-                    const matchKey = ref.relativePath || ref.path || ref.name || '';
-                    const folderItem = folderImages.find(item => (item.relativePath || item.path || item.name || '') === matchKey);
-                    if (folderItem) folderItem.thumb = cached;
-                    return cached;
-                }
-            }
 
-            const dataUrl = await readFolderImageAsDataUrl(ref);
-            const thumb = await getThumbnail(dataUrl, maxSize);
-            if (!thumb) return '';
-
-            ref.thumb = thumb;
-            if (cacheKey && window.addToThumbnailCache) {
-                window.addToThumbnailCache(cacheKey, thumb);
+            const key = entry || ref;
+            let job = folderPreviewJobs.get(key);
+            if (!job || job.maxSize !== maxSize) {
+                const done = readFolderImageAsDataUrl({ ...ref }).then(src => getThumbnail(src, maxSize));
+                job = { maxSize, done };
+                folderPreviewJobs.set(key, job);
             }
-            const folderNode = state.nodes.find(n => n.id === ref.folderNodeId && n.type === 'folder');
-            const folderImages = Array.isArray(folderNode?.folderImages) ? folderNode.folderImages : [];
-            const matchKey = ref.relativePath || ref.path || ref.name || '';
-            const folderItem = folderImages.find(item => (item.relativePath || item.path || item.name || '') === matchKey);
-            if (folderItem) folderItem.thumb = thumb;
-            return thumb;
+            try {
+                const thumb = await job.done;
+                if (!thumb) return '';
+                ref.thumb = thumb;
+                if (entry && folderPreviewJobs.get(key) === job) entry.thumb = thumb;
+                return thumb;
+            } finally {
+                if (folderPreviewJobs.get(key) === job) folderPreviewJobs.delete(key);
+            }
         }
 
         function hasWritableFolderTarget(node) {
             if (!node || node.type !== 'folder') return false;
             if (window.nativeBridge && window.nativeBridge.isAvailable()) return !!(node.folderPath && node.folderPath.trim());
-            return !!window.folderNodeDirectoryHandles.get(node.id);
+            return !!folderAccess(node)?.handle;
         }
 
         async function saveBlobToFolderNode(blob, filename, node) {
@@ -940,26 +971,25 @@
                 return saveBlobToNativePath(blob, safeName, node.folderPath);
             }
 
-            const handle = window.folderNodeDirectoryHandles.get(node.id);
+            const handle = folderAccess(node)?.handle;
             if (!handle) throw new Error('文件夹节点还没有可写目录');
             const canWrite = await requestDirectoryHandlePermission(handle, 'readwrite');
             if (!canWrite) throw new Error('没有文件夹写入权限');
-            const uniqueName = await getUniqueFolderFileName(handle, safeName);
-            const fileHandle = await handle.getFileHandle(uniqueName, { create: true });
-            const writable = await fileHandle.createWritable();
-            await writable.write(blob);
-            await writable.close();
-            return { path: uniqueName };
+            return writeFolderImage(handle, safeName, blob);
         }
 
         async function saveImageResultsToFolderNode(imageResults, folderNode, options = {}) {
-            const stats = { saved: 0, failed: 0, errors: [] };
+
+            if (folderNode) folderNode = { ...folderNode };
+            const stats = { saved: 0, failed: 0, errors: [], unsaved: [] };
+            const owner = options.owner || CanvasDocument.active;
+            const outputs = imageResults.map(item => bindImageAction(item, owner));
             const folderPrefix = options.prefix || getDownloadFilenamePrefix();
             const targetDirectory = (folderNode?.folderPath || '').trim();
             const isNative = !!(targetDirectory && window.nativeBridge && window.nativeBridge.isAvailable());
 
             for (let idx = 0; idx < imageResults.length; idx++) {
-                const res = imageResults[idx];
+                const res = outputs[idx];
                 try {
                     const fallbackExt = options.fallbackFormat || 'png';
                     let ext = typeof getImageExtensionFromUrl === 'function'
@@ -974,9 +1004,8 @@
 
                     let copied = false;
                     if (isNative) {
-                        const localSourcePath = typeof resolveImageItemLocalSourcePath === 'function'
-                            ? resolveImageItemLocalSourcePath({ res, url: res.url, imageRef: res.imageRef })
-                            : '';
+                        const localSourcePath = res[actionOriginal] || owner === CanvasDocument.active
+                            ? resolveImageItemLocalSourcePath(res) : res.tempPath;
                         if (localSourcePath) {
                             try {
                                 const copyRes = await window.nativeBridge.request('copyLocalFile', {
@@ -996,15 +1025,17 @@
                     }
 
                     if (!copied) {
-                        const blob = await fetchImageBlob(res.url);
+                        const blob = await readImageActionBlob(res);
                         await saveBlobToFolderNode(blob, filename, folderNode);
                         stats.saved++;
                     }
                 } catch (e) {
                     stats.failed++;
+                    stats.unsaved.push(imageResults[idx]);
                     stats.errors.push(e.message || String(e));
                 }
             }
+            window.debugMonitor?.addLog?.('image', '文件夹输出', { total: outputs.length, count: stats.saved });
             return stats;
         }
 
@@ -1025,7 +1056,7 @@
             if (!node) return '';
             const thumb = node.thumb || node.content || '';
             const sizeOpt = { origW: node.origW, origH: node.origH };
-            // 若节点已经过草图编辑或画板裁切（具有 imageSketch 或 sourceQuality 为 image-sketch），必须优先使用裁剪/编辑后的最新全分辨率图，绝不能取用旧的未裁剪底图 imageRef
+
             if (node.imageSketch || node.sourceQuality === 'image-sketch') {
                 if (node.fullImage && isLikelyFullResolutionImageUrl(node.fullImage, thumb, sizeOpt)) {
                     return node.fullImage;
@@ -1073,10 +1104,31 @@
         }
 
         function getPreviewImageItems(node) {
-            if (!node || !node.results) return [];
+            if (!Array.isArray(node?.results)) return [];
             return node.results
                 .map((res, index) => ({ res, index }))
-                .filter(item => item.res.type === 'image');
+                .filter(item => item.res?.type === 'image');
+        }
+
+
+        function selectPreviewOutputs(selections, { focus = true, refresh = true } = {}) {
+            const owner = CanvasDocument.active;
+            const changed = [];
+            let handled = false;
+            for (const { node, index } of selections) {
+                if (!owner?.owns(node) || node.type !== 'preview' || !node.results?.[index]) continue;
+                const before = getPreviewActiveImage(node);
+                if (focus) node.previewMode = 'focus';
+                node.activePreviewIndex = index;
+                if (focus) fitPreviewNodeToContent(node);
+                if (getPreviewActiveImage(node) !== before) changed.push(node.id);
+                else markNodesDirtyByIds([node.id]);
+                handled = true;
+            }
+            if (!handled) return false;
+            if (changed.length) markCanvasOutputsChanged(changed);
+            commitCanvasEdit({}, { owner, record: !!changed.length, nodes: refresh, edges: refresh });
+            return true;
         }
 
         function getPreviewActiveImage(node) {
@@ -1116,22 +1168,15 @@
                 if (!active) return '';
                 return getPreviewResultBestUrl(active);
             }
-            if (node.type === 'crop') {
-                if (!node.cropResultUrl && node.imageRef && typeof getWorkspaceImageUrl === 'function') {
-                    node.cropResultUrl = getWorkspaceImageUrl(node.imageRef) || '';
+            const output = NodeRegistry.outputFor(node);
+            if (output) {
+                if (node.type === 'crop' && !hasCropSelection(node)) return '';
+                if (!node[output.url] && node.imageRef) node[output.url] = getWorkspaceImageUrl(node.imageRef) || '';
+                if (node[output.url]) return node[output.url];
+                if (node.type === 'crop' && !node.cropResultPending) node.cropOutputRequested = true;
+                if (node.type === 'imageProcessor' && !node.processorBusy && typeof scheduleImageProcessorNode === 'function') {
+                    scheduleImageProcessorNode(node, { delayMs: 0, previewOnly: true, showToast: false });
                 }
-                if (!node.cropResultUrl && !node.cropResultPending) node.cropOutputRequested = true;
-                return node.cropResultUrl || '';
-            }
-            if (node.type === 'stitch') {
-                if (!node.stitchResultUrl && node.imageRef && typeof getWorkspaceImageUrl === 'function') {
-                    node.stitchResultUrl = getWorkspaceImageUrl(node.imageRef) || '';
-                }
-                return node.stitchResultUrl || '';
-            }
-            if (node.type === 'imageProcessor') {
-                if (node.processorResultUrl) return node.processorResultUrl;
-                if (typeof scheduleImageProcessorNode === 'function') scheduleImageProcessorNode(node, { delayMs: 0 });
                 return '';
             }
             if (node.type === 'folder') {
@@ -1149,7 +1194,7 @@
             return '';
         }
 
-        async function getNodeOutputImageUrlAsync(node) {
+        async function getNodeOutputImageUrlAsync(node, outputOwner = null) {
             if (!node) return '';
             if (node.type === 'folder') {
                 const firstImage = getFolderNodeImageRefs(node)[0];
@@ -1177,23 +1222,9 @@
                         return node.content;
                     }
                 }
-                if (node.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                    try {
-                        const blob = await getWorkspaceImageBlob(node.imageRef);
-                        if (blob && blob instanceof Blob && blob.size > 0) {
-                            const blobUrl = URL.createObjectURL(blob);
-                            window.canvasBlobUrls = window.canvasBlobUrls || [];
-                            window.canvasBlobUrls.push(blobUrl);
-                            const wsRes = typeof getWorkspaceImageResource === 'function' ? getWorkspaceImageResource(node.imageRef) : null;
-                            if (wsRes) wsRes.url = blobUrl;
-                            node.fullImage = blobUrl;
-                            return blobUrl;
-                        }
-                    } catch (_) {}
-                }
-                if (node.imageRef && typeof getWorkspaceImageUrl === 'function') {
-                    const packedUrl = getWorkspaceImageUrl(node.imageRef);
-                    if (packedUrl) return packedUrl;
+                if (node.imageRef && getWorkspaceImageResource(node.imageRef)) {
+                    const ref = node.imageRef;
+                    return window.resolveWorkspaceOriginalUrl(ref, () => node.imageRef === ref, outputOwner);
                 }
                 if (node.fullImage && isLikelyFullResolutionImageUrl(node.fullImage, thumb, sizeOpt)) {
                     return node.fullImage;
@@ -1218,23 +1249,9 @@
             if (node.type === 'preview') {
                 const active = getPreviewActiveImage(node);
                 if (!active) return '';
-                if (active.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                    try {
-                        const blob = await getWorkspaceImageBlob(active.imageRef);
-                        if (blob && blob instanceof Blob && blob.size > 0) {
-                            const blobUrl = URL.createObjectURL(blob);
-                            window.canvasBlobUrls = window.canvasBlobUrls || [];
-                            window.canvasBlobUrls.push(blobUrl);
-                            const wsRes = typeof getWorkspaceImageResource === 'function' ? getWorkspaceImageResource(active.imageRef) : null;
-                            if (wsRes) wsRes.url = blobUrl;
-                            active.fullImage = blobUrl;
-                            return blobUrl;
-                        }
-                    } catch (_) {}
-                }
-                if (active.imageRef && typeof getWorkspaceImageUrl === 'function') {
-                    const packedUrl = getWorkspaceImageUrl(active.imageRef);
-                    if (packedUrl) return packedUrl;
+                if (active.imageRef && getWorkspaceImageResource(active.imageRef)) {
+                    const ref = active.imageRef;
+                    return window.resolveWorkspaceOriginalUrl(ref, () => active.imageRef === ref && getPreviewActiveImage(node) === active, outputOwner);
                 }
                 if (active.originalUrl) return active.originalUrl;
                 if (active.fullImage) return active.fullImage;
@@ -1242,18 +1259,11 @@
                 return getPreviewResultBestUrl(active);
             }
             if (node.type === 'crop') {
+                if (!hasCropSelection(node)) return '';
                 if (node.cropResultUrl) return node.cropResultUrl;
-                if (node.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                    try {
-                        const blob = await getWorkspaceImageBlob(node.imageRef);
-                        if (blob && blob instanceof Blob && blob.size > 0) {
-                            const blobUrl = URL.createObjectURL(blob);
-                            window.canvasBlobUrls = window.canvasBlobUrls || [];
-                            window.canvasBlobUrls.push(blobUrl);
-                            node.cropResultUrl = blobUrl;
-                            return blobUrl;
-                        }
-                    } catch (_) {}
+                if (node.imageRef && getWorkspaceImageResource(node.imageRef)) {
+                    const ref = node.imageRef;
+                    return window.resolveWorkspaceOriginalUrl(ref, () => node.imageRef === ref, outputOwner);
                 }
                 if (!node.cropResultUrl && !node.cropResultPending && typeof runCropNodeOutput === 'function') {
                     try {
@@ -1264,32 +1274,28 @@
             }
             if (node.type === 'stitch') {
                 if (node.stitchResultUrl) return node.stitchResultUrl;
-                if (node.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                    try {
-                        const blob = await getWorkspaceImageBlob(node.imageRef);
-                        if (blob && blob instanceof Blob && blob.size > 0) {
-                            const blobUrl = URL.createObjectURL(blob);
-                            window.canvasBlobUrls = window.canvasBlobUrls || [];
-                            window.canvasBlobUrls.push(blobUrl);
-                            node.stitchResultUrl = blobUrl;
-                            return blobUrl;
-                        }
-                    } catch (_) {}
+                if (node.imageRef && getWorkspaceImageResource(node.imageRef)) {
+                    const ref = node.imageRef;
+                    return window.resolveWorkspaceOriginalUrl(ref, () => node.imageRef === ref, outputOwner);
                 }
                 return node.stitchResultUrl || '';
             }
             return getNodeOutputImageUrl(node);
         }
 
-        function getNodeOutputImageReference(node) {
+        function getNodeOutputImageReference(node, visitedCameras) {
             if (!node) return null;
             if (node.type === 'camera') {
                 if (node.passthroughReferenceImage === false) return null;
+
+                const visited = visitedCameras || new Set();
+                if (visited.has(node.id)) return null;
+                visited.add(node.id);
                 const inEdges = state.edges.filter(e => e.target === node.id);
                 for (const edge of inEdges) {
                     const src = state.nodes.find(n => n.id === edge.source);
                     if (src) {
-                        const ref = getNodeOutputImageReference(src);
+                        const ref = getNodeOutputImageReference(src, visited);
                         if (ref) return ref;
                     }
                 }
@@ -1415,36 +1421,32 @@
         function getNodeReferenceImageUrls(node, options = {}) {
             if (!node) return [];
             const includeParallelInputs = !!options.includeParallelInputs;
-            const directInEdges = state.edges.filter(e => e.target === node.id);
+            const reference = options.inputs?.reference || getNodeOutputImageReference;
+            const sources = options.inputs?.sources || (id => getCanvasEdgeSources(state.edges.filter(e => e.target === id)));
+            const children = options.inputs?.children || (id => state.nodes.filter(n => n.groupId === id));
             const refs = [];
 
-            directInEdges.forEach(edge => {
-                const src = state.nodes.find(n => n.id === edge.source);
-                if (!src) return;
+            sources(node.id).forEach(src => {
 
                 if (src.type === 'folder') {
                     refs.push(...getFolderNodeImageRefs(src));
                 } else if (src.type === 'group') {
-                    const groupChildren = state.nodes.filter(n => n.groupId === src.id);
-                    groupChildren.forEach(child => {
+                    children(src.id).forEach(child => {
                         if (child.type === 'folder') {
                             refs.push(...getFolderNodeImageRefs(child));
                         } else {
-                            const groupRef = getNodeOutputImageReference(child);
+                            const groupRef = reference(child);
                             if (groupRef) refs.push(groupRef);
                         }
                     });
                 } else {
-                    const directRef = getNodeOutputImageReference(src);
+                    const directRef = reference(src);
                     if (directRef) refs.push(directRef);
                 }
 
                 if (!includeParallelInputs || src.type !== 'parallel') return;
 
-                const parallelInEdges = state.edges.filter(e => e.target === src.id);
-                for (const parallelEdge of parallelInEdges) {
-                    const parallelSrc = state.nodes.find(n => n.id === parallelEdge.source);
-                    if (!parallelSrc) continue;
+                for (const parallelSrc of sources(src.id)) {
 
                     if (parallelSrc.type === 'folder') {
                         const folderRefs = getFolderNodeImageRefs(parallelSrc);
@@ -1458,6 +1460,8 @@
                                 filename: getReferenceImageFilename(firstRef, ''),
                                 originalFilename: getReferenceImageFilename(firstRef, ''),
                                 folderNodeId: firstRef.folderNodeId,
+                                [folderBinding]: firstRef[folderBinding],
+                                [folderPreviewEntry]: firstRef[folderPreviewEntry],
                                 path: firstRef.path,
                                 relativePath: firstRef.relativePath,
                                 name: firstRef.name,
@@ -1466,7 +1470,7 @@
                             break;
                         }
                     } else if (parallelSrc.type === 'group') {
-                        const groupChildren = state.nodes.filter(n => n.groupId === parallelSrc.id);
+                        const groupChildren = children(parallelSrc.id);
                         let foundRef = null;
                         for (const gChild of groupChildren) {
                             if (gChild.type === 'folder') {
@@ -1476,7 +1480,7 @@
                                     break;
                                 }
                             } else {
-                                const gRef = getNodeOutputImageReference(gChild);
+                                const gRef = reference(gChild);
                                 if (gRef) {
                                     foundRef = gRef;
                                     break;
@@ -1485,7 +1489,7 @@
                         }
                         if (foundRef) {
                             const isFolder = foundRef && typeof foundRef === 'object' && foundRef.type === 'folder-image';
-                            const parallelUrl = foundRef && typeof foundRef === 'object' ? (foundRef.url || getReferenceImageUrl(foundRef)) : getReferenceImageUrl(foundRef);
+                            const parallelUrl = isFolder ? (foundRef.url || '') : getReferenceImageUrl(foundRef);
                             const parallelThumb = foundRef && typeof foundRef === 'object' && foundRef.thumb && foundRef.thumb !== parallelUrl ? foundRef.thumb : '';
                             refs.push({
                                 type: 'parallel-ref',
@@ -1495,6 +1499,8 @@
                                 filename: getReferenceImageFilename(foundRef, ''),
                                 originalFilename: getReferenceImageFilename(foundRef, ''),
                                 folderNodeId: foundRef.folderNodeId,
+                                [folderBinding]: foundRef[folderBinding],
+                                [folderPreviewEntry]: foundRef[folderPreviewEntry],
                                 path: foundRef.path,
                                 relativePath: foundRef.relativePath,
                                 name: foundRef.name,
@@ -1503,7 +1509,7 @@
                             break;
                         }
                     } else {
-                        const parallelRef = getNodeOutputImageReference(parallelSrc);
+                        const parallelRef = reference(parallelSrc);
                         if (!parallelRef) continue;
                         const parallelUrl = parallelRef && typeof parallelRef === 'object' ? (parallelRef.url || getReferenceImageUrl(parallelRef)) : getReferenceImageUrl(parallelRef);
                         const parallelThumb = parallelRef && typeof parallelRef === 'object' && parallelRef.thumb && parallelRef.thumb !== parallelUrl ? parallelRef.thumb : '';
@@ -1538,13 +1544,14 @@
         }
 
         function resolveImageItemLocalSourcePath(item = {}) {
+            if (item[actionOriginal]) return item.localSourcePath || '';
             if (item.localSourcePath && typeof item.localSourcePath === 'string' && item.localSourcePath.trim()) {
                 return item.localSourcePath.trim();
             }
             const key = String(item.url || '').trim();
             const ref = String(item.imageRef || '').trim();
 
-            // 1. 直接由 imageRef 查找 window.canvasImageResources
+
             if (ref && window.canvasImageResources && window.canvasImageResources.has(ref)) {
                 const entry = window.canvasImageResources.get(ref);
                 if (entry && entry.tempPath && typeof entry.tempPath === 'string' && entry.tempPath.trim()) {
@@ -1552,7 +1559,7 @@
                 }
             }
 
-            // 2. 从 item.res / item.node 直接提取
+
             if (item.res && item.res.tempPath && typeof item.res.tempPath === 'string' && item.res.tempPath.trim()) {
                 return item.res.tempPath.trim();
             }
@@ -1563,18 +1570,18 @@
                 }
             }
 
-            // 3. 从 workspaceImageUrlRefCache 映射反查
+
             if (key && window.workspaceImageUrlRefCache && window.workspaceImageUrlRefCache.has(key)) {
                 const cachedRef = window.workspaceImageUrlRefCache.get(key);
                 if (cachedRef && window.canvasImageResources && window.canvasImageResources.has(cachedRef)) {
                     const entry = window.canvasImageResources.get(cachedRef);
-                    if (entry && entry.tempPath && typeof entry.tempPath === 'string' && entry.tempPath.trim()) {
+                    if (entry && [entry.url, entry.originalUrl, entry.tempUrl].includes(key) && entry.tempPath && typeof entry.tempPath === 'string' && entry.tempPath.trim()) {
                         return entry.tempPath.trim();
                     }
                 }
             }
 
-            // 4. 从 canvasImageResources 遍历反查原始 URL
+
             if (key && window.canvasImageResources) {
                 for (const [, entry] of window.canvasImageResources.entries()) {
                     if (entry && (entry.originalUrl === key || entry.url === key || entry.tempUrl === key)) {
@@ -1585,7 +1592,7 @@
                 }
             }
 
-            // 5. 从 nodeId 反查关联的画布节点
+
             if (item.nodeId && window.state && Array.isArray(window.state.nodes)) {
                 const node = window.state.nodes.find(n => n.id === item.nodeId);
                 if (node) {
@@ -1726,12 +1733,8 @@
                 ? syncAllNodeOrderedReferenceImages()
                 : [];
             if (typeof markNodeDirty === 'function') markNodeDirty(context.node.id);
-            if (typeof recordHistory === 'function') {
-                const changedNodeIds = [context.node.id, ...(linkedNodeIds || [])];
-                recordHistory({ changedNodeIds, label: '重命名图片' });
-            }
-            if (typeof renderNodes === 'function') renderNodes();
-            if (typeof renderEdges === 'function') renderEdges();
+            const changedNodeIds = [context.node.id, ...(linkedNodeIds || [])];
+            commitCanvasEdit({ changedNodeIds, label: '重命名图片' }, { node: context.node, edges: true });
             if (typeof showToast === 'function') showToast(`图片已重命名为 ${nextFilename}`);
             return { ok: true, changed: true, filename: nextFilename };
         }
@@ -1792,6 +1795,7 @@
         function syncNodeOrderedReferenceImagesWithReport(node, options = {}) {
             if (!node || (node.type !== 'ai' && node.type !== 'chat')) return { refs: [], changed: false };
             const rawDirectImages = getNodeReferenceImageUrls(node, {
+                inputs: options.inputs,
                 includeParallelInputs: options.includeParallelInputs != null ? !!options.includeParallelInputs : node.type === 'ai'
             });
             if (!node.orderedRefImages) {
@@ -1816,11 +1820,12 @@
 
             node.orderedRefImages.forEach(oldItem => {
                 const key = getReferenceImageSourceKey(oldItem);
-                if (rawMap.has(key)) {
+                if (rawMap.has(key) && !seenKeys.has(key)) {
                     const newItem = rawMap.get(key);
                     if (
                         oldItem.url !== newItem.url
                         || oldItem.thumb !== newItem.thumb
+                        || oldItem[folderPreviewEntry] !== newItem[folderPreviewEntry]
                         || getReferenceImageFilename(oldItem, '') !== getReferenceImageFilename(newItem, '')
                     ) {
                         changed = true;
@@ -1877,16 +1882,17 @@
             if (!window.state || !Array.isArray(state.nodes)) return [];
             const changedIds = [];
             const nodeIdFilter = options.nodeIds ? new Set(options.nodeIds) : null;
-            state.nodes.forEach(node => {
-                if (!node || (node.type !== 'ai' && node.type !== 'chat')) return;
-                if (nodeIdFilter && !nodeIdFilter.has(node.id)) return;
+            const targets = state.nodes.filter(node => node && (node.type === 'ai' || node.type === 'chat') &&
+                (!nodeIdFilter || nodeIdFilter.has(node.id)));
+            const inputs = targets.length > 1 ? indexCanvasInputs() : null;
+            for (const node of targets) {
                 const result = syncNodeOrderedReferenceImagesWithReport(node, {
+                    inputs,
                     includeParallelInputs: options.includeParallelInputs != null ? !!options.includeParallelInputs : node.type === 'ai'
                 });
-                if (!result.changed) return;
-                changedIds.push(node.id);
-                if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-            });
+                if (result.changed) changedIds.push(node.id);
+            }
+            if (changedIds.length) markCanvasDependenciesDirty(changedIds);
             return changedIds;
         }
 
@@ -1903,12 +1909,14 @@
             const size = (options.width && options.height)
                 ? { width: options.width, height: options.height }
                 : computeImageNodeFastSize(w, h);
+            options.assertActive?.();
             Object.assign(node, {
                 content: thumbBase64,
                 thumb: thumbBase64,
                 fullImage: src,
-                imageRef: Object.prototype.hasOwnProperty.call(options, 'imageRef') ? (options.imageRef || '') : (node.imageRef || ''),
-                workspaceId: Object.prototype.hasOwnProperty.call(options, 'workspaceId') ? (options.workspaceId || '') : (node.workspaceId || ''),
+                imageSketch: null,
+                imageRef: options.imageRef || '',
+                workspaceId: options.workspaceId || '',
                 origW: w,
                 origH: h,
                 width: size.width,
@@ -1922,13 +1930,20 @@
                 originalFilename: options.originalFilename || options.filename || node.originalFilename || node.title || '',
                 customFilename: Object.prototype.hasOwnProperty.call(options, 'customFilename') ? (options.customFilename || '') : '',
                 imageAutoFitSignature: getImageAutoFitSignature(thumbBase64 || src, w, h),
-                canvasThumbMaxSize: thumbBase64 ? (window.CANVAS_PREVIEW_IMAGE_SIZE || 420) : 0,
+                canvasThumbMaxSize: thumbBase64 ? (getCanvasPreviewImageSizeLimit()) : 0,
                 fromAutoChain: !!options.fromAutoChain,
                 deferRender: !!options.deferRender
             });
         }
 
         async function createImageNodeFromSource(options) {
+            const owner = window.canvasTabs.getActiveTab();
+            const prepared = await prepareImageNodeOptions(options);
+            if (window.canvasTabs.getActiveTab() !== owner || (options.canInsert && !options.canInsert())) return '';
+            return createNode(prepared);
+        }
+
+        async function prepareImageNodeOptions(options) {
             const src = options.src;
             const displaySrc = options.displaySrc || '';
             const widthHint = Number(options.origW) || 0;
@@ -1938,14 +1953,14 @@
                 : await loadImageInfo(src);
             const w = info.width;
             const h = info.height;
-            const limit = window.CANVAS_PREVIEW_IMAGE_SIZE || 420;
+            const limit = getCanvasPreviewImageSizeLimit();
             const isSmallSource = (w > 0 && w <= limit && h > 0 && h <= limit);
             const rawThumbBase64 = displaySrc && displaySrc !== src ? displaySrc : await buildCanvasPreviewImage(src);
             const thumbBase64 = rawThumbBase64 && (rawThumbBase64 !== src || isSmallSource || (displaySrc && displaySrc !== src)) ? rawThumbBase64 : '';
             const size = (options.width && options.height)
                 ? { width: options.width, height: options.height }
                 : computeImageNodeFastSize(w, h);
-            return createNode({
+            return {
                 x: options.x,
                 y: options.y,
                 title: options.title || '图片',
@@ -1968,10 +1983,10 @@
                 originalFilename: options.originalFilename || options.filename || options.title || '',
                 customFilename: options.customFilename || '',
                 imageAutoFitSignature: getImageAutoFitSignature(thumbBase64 || src, w, h),
-                canvasThumbMaxSize: thumbBase64 ? (window.CANVAS_PREVIEW_IMAGE_SIZE || 420) : 0,
+                canvasThumbMaxSize: thumbBase64 ? (getCanvasPreviewImageSizeLimit()) : 0,
                 fromAutoChain: !!options.fromAutoChain,
                 deferRender: !!options.deferRender
-            });
+            };
         }
 
         async function readBodyWithProgress(response, onProgress) {
@@ -2005,8 +2020,8 @@
             return new Blob(chunks, { type: response.headers.get('content-type') || 'image/png' });
         }
 
-        // --- 图片抓取核心：多策略竞速，取最先成功的 ---
-        async function fetchImageBlob(url, onProgress = null) {
+
+        async function fetchImageBlob(url, onProgress = null, skipWorkspace = false) {
             const key = String(url || '');
             if (!key) throw new Error("图片地址为空");
             const cached = window.imageBlobCache.get(key);
@@ -2020,7 +2035,7 @@
                 }
                 return cached.value;
             }
-            const workspaceCachedBlob = await getCachedWorkspaceImageBlobByUrl(key);
+            const workspaceCachedBlob = skipWorkspace ? null : await getCachedWorkspaceImageBlobByUrl(key);
             if (workspaceCachedBlob) {
                 if (typeof onProgress === 'function') {
                     try {
@@ -2042,7 +2057,7 @@
                     }
                 } catch (fetchErr) {}
 
-                // 原生 fetch 遇特殊异常时的极速兜底
+
                 const arr = key.split(',');
                 if (arr.length < 2) throw new Error('图片数据格式异常，无法解析');
                 const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/png';
@@ -2067,37 +2082,10 @@
                         }
                         return putLimitedCache(window.imageBlobCache, key, blob, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
                     }
-                } catch (blobFetchErr) {
-                    console.warn(`[fetchImageBlob] blob URL (${key}) fetch 失败，尝试降级反查:`, blobFetchErr);
+                } catch (error) {
+                    throw new Error('无法读取原图，请检查图片来源后重试', { cause: error });
                 }
-
-                // 尝试反查画布节点内置 Base64 缩略图兜底
-                if (window.state && Array.isArray(window.state.nodes)) {
-                    for (const n of window.state.nodes) {
-                        if (!n) continue;
-                        if (n.fullImage === key || n.thumb === key || n.content === key) {
-                            const nodeThumb = (n.thumb && n.thumb.startsWith('data:image/')) ? n.thumb : ((n.content && n.content.startsWith('data:image/')) ? n.content : '');
-                            if (nodeThumb) {
-                                try {
-                                    const res = await fetch(nodeThumb);
-                                    if (res.ok) {
-                                        const fallbackBlob = await res.blob();
-                                        return putLimitedCache(window.imageBlobCache, key, fallbackBlob, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
-                                    }
-                                } catch (e) {}
-                                const arr = nodeThumb.split(',');
-                                const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/png';
-                                const bstr = atob(arr[1] || '');
-                                let nLen = bstr.length;
-                                const u8arr = new Uint8Array(nLen);
-                                for (let i = 0; i < nLen; i++) { u8arr[i] = bstr.charCodeAt(i); }
-                                const fallbackBlob = new Blob([u8arr], { type: mime });
-                                return putLimitedCache(window.imageBlobCache, key, fallbackBlob, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
-                            }
-                        }
-                    }
-                }
-                throw new Error("无法获取图片");
+                throw new Error('无法读取原图，请检查图片来源后重试');
             }
 
             const timedFetch = (fetchUrl, timeoutMs) => {
@@ -2116,7 +2104,7 @@
                 }
             };
 
-            // 优先直连下载，放宽单次超时至 30s，遇偶发网络抖动自动进行 1 次重试
+
             let blob = null;
             let lastErr = null;
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -2135,33 +2123,35 @@
             }
 
             if (blob && blob.size > 0) {
+                blob = await window.verifiedImageBlob(blob);
+                if (!blob) throw new Error('返回内容不是可读取的图片，请重新下载');
                 return putLimitedCache(window.imageBlobCache, key, blob, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
             }
 
-            // 若直连失败，尝试公共代理策略备选。
-            // 桌面客户端（WebView2）不受浏览器 CORS 限制，直连失败基本是网络/源站问题，
-            // 走第三方公共代理既救不回来，还会把用户的图片 URL 泄露给第三方，故直接跳过。
-            const isDesktopHost = !!(window.nativeBridge && typeof window.nativeBridge.isAvailable === 'function' && window.nativeBridge.isAvailable());
-            if (isDesktopHost) {
-                throw (lastErr || new Error("无法获取图片"));
-            }
 
-            const proxyStrategies = [
-                timedFetch('https://corsproxy.io/?' + encodeURIComponent(key), 15000).then(r => { if (!r.ok) throw new Error(''); return readBodyWithProgress(r, handleProgress); }),
-                timedFetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(key), 15000).then(r => { if (!r.ok) throw new Error(''); return readBodyWithProgress(r, handleProgress); }),
-                timedFetch('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(key), 15000).then(r => { if (!r.ok) throw new Error(''); return readBodyWithProgress(r, handleProgress); }),
-            ];
+            const desktop = window.nativeBridge?.isAvailable?.();
+            if (desktop) throw (lastErr || new Error('无法获取图片'));
+            throw new Error('无法直接读取图片，请打开原图手动保存', { cause: lastErr });
+        }
 
-            try {
-                blob = await Promise.any(proxyStrategies);
-                if (blob && blob.size > 0) {
-                    return putLimitedCache(window.imageBlobCache, key, blob, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
-                }
-            } catch (e) {
-                console.warn('[images] 公共代理获取图片失败', e);
-            }
 
-            throw (lastErr || new Error("无法获取图片"));
+        const actionOriginal = Symbol('actionOriginal');
+        function bindImageAction(item, owner = CanvasDocument.active) {
+            if (actionOriginal in item) return item;
+            const ref = item.imageRef || item.res?.imageRef;
+            const entry = ref && owner?.imageResources?.get(ref);
+            if (!entry) return item;
+            const source = { images: new Map([[ref, entry]]), filePath: owner.filePath || '' };
+            const localSourcePath = item.localSourcePath || entry.tempPath || '';
+            return { ...item, localSourcePath, [actionOriginal]: { ref, source, entry } };
+        }
+
+        async function readImageActionBlob(item) {
+            const bound = item[actionOriginal];
+            if (!bound) return fetchImageBlob(item.url);
+            const blob = await window.readWorkspaceOriginal(bound.ref, bound.source);
+            if (!blob) throw new Error('无法读取原图，请检查图片来源后重试');
+            return blob;
         }
 
         function dedupeImageActionItems(items) {
@@ -2170,7 +2160,8 @@
             const resolveUniqueFilename = createUniqueFilenameResolver();
             (items || []).forEach((item, index) => {
                 if (!item || !item.url) return;
-                const key = item.url;
+                item = bindImageAction(item);
+                const key = item[actionOriginal]?.entry || item.url;
                 if (seen.has(key)) return;
                 seen.add(key);
                 const ext = getImageExtensionFromUrl(item.url, 'png');
@@ -2239,19 +2230,19 @@
             return baseTempDir ? `${baseTempDir.replace(/[\\/]+$/, '')}\\staging` : '';
         }
 
-        async function ensureImageItemLocalFilePath(item, index = 0) {
+        async function ensureImageItemLocalFilePath(item, index, exists) {
             if (!item) return null;
             let localPath = item.localSourcePath || (typeof resolveImageItemLocalSourcePath === 'function' ? resolveImageItemLocalSourcePath(item) : '');
-            if (localPath && typeof localPath === 'string' && localPath.trim()) {
+            if (typeof localPath === 'string' && localPath.trim() && exists?.get(localPath.trim()) !== false) {
                 return localPath.trim();
             }
             if (window.nativeBridge && window.nativeBridge.isAvailable() && typeof window.writeBlobToNativePath === 'function') {
                 try {
-                    const blob = await fetchImageBlob(item.url);
+                    const blob = await readImageActionBlob(item);
                     const ext = getImageExtensionFromBlob(blob, 'png');
                     const safeName = ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext);
                     const stagingDir = getClipboardStagingDirectory();
-                    const res = await window.writeBlobToNativePath(blob, safeName, stagingDir, { timeoutMs: 60000 });
+                    const res = await window.writeBlobToNativePath(blob, safeName, stagingDir, { timeoutMs: 60000, cacheKind: 'clipboard' });
                     if (res && res.path) {
                         item.localSourcePath = res.path;
                         return res.path;
@@ -2263,76 +2254,88 @@
             return null;
         }
 
-        async function copyImagesToClipboard(items) {
+        async function copyImagesToClipboard(items, isCurrent) {
             const imageItems = dedupeImageActionItems(items);
-            if (imageItems.length === 0) {
-                showToast("未检测到有效图片");
-                return;
+            const total = imageItems.length;
+            if (!total) {
+                showToast('未检测到有效图片');
+                return false;
             }
-            if (window.state && window.state.clipboard) {
-                window.state.clipboard.lastCopyToken = null;
-            }
-
-            // 1. 原生桌面环境 (C# WebView2 宿主)：多张图片以 Windows 标准文件列表 (FileDropList) 形式写入剪贴板
-            if (window.nativeBridge && window.nativeBridge.isAvailable()) {
-                showToast(`正在准备 ${imageItems.length} 张图片并写入剪贴板...`);
+            isCurrent ||= canvasCopySession.begin(false);
+            const started = performance.now();
+            const finish = (method, count, message) => {
+                if (!isCurrent()) return false;
+                showToast(message);
+                window.debugMonitor?.addLog?.('image', '复制图片', {
+                    method, total, count, costMs: Math.round(performance.now() - started)
+                });
+                return count === total;
+            };
+            const native = window.nativeBridge?.isAvailable?.();
+            showToast(native ? `正在准备 ${total} 张图片并写入剪贴板...` : '正在处理图片并复制...');
+            if (native) {
                 try {
-                    const paths = (await Promise.all(imageItems.map((item, idx) => ensureImageItemLocalFilePath(item, idx)))).filter(Boolean);
-                    if (paths.length > 0) {
+
+                    const cached = imageItems.filter(item => item[actionOriginal]?.entry.tempPath).map(item => item.localSourcePath);
+                    const exists = cached.length ? await window.checkLocalFilesExist(cached) : null;
+                    if (!isCurrent()) return false;
+                    const prepared = await Promise.all(imageItems.map((item, index) => ensureImageItemLocalFilePath(item, index, exists)));
+                    const paths = prepared.filter(Boolean);
+                    if (paths.length) {
                         let bitmapPath = '';
                         if (paths.length === 1 && !/\.(png|jpe?g|bmp)$/i.test(paths[0])) {
                             try {
-                                const pngBlob = await getClipboardPngBlob(imageItems[0].url);
-                                if (pngBlob && typeof window.writeBlobToNativePath === 'function') {
-                                    const stagingDir = getClipboardStagingDirectory();
-                                    const bmpRes = await window.writeBlobToNativePath(pngBlob, `clipboard_bitmap_${Date.now()}.png`, stagingDir, { timeoutMs: 30000 });
-                                    if (bmpRes && bmpRes.path) bitmapPath = bmpRes.path;
-                                }
-                            } catch (bmpErr) {
-                                console.warn('[copyImagesToClipboard] 准备单图 PNG 位图缓存失败:', bmpErr);
-                            }
+                                const item = imageItems[prepared.indexOf(paths[0])];
+                                const png = await getClipboardPngBlob(item);
+                                const result = await window.writeBlobToNativePath(png, `clipboard_bitmap_${Date.now()}.png`, getClipboardStagingDirectory(), { timeoutMs: 30000, cacheKind: 'clipboard' });
+                                bitmapPath = result?.path || '';
+                            } catch {   }
                         }
-                        const copyRes = await window.nativeBridge.request('copyFilesToClipboard', { paths, bitmapPath }, { timeoutMs: 30000 });
-                        if (copyRes && copyRes.ok) {
-                            if (paths.length === 1) {
-                                showToast("✅ 已成功复制图片到剪贴板（支持直接粘贴图片或文件）");
-                            } else {
-                                showToast(`✅ 已复制 ${paths.length} 个图片文件到剪贴板（可直接在微信/文件夹/画布中粘贴）`);
+                        if (!isCurrent()) return false;
+                        const result = await window.nativeBridge.request('copyFilesToClipboard', { paths, bitmapPath }, { timeoutMs: 30000 });
+                        if (result?.ok) {
+                            const count = Number(result.count);
+                            if (!Number.isInteger(count) || count < 0 || count > paths.length) {
+                                return finish('回执异常', 0, '无法确认复制数量，请检查粘贴结果');
                             }
-                            return;
+                            if (count !== total) return finish('系统剪贴板', count, `已复制 ${count}/${total} 张图片，请检查未复制的原图`);
+                            return finish('系统剪贴板', count, total === 1 ? '✅ 已成功复制图片到剪贴板' : `✅ 已复制 ${count} 个图片文件到剪贴板`);
                         }
                     }
-                } catch (nativeErr) {
-                    console.warn('[copyImagesToClipboard] 原生文件剪贴板写入失败，降级走 Web Clipboard:', nativeErr);
+                } catch {
+
                 }
             }
-
-            // 2. 单张图片：直接写入 image/png 真实二进制位图 (绝不复制任何 blob 文本)
-            if (imageItems.length === 1) {
-                await copyImageToClipboard(imageItems[0].url);
-                return;
+            if (!isCurrent()) return false;
+            if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+                return finish('不可用', 0, native ? '复制失败，请检查原图和系统剪贴板' : '当前环境不支持复制图片，请下载后使用');
             }
 
-            // 3. 多张图片在纯浏览器模式下：直接尝试写入多个 ClipboardItem 位图，若浏览器受限则友好提示
+            const blobs = imageItems.map(item => getClipboardPngBlob(item));
+            const ready = Promise.allSettled(blobs);
+            const write = values => navigator.clipboard.write(values.map(value => new ClipboardItem({ 'image/png': value })));
             try {
-                if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') {
-                    throw new Error("当前浏览器环境不支持多图剪贴板写入");
+                await write(blobs);
+            } catch (firstError) {
+                const settled = await ready;
+                if (!isCurrent()) return false;
+                const missing = settled.filter(result => result.status === 'rejected').length;
+                if (missing) return finish('读取失败', 0, total === 1 ? '复制失败，无法读取原图，请检查图片来源' : `有 ${missing} 张原图无法读取，本次未复制`);
+                try {
+                    if (firstError.name === 'NotAllowedError') throw firstError;
+                    await write(settled.map(result => result.value));
+                } catch (error) {
+                    if (error.name === 'NotAllowedError') return finish('权限受限', 0, '剪贴板写入被拒绝，请检查窗口焦点和剪贴板权限');
+                    return finish('写入失败', 0, total > 1 ? '未能复制多张图片，请单张复制或下载' : '剪贴板写入失败，请重试或下载图片');
                 }
-                const clipboardItems = imageItems.map(item => new ClipboardItem({
-                    'image/png': getClipboardPngBlob(item.url)
-                }));
-                await navigator.clipboard.write(clipboardItems);
-                showToast(`✅ 已复制 ${imageItems.length} 张图片位图到剪贴板`);
-            } catch (multiErr) {
-                console.warn("多图纯网页剪贴板写入受限：", multiErr);
-                showToast("当前纯网页环境不支持直接生成系统文件列表，建议在桌面客户端使用多图文件复制");
             }
+            return finish('浏览器剪贴板', total, total === 1 ? '✅ 已成功复制图片到剪贴板' : `✅ 已复制 ${total} 张图片位图到剪贴板`);
         }
 
         async function copySelectedNodesFirstImage() {
             const imageItems = getSelectedImageDownloadItems();
             if (imageItems.length > 0) {
-                await copyImagesToClipboard(imageItems);
+                if (!await copyImagesToClipboard(imageItems)) return;
                 const copyBtn = document.querySelector('.dock-btn[onclick="copySelectedNodesFirstImage()"]');
                 if (copyBtn && window.morphIcon) {
                     window.morphIcon(copyBtn, '<polyline points="20 6 9 17 4 12"/>', 'snappy');
@@ -2385,16 +2388,16 @@
             });
         }
 
-        async function getClipboardPngBlob(url) {
-            const key = String(url || '');
-            const cached = window.imageClipboardPngCache.get(key);
+        async function getClipboardPngBlob(item) {
+            const key = item.url;
+            const cached = !item[actionOriginal] && window.imageClipboardPngCache.get(key);
             if (cached && cached.value) {
                 cached.time = Date.now();
                 return cached.value;
             }
-            const blob = await fetchImageBlob(key);
+            const blob = await readImageActionBlob(item);
             const pngBlob = blob.type === 'image/png' ? blob : await convertBlobToPng(blob);
-            return putLimitedCache(window.imageClipboardPngCache, key, pngBlob, IMAGE_PNG_CACHE_MAX_BYTES, IMAGE_PNG_CACHE_MAX_ITEMS);
+            return item[actionOriginal] ? pngBlob : putLimitedCache(window.imageClipboardPngCache, key, pngBlob, IMAGE_PNG_CACHE_MAX_BYTES, IMAGE_PNG_CACHE_MAX_ITEMS);
         }
 
         function getDownloadFilenamePrefix() {
@@ -2431,20 +2434,17 @@
             return new Promise(resolve => setTimeout(resolve, ms));
         }
 
-        function getSelectedImageDownloadItems() {
+        function getSelectedImageDownloadItems({ forClipboard = false } = {}) {
             const urlsToDownload = [];
-            state.selectedNodes.forEach(id => {
-                const node = state.nodes.find(n => n.id === id);
+            const selected = forClipboard ? getNodesToCopyList() : Array.from(state.selectedNodes, id => state.nodes.find(n => n.id === id));
+            selected.forEach(node => {
                 if (!node) return;
-                if ((node.type === 'image' || node.type === 'sketch') && getNodeOutputImageUrl(node)) {
+                const id = node.id;
+                const processorReady = forClipboard && node.type === 'imageProcessor' &&
+                    !node.processorBusy && (node.processorResultUrl || node.imageRef);
+                if (['image', 'sketch', 'crop', 'stitch'].includes(node.type) || processorReady) {
                     const url = getNodeOutputImageUrl(node);
-                    const filename = getImageTargetFilename({ nodeId: id, kind: node.type === 'sketch' ? 'sketch' : 'image' });
-                    const imageRef = node.imageRef || '';
-                    const item = { url, filename, nodeId: id, kind: node.type, imageRef };
-                    item.localSourcePath = resolveImageItemLocalSourcePath(item);
-                    urlsToDownload.push(item);
-                } else if ((node.type === 'crop' || node.type === 'stitch') && getNodeOutputImageUrl(node)) {
-                    const url = getNodeOutputImageUrl(node);
+                    if (!url) return;
                     const filename = getImageTargetFilename({ nodeId: id, kind: node.type });
                     const imageRef = node.imageRef || '';
                     const item = { url, filename, nodeId: id, kind: node.type, imageRef };
@@ -2452,7 +2452,7 @@
                     urlsToDownload.push(item);
                 } else if (node.type === 'preview' && node.results) {
                     if (node.previewMode === 'focus') {
-                        // 大图查看模式：仅收集当前正在查看的那 1 张大图
+
                         const imageItems = typeof getPreviewImageItems === 'function' ? getPreviewImageItems(node) : [];
                         const activeIdx = imageItems.some(item => item.index === node.activePreviewIndex)
                             ? node.activePreviewIndex
@@ -2470,7 +2470,7 @@
                             }
                         }
                     } else {
-                        // 网格模式：收集节点内的全部有效图片
+
                         node.results.forEach((r, i) => {
                             const url = r.type === 'image' ? getPreviewResultBestUrl(r) : '';
                             if (url) {
@@ -2500,13 +2500,13 @@
             const targetDirectory = (storageConfig.manualDownloadPath || '').trim();
             const isNative = !!(targetDirectory && window.nativeBridge && window.nativeBridge.isAvailable());
 
-            // --- 原生极速下载双轨制 ---
+
             if (isNative) {
                 let downloaded = 0;
                 let failCount = 0;
                 const fallbackItems = [];
 
-                // 1. 尝试对已有本地缓存/原图的文件进行瞬时系统级直拷
+
                 const fastCopyItems = [];
                 urlsToDownload.forEach(item => {
                     const localPath = item.localSourcePath || resolveImageItemLocalSourcePath(item);
@@ -2533,16 +2533,17 @@
                         }, { timeoutMs: 60000 });
 
                         if (batchRes && Array.isArray(batchRes.results)) {
-                            batchRes.results.forEach((res, idx) => {
-                                if (res && res.ok) {
+                        fastCopyItems.forEach((item, idx) => {
+                            const res = batchRes.results[idx];
+                            if (res && res.ok) {
                                     downloaded++;
                                 } else {
-                                    // 物理文件若被系统清理，回退至通过网络/内存 Blob 重新拉取
+
                                     fallbackItems.push(fastCopyItems[idx]);
                                 }
                             });
                         } else {
-                            // 整体批量调用异常，全量回退
+
                             fallbackItems.push(...fastCopyItems);
                         }
                     } catch (batchErr) {
@@ -2551,7 +2552,7 @@
                     }
                 }
 
-                // 2. 对未命中本地物理缓存的项进行并发写盘（零人为延时）
+
                 if (fallbackItems.length > 0) {
                     const concurrency = Math.min(4, fallbackItems.length);
                     let currentIndex = 0;
@@ -2559,11 +2560,11 @@
                         while (currentIndex < fallbackItems.length) {
                             const item = fallbackItems[currentIndex++];
                             try {
-                                const blob = await fetchImageBlob(item.url);
+                                const blob = await readImageActionBlob(item);
                                 await saveBlobWithConfiguredPath(blob, item.filename, targetDirectory);
                                 downloaded++;
                             } catch (err) {
-                                console.warn('[downloadImageItems] 降级拉取保存失败:', item.url, err);
+                                console.warn('[downloadImageItems] 原图保存失败', err?.name);
                                 failCount++;
                             }
                         }
@@ -2573,33 +2574,26 @@
                 }
 
                 if (btn) { btn.style.opacity = '1'; btn.style.pointerEvents = 'auto'; }
-                showToast(failCount > 0
-                    ? `✅ ${downloaded} 张已下载，${failCount} 张失败`
-                    : `⚡ ${downloaded} 张图片下载完成`);
+                window.debugMonitor?.addLog?.('image', '保存图片', { total: urlsToDownload.length, count: downloaded });
+                showToast(failCount ? `已保存 ${downloaded} 张，${failCount} 张保存失败` : `已保存 ${downloaded} 张图片`,
+                    failCount ? 'warning' : 'success');
                 return;
             }
 
-            // --- 纯浏览器/无原生路径环境兼容兜底 ---
+
             showToast(`正在拉取 ${urlsToDownload.length} 张图片...`);
-            const results = [];
-            let doneCount = 0;
-            urlsToDownload.forEach((item, i) => {
-                fetchImageBlob(item.url).then(blob => {
-                    results[i] = { blob, filename: item.filename };
-                }).catch(e => {
-                    console.warn('拉取失败:', item.url, e);
-                    results[i] = null;
-                }).finally(() => {
-                    doneCount++;
-                    if (doneCount >= urlsToDownload.length) {
-                        triggerAllDownloads(results, btn);
-                    }
-                });
-            });
+            const results = await Promise.all(urlsToDownload.map(async item => {
+                try {
+                    return { blob: await readImageActionBlob(item), filename: item.filename };
+                } catch {
+                    return null;
+                }
+            }));
+            await triggerAllDownloads(results, btn);
         }
 
         function downloadSelectedNodesImages() {
-            downloadImageItems(getSelectedImageDownloadItems(), document.getElementById('btn-download'));
+            return downloadImageItems(getSelectedImageDownloadItems(), document.getElementById('btn-download'));
         }
 
         async function triggerAllDownloads(results, btn) {
@@ -2618,23 +2612,22 @@
                     console.warn('下载失败:', e);
                     failCount++;
                 }
-                // 原生客户端下不需要为了避开浏览器连续下载拦截而人为死等；仅在纯 Web 浏览器模式保留轻微缓冲
+
                 if (!usedNativePath) {
                     await waitDownloadInterval(150);
                 }
             }
             if (btn) { btn.style.opacity = '1'; btn.style.pointerEvents = 'auto'; }
-            const fallbackHint = targetDirectory && !usedNativePath ? '，已使用浏览器默认目录' : '';
-            showToast(failCount > 0
-                ? `✅ ${downloaded} 张已下载，${failCount} 张失败${fallbackHint}`
-                : `✅ ${downloaded} 张图片下载完成${fallbackHint}`);
+            window.debugMonitor?.addLog?.('image', usedNativePath ? '保存图片' : '提交浏览器下载', { total: results.length, count: downloaded });
+            const progress = usedNativePath ? `已保存 ${downloaded} 张` : `已向浏览器提交 ${downloaded} 张下载请求`;
+            showToast(failCount ? `${progress}，${failCount} 张失败` : progress, failCount ? 'warning' : 'success');
         }
 
         async function triggerDownload(url, filename, directory) {
             const targetDirectory = (directory || storageConfig.manualDownloadPath || '').trim();
             const isNative = !!(targetDirectory && window.nativeBridge && window.nativeBridge.isAvailable());
 
-            // 原生环境优先尝试本地缓存直拷
+
             if (isNative) {
                 const localSourcePath = resolveImageItemLocalSourcePath({ url });
                 if (localSourcePath) {
@@ -2672,11 +2665,10 @@
         }
 
         async function doDownloadTask(url, filename) {
-            const ok = await triggerDownload(url, filename || `AI_Gen_${Date.now()}.png`, storageConfig.manualDownloadPath || '');
-            const fallbackHint = storageConfig.manualDownloadPath && !(window.nativeBridge && window.nativeBridge.isAvailable())
-                ? '，已使用浏览器默认目录'
-                : '';
-            showToast(ok ? `✅ 下载已完成${fallbackHint}` : '下载失败，已尝试打开原图链接');
+            const directory = (storageConfig.manualDownloadPath || '').trim();
+            const native = directory && window.nativeBridge?.isAvailable();
+            const ok = await triggerDownload(url, filename || `AI_Gen_${Date.now()}.png`, directory);
+            showToast(ok ? (native ? '图片已保存' : '已向浏览器提交下载请求') : '下载失败，请手动保存原图', ok ? 'success' : 'warning');
         }
 
         function showImgMenu(screenX, screenY, url, target = {}) {
@@ -2751,7 +2743,7 @@
                 const hasSelected = state.selectedNodes && state.selectedNodes.size > 0;
                 const targetIsSelected = targetNodeId && state.selectedNodes && state.selectedNodes.has(targetNodeId);
 
-                // 统一确定目标预览节点列表：若当前右键节点位于多选中且未强制单图，则针对所有选中的预览节点；否则仅针对当前右键节点
+
                 const targetPreviewNodes = (!target.forceSingleImage && hasSelected && targetIsSelected)
                     ? Array.from(state.selectedNodes)
                         .map(id => state.nodes.find(n => n.id === id && n.type === 'preview'))
@@ -2763,13 +2755,11 @@
                     return;
                 }
 
-                let totalRegeneratedImages = 0;
-                let processedNodeCount = 0;
-
-                targetPreviewNodes.forEach(node => {
+                const attempts = targetPreviewNodes.map(node => {
+                    const starts = [];
                     const isSingleRegen = node.previewMode === 'focus' || !!target.forceSingleImage;
                     if (isSingleRegen) {
-                        // 1. 大图查看模式或灯箱强制单图：仅对当前查看的单图生效 (单图重试，历史记录独立展示)
+
                         let resultIndex;
                         if (node.id === targetNodeId && target.resultIndex != null && Number.isInteger(Number(target.resultIndex))) {
                             resultIndex = Number(target.resultIndex);
@@ -2781,35 +2771,20 @@
                             resultIndex = activeIdx;
                         }
                         const finalIndex = (Number.isInteger(resultIndex) && resultIndex >= 0) ? resultIndex : 0;
-                        node.activePreviewIndex = finalIndex;
 
                         if (typeof regeneratePreviewNode === 'function') {
-                            const ok = regeneratePreviewNode(node.id, {
-                                forceSingleImage: true,
-                                replaceResultIndex: finalIndex
-                            });
-                            if (ok) {
-                                totalRegeneratedImages += 1;
-                                processedNodeCount += 1;
-                            }
+                            regeneratePreviewNode(node.id, { starts, forceSingleImage: true, replaceResultIndex: finalIndex });
                         }
                     } else {
-                        // 2. 网格模式：对节点内的全部图片都生效 (全部重试，历史记录合并展示)
-                        const imageItems = typeof getPreviewImageItems === 'function' ? getPreviewImageItems(node) : [];
-                        const validCount = imageItems.length > 0 ? imageItems.length : (node.results?.length || 1);
-                        if (typeof regenerateAllPreviewNode === 'function') {
-                            const ok = regenerateAllPreviewNode(node.id);
-                            if (ok) {
-                                totalRegeneratedImages += validCount;
-                                processedNodeCount += 1;
-                            }
-                        }
-                    }
-                });
 
-                if (totalRegeneratedImages > 0) {
-                    showToast(`已开始再次生成 ${totalRegeneratedImages} 个结果（来自 ${processedNodeCount} 个预览节点）`);
-                }
+                        regenerateAllPreviewNode(node.id, starts);
+                    }
+                    return Promise.all(starts).then(results => results.filter(Boolean).length);
+                });
+                Promise.all(attempts).then(counts => {
+                    const total = counts.reduce((a, b) => a + b, 0);
+                    if (total) showToast(`已开始再次生成 ${total} 个结果（来自 ${counts.filter(Boolean).length} 个预览节点）`);
+                });
             } else if (action === 'copy-img') {
                 copyImagesToClipboard(imageItems);
             } else if (action === 'download-img') {
@@ -2845,6 +2820,7 @@
                 : null;
 
             let sourceNode = null;
+            const newNodes = [];
             if (rawNode && rawNode.type === 'image') {
                 sourceNode = rawNode;
             } else if (rawNode && rawNode.type === 'preview') {
@@ -2862,7 +2838,7 @@
                 }
                 const baseX = rawNode ? (Number(rawNode.x) || 0) + (Number(rawNode.width) || 360) + 72 : 200;
                 const baseY = rawNode ? (Number(rawNode.y) || 0) : 200;
-                const srcId = typeof createNode === 'function' ? createNode({
+                sourceNode = buildCanvasNode({
                     x: baseX,
                     y: baseY,
                     type: 'image',
@@ -2873,9 +2849,8 @@
                     origH: firstItem?.origH || 0,
                     width: 280,
                     height: 280,
-                    deferRender: true
-                }) : '';
-                sourceNode = srcId ? state.nodes.find(n => n.id === srcId) : null;
+                });
+                newNodes.push(sourceNode);
             }
 
             if (!sourceNode) {
@@ -2890,7 +2865,7 @@
 
             const aiX = (Number(sourceNode.x) || 0) + (Number(sourceNode.width) || Number(sourceNode.w) || 320) + 90;
             const aiY = Number(sourceNode.y) || 0;
-            const aiNodeId = typeof createNode === 'function' ? createNode({
+            const aiNode = buildCanvasNode({
                 x: aiX,
                 y: aiY,
                 type: 'ai',
@@ -2906,20 +2881,12 @@
                 grounding: 'off',
                 reverseRefEnabled: false,
                 compressRefEnabled: false,
-                deferRender: true
-            }) : '';
-
-            const aiNode = aiNodeId ? state.nodes.find(n => n.id === aiNodeId) : null;
-            if (!aiNode) {
-                showToast('创建 AI 拆分节点失败');
-                return;
-            }
-
-            state.edges.push({
-                id: 'edge_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-                from: sourceNode.id,
-                to: aiNode.id
             });
+            newNodes.push(aiNode);
+            insertCanvasGraph(newNodes, [{
+                source: sourceNode.id, target: aiNode.id, sourcePort: 'output', targetPort: 'input'
+            }]);
+            saveLastAIParams(aiNode);
             if (typeof syncNodeOrderedReferenceImages === 'function') {
                 syncNodeOrderedReferenceImages(aiNode, { includeParallelInputs: true });
             }
@@ -2928,813 +2895,17 @@
             }
             markNodeDirty(sourceNode.id);
             markNodeDirty(aiNode.id);
-            renderNodes();
-            renderEdges();
-            recordHistory();
+            commitCanvasEdit({}, { edges: true });
 
             if (typeof generateAIImage === 'function') {
-                generateAIImage(aiNode.id);
-                showToast('已开始 AI 拆分图层（Nano Banana 3）');
-            }
-        }
-
-        function parsePhotoshopDataUrl(url) {
-            const match = String(url || '').match(/^data:([^;,]+)[;,]base64,(.*)$/);
-            if (!match) return null;
-            return { mimeType: match[1] || 'image/png', dataBase64: match[2] || '' };
-        }
-
-        let photoshopImportProgressToken = 0;
-        let photoshopImportCancelHandler = null;
-
-        function showPhotoshopImportProgress(title, detail, pct, options = {}) {
-            const banner = document.getElementById('import-progress-banner');
-            if (!banner) return;
-            banner.classList.add('show');
-            const titleEl = document.getElementById('import-progress-title');
-            const detailEl = document.getElementById('import-progress-detail');
-            const fillEl = document.getElementById('import-progress-fill');
-            const cancelBtn = document.getElementById('import-progress-cancel');
-            if (titleEl) titleEl.textContent = title || '正在导入 Photoshop';
-            if (detailEl) detailEl.textContent = detail || '';
-            if (fillEl && pct != null) fillEl.style.width = `${Math.max(0, Math.min(100, Math.round(pct || 0)))}%`;
-            if (cancelBtn) {
-                const canCancel = options.canCancel !== false;
-                cancelBtn.style.display = canCancel ? '' : 'none';
-                cancelBtn.disabled = !canCancel || !!options.cancelling;
-                cancelBtn.textContent = options.cancelling ? '中止中...' : (options.cancelText || '中止');
-                cancelBtn.onclick = canCancel && typeof options.onCancel === 'function' && !options.cancelling
-                    ? () => options.onCancel()
-                    : null;
-            }
-        }
-
-        function hidePhotoshopImportProgress() {
-            const banner = document.getElementById('import-progress-banner');
-            const cancelBtn = document.getElementById('import-progress-cancel');
-            if (banner) banner.classList.remove('show');
-            if (cancelBtn) {
-                cancelBtn.style.display = '';
-                cancelBtn.disabled = false;
-                cancelBtn.textContent = '中止';
-                cancelBtn.onclick = null;
-            }
-            photoshopImportCancelHandler = null;
-            window.photoshopImportCancelHandler = null;
-        }
-
-        function dedupePhotoshopImportItems(items) {
-            return dedupeImageActionItems(items);
-        }
-
-        async function mapWithConcurrency(items, limit, mapper) {
-            const result = new Array(items.length);
-            let cursor = 0;
-            async function worker() {
-                while (cursor < items.length) {
-                    const index = cursor++;
-                    result[index] = await mapper(items[index], index);
-                }
-            }
-            const workers = Array.from({ length: Math.min(Math.max(1, limit || 1), items.length) }, () => worker());
-            await Promise.all(workers);
-            return result;
-        }
-
-        function extractLocalFilePathFromUrl(url) {
-            if (!url || typeof url !== 'string') return '';
-            const match = url.match(/[?&]path=([^&#]+)/);
-            if (match && match[1]) {
-                try {
-                    return decodeURIComponent(match[1]);
-                } catch (e) {
-                    return match[1];
-                }
-            }
-            return '';
-        }
-
-        function tryParseJsonString(str) {
-            if (!str || typeof str !== 'string') return null;
-            try {
-                return JSON.parse(str);
-            } catch (e) {
-                return null;
-            }
-        }
-
-        async function preparePhotoshopImportFile(item, index) {
-            // 0. 提前补全节点与结果关联元数据（确保后续路径与资源反查能精准命中）
-            if (item.nodeId && window.state && Array.isArray(window.state.nodes)) {
-                const node = window.state.nodes.find(n => n.id === item.nodeId);
-                if (node) {
-                    if (node.type === 'preview' && Array.isArray(node.results)) {
-                        const res = item.resultIndex != null ? node.results[item.resultIndex] : (item.res || node.results[0]);
-                        if (res) {
-                            if (!item.res) item.res = res;
-                            if (!item.imageRef && res.imageRef) item.imageRef = res.imageRef;
-                            if (!item.url && !item.blob) {
-                                item.url = (typeof getPreviewResultFullUrl === 'function' ? getPreviewResultFullUrl(res) : '') || res.url || res.thumb || '';
-                            }
-                        }
-                    } else {
-                        if (!item.imageRef && node.imageRef) item.imageRef = node.imageRef;
-                        if (!item.url && !item.blob) {
-                            item.url = node.fullImage || node.content || node.thumb || '';
-                        }
-                    }
-                }
-            }
-
-            // 提取纯净的目标图层名称（优先取 item.filename 去掉扩展名，或节点标题）
-            const rawFilename = String(item.filename || '').trim();
-            const cleanLayerName = rawFilename
-                ? rawFilename.replace(/\.[a-zA-Z0-9]+$/, '')
-                : `AI_Gen_${index + 1}`;
-
-            // 1. 本地物理磁盘路径直通绝对优先（0 网络请求，0 毫秒瞬间直达）
-            const resolvedLocalPath = item.localSourcePath
-                || (typeof resolveImageItemLocalSourcePath === 'function' ? resolveImageItemLocalSourcePath(item) : '')
-                || extractLocalFilePathFromUrl(item.url);
-            if (resolvedLocalPath && typeof resolvedLocalPath === 'string' && /^[a-zA-Z]:[\\/]/.test(resolvedLocalPath.trim())) {
-                const localPath = resolvedLocalPath.trim();
-                const ext = getImageExtensionFromUrl(localPath, getImageExtensionFromUrl(item.url, 'png'));
-                const filename = ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext);
-                return {
-                    path: localPath,
-                    filename,
-                    layerName: cleanLayerName,
-                    mimeType: item.mimeType || 'image/png'
-                };
-            }
-
-            // 2. 内存直取有效 Blob（优先从内存中的 item.blob 或 Workspace 资源池纯内存项取，绝不触发耗时网络拉取）
-            if (item.blob instanceof Blob && item.blob.size > 0 && item.blob.size !== 15) {
-                const ext = getImageExtensionFromBlob(item.blob);
-                return {
-                    filename: ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext),
-                    layerName: cleanLayerName,
-                    blob: item.blob,
-                    mimeType: item.blob.type || item.mimeType || 'image/png'
-                };
-            }
-
-            const ref = item.imageRef || (item.res && item.res.imageRef) || '';
-            if (ref && typeof getWorkspaceImageResource === 'function') {
-                try {
-                    const entry = getWorkspaceImageResource(ref);
-                    if (entry) {
-                        // 1.5 物理缓存/归档直通优先：若资源直接对应本地文件，直接 0ms 直达免除重复落地
-                        if (entry.tempPath && typeof entry.tempPath === 'string' && /^[a-zA-Z]:[\\/]/.test(entry.tempPath.trim())) {
-                            const localPath = entry.tempPath.trim();
-                            const ext = getImageExtensionFromUrl(localPath, 'png');
-                            return {
-                                path: localPath,
-                                filename: ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext),
-                                layerName: cleanLayerName,
-                                mimeType: entry.mime || item.mimeType || 'image/png'
-                            };
-                        }
-                        const wsBlob = (entry.blob instanceof Blob && entry.blob.size > 0 && entry.blob.size !== 15)
-                            ? entry.blob
-                            : ((entry.data instanceof Blob && entry.data.size > 0 && entry.data.size !== 15) ? entry.data : null);
-                        if (wsBlob) {
-                            const ext = getImageExtensionFromBlob(wsBlob);
-                            return {
-                                filename: ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext),
-                                layerName: cleanLayerName,
-                                blob: wsBlob,
-                                mimeType: wsBlob.type || 'image/png'
-                            };
-                        }
-                    }
-                } catch (e) {}
-            }
-
-            if (!item.url && !item.blob) {
-                throw new Error(`未找到图片来源 (${item.filename || '未知图片'})`);
-            }
-
-            // 3. 处理 Data URL
-            const dataUrlPayload = parsePhotoshopDataUrl(item.url);
-            if (dataUrlPayload) {
-                const ext = getImageExtensionFromUrl(item.url, 'png');
-                const binary = atob(dataUrlPayload.dataBase64 || '');
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-                return {
-                    filename: ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext),
-                    layerName: cleanLayerName,
-                    blob: new Blob([bytes], { type: dataUrlPayload.mimeType || 'image/png' }),
-                    mimeType: dataUrlPayload.mimeType || 'image/png'
-                };
-            }
-
-            // 4. 远程网络 URL 降级获取
-            const blob = await fetchImageBlob(item.url);
-            const ext = getImageExtensionFromBlob(blob);
-            return {
-                filename: ensureImageFilenameExtension(item.filename || `AI_Gen_${Date.now()}_${index}.${ext}`, ext),
-                layerName: cleanLayerName,
-                blob,
-                mimeType: blob.type || 'image/png'
-            };
-        }
-
-        async function createPhotoshopImportDirectory() {
-            if (!window.nativeBridge || !window.nativeBridge.isAvailable()) throw new Error('当前环境不支持本地文件接口');
-            try {
-                return await window.nativeBridge.request('createPhotoshopImportDirectory', {
-                    cacheDirectory: storageConfig.tempDirectory || ''
-                }, { timeoutMs: 120000 });
-            } catch (e) {
-                console.warn('低内存 Photoshop 导入目录创建失败，回退旧导入协议:', e);
-                return null;
-            }
-        }
-
-        async function writePhotoshopImportFile(file, importDirectory) {
-            if (!file) throw new Error('Photoshop 导入文件为空');
-            const cleanLayerName = file.layerName || String(file.filename || '').replace(/\.[a-zA-Z0-9]+$/, '');
-            if (file.path) {
-                return {
-                    path: file.path,
-                    filename: file.filename,
-                    layerName: cleanLayerName,
-                    mimeType: file.mimeType || 'image/png'
-                };
-            }
-            if (!file.blob) throw new Error('Photoshop 导入文件数据为空');
-            if (!importDirectory || typeof window.writeBlobToNativePath !== 'function') {
-                const dataBase64 = (await blobToDataUrl(file.blob)).split(',')[1] || '';
-                return {
-                    filename: file.filename,
-                    layerName: cleanLayerName,
-                    dataBase64,
-                    mimeType: file.mimeType
-                };
-            }
-            const result = await window.writeBlobToNativePath(file.blob, file.filename, importDirectory, {
-                chunkSize: 1024 * 1024,
-                timeoutMs: 120000
-            });
-            return {
-                path: result.path,
-                filename: file.filename,
-                layerName: cleanLayerName,
-                mimeType: file.mimeType
-            };
-        }
-
-        function getPhotoshopImportItemsAndSkippedNodes(nodeIdsToProcess = null) {
-            const imageItems = [];
-            const skippedNodeIds = new Set();
-            const targetNodeIds = Array.isArray(nodeIdsToProcess)
-                ? nodeIdsToProcess
-                : Array.from(window.state && window.state.selectedNodes ? window.state.selectedNodes : []);
-
-            targetNodeIds.forEach(id => {
-                const node = window.state && window.state.nodes ? window.state.nodes.find(n => n.id === id) : null;
-                if (!node) return;
-
-                let nodeHasSkipped = false;
-
-                if (node.type === 'preview') {
-                    const results = Array.isArray(node.results) ? node.results : [];
-                    const isNodeGenerating = (node.isGenerating || Number(node.activeGenerationCount || 0) > 0) && results.length === 0;
-
-                    if (isNodeGenerating || results.length === 0) {
-                        skippedNodeIds.add(id);
-                        return;
-                    }
-
-                    results.forEach((r, i) => {
-                        const isRegeneratingSlot = node.regeneratingSlots && node.regeneratingSlots[i] != null;
-                        const isResultPending = r && (r.status === 'generating' || r.status === 'pending' || r.type === 'pending' || r.loading);
-                        const url = (r && r.type === 'image') ? getPreviewResultBestUrl(r) : '';
-
-                        if (isRegeneratingSlot || isResultPending || !url) {
-                            nodeHasSkipped = true;
-                        } else {
-                            const pItem = {
-                                url,
-                                filename: getPreviewResultFilename(r, i, node.title || '预览'),
-                                nodeId: id,
-                                kind: 'preview',
-                                resultIndex: i,
-                                imageRef: r.imageRef || '',
-                                res: r
-                            };
-                            pItem.localSourcePath = typeof resolveImageItemLocalSourcePath === 'function' ? resolveImageItemLocalSourcePath(pItem) : '';
-                            imageItems.push(pItem);
-                        }
-                    });
-
-                    if (nodeHasSkipped) {
-                        skippedNodeIds.add(id);
-                    }
-                } else {
-                    const isGenerating = !!(node.isGenerating || Number(node.activeGenerationCount || 0) > 0);
-                    const url = getNodeOutputImageUrl(node);
-
-                    if (isGenerating || !url) {
-                        skippedNodeIds.add(id);
-                    } else {
-                        let kind = node.type;
-                        if (kind === 'sketch') kind = 'sketch';
-                        const nItem = {
-                            url,
-                            filename: getImageTargetFilename({ nodeId: id, kind }),
-                            nodeId: id,
-                            kind,
-                            imageRef: node.imageRef || ''
-                        };
-                        nItem.localSourcePath = typeof resolveImageItemLocalSourcePath === 'function' ? resolveImageItemLocalSourcePath(nItem) : '';
-                        imageItems.push(nItem);
-                    }
-                }
-            });
-
-            return { imageItems, skippedNodeIds };
-        }
-
-        async function importImagesToPhotoshop(items, options = {}) {
-            const skippedNodeIds = new Set(options.initialSkippedNodeIds ? Array.from(options.initialSkippedNodeIds) : []);
-            const successfullyImportedNodeIds = new Set();
-            const imageItems = dedupePhotoshopImportItems(items);
-
-            const applySkippedNodesSelection = () => {
-                const finalSkippedNodeIds = Array.from(skippedNodeIds).filter(id => !successfullyImportedNodeIds.has(id));
-                if (finalSkippedNodeIds.length > 0 && window.state && window.state.selectedNodes) {
-                    window.state.selectedNodes.clear();
-                    finalSkippedNodeIds.forEach(id => window.state.selectedNodes.add(id));
-                    if (typeof window.renderNodes === 'function') window.renderNodes();
-                    if (typeof window.updateAlignPanelVisibility === 'function') window.updateAlignPanelVisibility();
-                    if (typeof window.renderEdges === 'function') window.renderEdges();
-                }
-                return finalSkippedNodeIds;
-            };
-
-            if (imageItems.length === 0) {
-                const finalSkipped = applySkippedNodesSelection();
-                if (finalSkipped.length > 0) {
-                    showToast(`已跳过生成中或未就绪的 ${finalSkipped.length} 个节点并选中`);
-                } else {
-                    showToast('没有可导入 Photoshop 的图片');
-                }
-                return;
-            }
-            if (!window.nativeBridge || !window.nativeBridge.isAvailable()) {
-                showToast('导入 Photoshop 需要在打包后的 exe 中使用');
-                return;
-            }
-            try {
-                const sessionId = `ps_import_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-                const progressToken = ++photoshopImportProgressToken;
-                let cancelled = false;
-                let isCancelling = false;
-
-                const handleCancel = async () => {
-                    if (cancelled || isCancelling) return;
-                    isCancelling = true;
-                    cancelled = true;
-                    showPhotoshopImportProgress(
-                        '正在中止导入...',
-                        '正在通知后台停止后续置入并整理已完成图层...',
-                        null,
-                        { canCancel: true, cancelling: true }
-                    );
-                    if (window.nativeBridge && window.nativeBridge.isAvailable()) {
-                        try {
-                            await window.nativeBridge.request('cancelPhotoshopImport', { sessionId }, { timeoutMs: 5000 });
-                        } catch (err) {
-                            console.warn('发送 cancelPhotoshopImport 失败:', err);
-                        }
-                    }
-                };
-
-                photoshopImportCancelHandler = handleCancel;
-                window.photoshopImportCancelHandler = handleCancel;
-                showPhotoshopImportProgress('正在准备导入', `正在检查并整理 ${imageItems.length} 张图片...`, 2, { canCancel: true, onCancel: handleCancel });
-                const importDirectoryInfo = await createPhotoshopImportDirectory();
-                const importDirectory = importDirectoryInfo ? (importDirectoryInfo.importDirectory || importDirectoryInfo.path || '') : '';
-                
-                let preparedTotal = 0;
-                const filesToImport = (await mapWithConcurrency(imageItems, 4, async (item, i) => {
-                    if (cancelled || progressToken !== photoshopImportProgressToken) throw new DOMException('导入已中止', 'AbortError');
-                    try {
-                        const file = await preparePhotoshopImportFile(item, i);
-                        const savedFile = await writePhotoshopImportFile(file, importDirectory);
-                        preparedTotal++;
-                        const itemDesc = item.filename || item.title || `图片 ${preparedTotal}`;
-                        showPhotoshopImportProgress(
-                            `正在准备图片数据 (${preparedTotal}/${imageItems.length})`,
-                            `正在处理：${itemDesc}`,
-                            2 + Math.floor((preparedTotal / imageItems.length) * 38),
-                            { canCancel: true, onCancel: handleCancel }
-                        );
-                        return { ...savedFile, nodeId: item.nodeId };
-                    } catch (err) {
-                        console.warn(`准备导入图片数据失败 (${item.filename || '未知'}):`, err);
-                        if (item.nodeId) {
-                            skippedNodeIds.add(item.nodeId);
-                        }
-                        preparedTotal++;
-                        showPhotoshopImportProgress(
-                            `正在准备图片数据 (${preparedTotal}/${imageItems.length})`,
-                            `处理跳过：${item.filename || '未知图片'}`,
-                            2 + Math.floor((preparedTotal / imageItems.length) * 38),
-                            { canCancel: true, onCancel: handleCancel }
-                        );
-                        return null;
-                    }
-                })).filter(Boolean);
-
-                if (cancelled || progressToken !== photoshopImportProgressToken) throw new DOMException('导入已中止', 'AbortError');
-                
-                if (filesToImport.length === 0) {
-                    const finalSkipped = applySkippedNodesSelection();
-                    showToast(finalSkipped.length > 0 ? `图片获取未完成，已选中被跳过的 ${finalSkipped.length} 个节点` : '没有成功获取到可导入的图片数据');
-                    hidePhotoshopImportProgress();
-                    return;
-                }
-
-                const shouldOpenPhotoshop = !!(window.appSettings && window.appSettings.openPhotoshopAfterImport);
-                
-                showPhotoshopImportProgress(
-                    '正在导入 Photoshop',
-                    `正在后台置入智能对象，共 ${filesToImport.length} 张图片...`,
-                    75,
-                    { canCancel: true, onCancel: handleCancel }
-                );
-
-                const unbindProgress = window.nativeBridge.on('photoshopImportProgress', (payload) => {
-                    if (cancelled || progressToken !== photoshopImportProgressToken) return;
-                    if (!payload || (payload.sessionId && payload.sessionId !== sessionId)) return;
-                    const current = Number(payload.current || 0);
-                    const total = Number(payload.total || filesToImport.length);
-                    const layerName = payload.layerName || payload.filename || '';
-                    const pct = 40 + Math.floor((Math.min(current, total) / Math.max(1, total)) * 56);
-                    showPhotoshopImportProgress(
-                        `正在导入 Photoshop (${current}/${total})`,
-                        layerName ? `正在置入智能对象：${layerName}` : `正在后台依次置入智能对象...`,
-                        pct,
-                        { canCancel: true, onCancel: handleCancel }
-                    );
+                startCanvasNodeTask(aiNode.id).started.then(ok => {
+                    if (ok) showToast('已开始 AI 拆分图层（Nano Banana 3）');
                 });
-
-                let result = null;
-                try {
-                    result = await window.nativeBridge.request('importToPhotoshop', {
-                        sessionId,
-                        files: filesToImport,
-                        cacheDirectory: storageConfig.tempDirectory || '',
-                        openPhotoshopAfterImport: shouldOpenPhotoshop
-                    }, { timeoutMs: 300000 });
-                } catch (importErr) {
-                    console.warn('批量置入图片到 Photoshop 时发生错误:', importErr);
-                    photoshopImportProgressToken++;
-                    hidePhotoshopImportProgress();
-                    showToast('导入 Photoshop 失败：' + (importErr?.message || importErr));
-                    return;
-                } finally {
-                    unbindProgress();
-                }
-
-                const isAbortedResult = !!(result?.cancelled || (typeof result?.result === 'string' && result.result.startsWith('aborted:')));
-                const details = result?.details || (typeof result?.result === 'string' && (result.result.startsWith('success:') || result.result.startsWith('aborted:')) ? tryParseJsonString(result.result.slice(result.result.indexOf(':') + 1)) : null);
-                const importedTotal = Number(result?.imported != null ? result.imported : (details?.imported || 0));
-
-                if (details && Array.isArray(details.items) && details.items.length > 0) {
-                    details.items.forEach(item => {
-                        const idx = Number(item.index != null ? item.index : -1);
-                        const targetFile = idx >= 0 && idx < filesToImport.length ? filesToImport[idx] : null;
-                        if (targetFile && targetFile.nodeId) {
-                            if (item.success) {
-                                successfullyImportedNodeIds.add(targetFile.nodeId);
-                            } else {
-                                skippedNodeIds.add(targetFile.nodeId);
-                            }
-                        }
-                    });
-                } else {
-                    if (importedTotal >= filesToImport.length) {
-                        filesToImport.forEach(f => { if (f.nodeId) successfullyImportedNodeIds.add(f.nodeId); });
-                    } else if (importedTotal === 0) {
-                        filesToImport.forEach(f => { if (f.nodeId) skippedNodeIds.add(f.nodeId); });
-                    } else {
-                        for (let i = 0; i < filesToImport.length; i++) {
-                            const f = filesToImport[i];
-                            if (!f.nodeId) continue;
-                            if (i < importedTotal) successfullyImportedNodeIds.add(f.nodeId);
-                            else skippedNodeIds.add(f.nodeId);
-                        }
-                    }
-                }
-
-                const finalSkippedNodeIds = applySkippedNodesSelection();
-                if (isAbortedResult || cancelled) {
-                    const skippedCount = filesToImport.length - importedTotal;
-                    const skippedSuffix = finalSkippedNodeIds.length > 0 ? ` (已选中未完成的 ${finalSkippedNodeIds.length} 个节点)` : '';
-                    showPhotoshopImportProgress('Photoshop 导入已中止', `已导入 ${importedTotal} 张，中止跳过 ${skippedCount} 张${skippedSuffix}`, Math.max(40, Math.floor((importedTotal / Math.max(1, filesToImport.length)) * 100)), { canCancel: false });
-                    showToast(`已中止导入：成功导入 ${importedTotal} 张，跳过 ${skippedCount} 张${skippedSuffix}`);
-                    setTimeout(() => {
-                        if (progressToken === photoshopImportProgressToken) hidePhotoshopImportProgress();
-                    }, 1500);
-                    return;
-                }
-
-                const importSuffix = finalSkippedNodeIds.length > 0 ? ` (已跳过未完成节点 ${finalSkippedNodeIds.length} 个并选中)` : '';
-                showPhotoshopImportProgress('Photoshop 导入完成', `成功导入 ${importedTotal} 张智能对象${importSuffix}`, 100, { canCancel: false });
-                showToast(`Photoshop 导入完成：${importedTotal} 张${importSuffix}`);
-                setTimeout(() => {
-                    if (progressToken === photoshopImportProgressToken) hidePhotoshopImportProgress();
-                }, 800);
-            } catch (e) {
-                console.warn('导入 Photoshop 失败:', e);
-                photoshopImportProgressToken++;
-                hidePhotoshopImportProgress();
-                applySkippedNodesSelection();
-                if (e && e.name === 'AbortError') {
-                    showToast('已中止 Photoshop 导入');
-                    return;
-                }
-                showToast('导入 Photoshop 失败：' + (e.message || e));
             }
         }
 
-        function importSelectedNodesImagesToPhotoshop() {
-            const { imageItems, skippedNodeIds } = getPhotoshopImportItemsAndSkippedNodes();
-            importImagesToPhotoshop(imageItems, { initialSkippedNodeIds: skippedNodeIds });
-        }
-
-        function extractDocumentNameFromFilename(filename) {
-            if (!filename || typeof filename !== 'string') return '';
-            const name = filename.replace(/\.(png|jpg|jpeg|webp|gif|bmp)$/i, '');
-            return name.replace(/_\d+$/, '');
-        }
-
-        async function importImagesToPhotoshopDocument(items, options = {}) {
-            const skippedNodeIds = new Set(options.initialSkippedNodeIds ? Array.from(options.initialSkippedNodeIds) : []);
-            const successfullyImportedNodeIds = new Set();
-            const imageItems = dedupePhotoshopImportItems(items);
-
-            const applySkippedNodesSelection = () => {
-                const finalSkippedNodeIds = Array.from(skippedNodeIds).filter(id => !successfullyImportedNodeIds.has(id));
-                if (finalSkippedNodeIds.length > 0 && window.state && window.state.selectedNodes) {
-                    window.state.selectedNodes.clear();
-                    finalSkippedNodeIds.forEach(id => window.state.selectedNodes.add(id));
-                    if (typeof window.renderNodes === 'function') window.renderNodes();
-                    if (typeof window.updateAlignPanelVisibility === 'function') window.updateAlignPanelVisibility();
-                    if (typeof window.renderEdges === 'function') window.renderEdges();
-                }
-                return finalSkippedNodeIds;
-            };
-
-            if (imageItems.length === 0) {
-                const finalSkipped = applySkippedNodesSelection();
-                if (finalSkipped.length > 0) {
-                    showToast(`已跳过生成中或未就绪的 ${finalSkipped.length} 个节点并选中`);
-                } else {
-                    showToast('没有可导入 Photoshop 的图片');
-                }
-                return;
-            }
-            if (!window.nativeBridge || !window.nativeBridge.isAvailable()) {
-                showToast('导入 Photoshop 需要在打包后的 exe 中使用');
-                return;
-            }
-            try {
-                const sessionId = `ps_doc_import_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-                const progressToken = ++photoshopImportProgressToken;
-                let cancelled = false;
-                let isCancelling = false;
-
-                const handleCancel = async () => {
-                    if (cancelled || isCancelling) return;
-                    isCancelling = true;
-                    cancelled = true;
-                    showPhotoshopImportProgress(
-                        '正在中止导入...',
-                        '正在通知后台停止后续分发并整理已完成文档...',
-                        null,
-                        { canCancel: true, cancelling: true }
-                    );
-                    if (window.nativeBridge && window.nativeBridge.isAvailable()) {
-                        try {
-                            await window.nativeBridge.request('cancelPhotoshopImport', { sessionId }, { timeoutMs: 5000 });
-                        } catch (err) {
-                            console.warn('发送 cancelPhotoshopImport 失败:', err);
-                        }
-                    }
-                };
-
-                photoshopImportCancelHandler = handleCancel;
-                window.photoshopImportCancelHandler = handleCancel;
-                showPhotoshopImportProgress('正在准备导入', `正在检查并整理 ${imageItems.length} 张图片...`, 2, { canCancel: true, onCancel: handleCancel });
-                const importDirectoryInfo = await createPhotoshopImportDirectory();
-                const importDirectory = importDirectoryInfo ? (importDirectoryInfo.importDirectory || importDirectoryInfo.path || '') : '';
-                
-                let preparedTotal = 0;
-                const filesToImport = (await mapWithConcurrency(imageItems, 4, async (item, i) => {
-                    if (cancelled || progressToken !== photoshopImportProgressToken) throw new DOMException('导入已中止', 'AbortError');
-                    try {
-                        const file = await preparePhotoshopImportFile(item, i);
-                        const savedFile = await writePhotoshopImportFile(file, importDirectory);
-                        const documentName = extractDocumentNameFromFilename(item.filename);
-                        
-                        preparedTotal++;
-                        const itemDesc = item.filename || item.title || `图片 ${preparedTotal}`;
-                        showPhotoshopImportProgress(
-                            `正在准备图片数据 (${preparedTotal}/${imageItems.length})`,
-                            `正在处理：${itemDesc}`,
-                            2 + Math.floor((preparedTotal / imageItems.length) * 38),
-                            { canCancel: true, onCancel: handleCancel }
-                        );
-                        return { ...savedFile, documentName, nodeId: item.nodeId };
-                    } catch (err) {
-                        console.warn(`准备导入对应文档图片数据失败 (${item.filename || '未知'}):`, err);
-                        if (item.nodeId) {
-                            skippedNodeIds.add(item.nodeId);
-                        }
-                        preparedTotal++;
-                        showPhotoshopImportProgress(
-                            `正在准备图片数据 (${preparedTotal}/${imageItems.length})`,
-                            `处理跳过：${item.filename || '未知图片'}`,
-                            2 + Math.floor((preparedTotal / imageItems.length) * 38),
-                            { canCancel: true, onCancel: handleCancel }
-                        );
-                        return null;
-                    }
-                })).filter(Boolean);
-
-                if (cancelled || progressToken !== photoshopImportProgressToken) throw new DOMException('导入已中止', 'AbortError');
-                
-                if (filesToImport.length === 0) {
-                    const finalSkipped = applySkippedNodesSelection();
-                    showToast(finalSkipped.length > 0 ? `图片获取未完成，已选中被跳过的 ${finalSkipped.length} 个节点` : '没有成功获取到可导入的图片数据');
-                    hidePhotoshopImportProgress();
-                    return;
-                }
-
-                const shouldOpenPhotoshop = !!(window.appSettings && window.appSettings.openPhotoshopAfterImport);
-                
-                showPhotoshopImportProgress(
-                    '正在导入对应文档',
-                    `正在后台批量分发置入对应文档，共 ${filesToImport.length} 张图片...`,
-                    75,
-                    { canCancel: true, onCancel: handleCancel }
-                );
-
-                const unbindProgress = window.nativeBridge.on('photoshopImportProgress', (payload) => {
-                    if (cancelled || progressToken !== photoshopImportProgressToken) return;
-                    if (!payload || (payload.sessionId && payload.sessionId !== sessionId)) return;
-                    const current = Number(payload.current || 0);
-                    const total = Number(payload.total || filesToImport.length);
-                    const layerName = payload.layerName || '';
-                    const docTarget = payload.filename || '';
-                    const pct = 40 + Math.floor((Math.min(current, total) / Math.max(1, total)) * 56);
-                    showPhotoshopImportProgress(
-                        `正在导入对应文档 (${current}/${total})`,
-                        layerName ? `正在置入：${layerName}${docTarget ? ` → 文档 [${docTarget}]` : ''}` : `正在后台依次置入对应文档...`,
-                        pct,
-                        { canCancel: true, onCancel: handleCancel }
-                    );
-                });
-
-                let result = null;
-                try {
-                    result = await window.nativeBridge.request('importToPhotoshopDocument', {
-                        sessionId,
-                        files: filesToImport,
-                        cacheDirectory: storageConfig.tempDirectory || '',
-                        openPhotoshopAfterImport: shouldOpenPhotoshop
-                    }, { timeoutMs: 300000 });
-                } catch (importErr) {
-                    console.warn('批量置入图片到对应文档时发生错误:', importErr);
-                    photoshopImportProgressToken++;
-                    hidePhotoshopImportProgress();
-                    showToast('导入到对应文档失败：' + (importErr?.message || importErr));
-                    return;
-                } finally {
-                    unbindProgress();
-                }
-
-                const isAbortedResult = !!(result?.cancelled || (typeof result?.result === 'string' && result.result.startsWith('aborted:')));
-                const details = result?.details || (typeof result?.result === 'string' && (result.result.startsWith('success:') || result.result.startsWith('aborted:')) ? tryParseJsonString(result.result.slice(result.result.indexOf(':') + 1)) : null);
-                const importedTotal = Number(result?.imported != null ? result.imported : (details?.imported || 0));
-
-                if (details && Array.isArray(details.items) && details.items.length > 0) {
-                    details.items.forEach(item => {
-                        const idx = Number(item.index != null ? item.index : -1);
-                        const targetFile = idx >= 0 && idx < filesToImport.length ? filesToImport[idx] : null;
-                        if (targetFile && targetFile.nodeId) {
-                            if (item.success) {
-                                successfullyImportedNodeIds.add(targetFile.nodeId);
-                            } else {
-                                skippedNodeIds.add(targetFile.nodeId);
-                            }
-                        }
-                    });
-                } else {
-                    if (importedTotal >= filesToImport.length) {
-                        filesToImport.forEach(f => { if (f.nodeId) successfullyImportedNodeIds.add(f.nodeId); });
-                    } else if (importedTotal === 0) {
-                        filesToImport.forEach(f => { if (f.nodeId) skippedNodeIds.add(f.nodeId); });
-                    } else {
-                        for (let i = 0; i < filesToImport.length; i++) {
-                            const f = filesToImport[i];
-                            if (!f.nodeId) continue;
-                            if (i < importedTotal) successfullyImportedNodeIds.add(f.nodeId);
-                            else skippedNodeIds.add(f.nodeId);
-                        }
-                    }
-                }
-
-                const finalSkippedNodeIds = applySkippedNodesSelection();
-                if (isAbortedResult || cancelled) {
-                    const skippedCount = filesToImport.length - importedTotal;
-                    const skippedSuffix = finalSkippedNodeIds.length > 0 ? ` (已选中未完成的 ${finalSkippedNodeIds.length} 个节点)` : '';
-                    showPhotoshopImportProgress('导入对应文档已中止', `已导入 ${importedTotal} 张，中止跳过 ${skippedCount} 张${skippedSuffix}`, Math.max(40, Math.floor((importedTotal / Math.max(1, filesToImport.length)) * 100)), { canCancel: false });
-                    showToast(`已中止导入：成功导入 ${importedTotal} 张，跳过 ${skippedCount} 张${skippedSuffix}`);
-                    setTimeout(() => {
-                        if (progressToken === photoshopImportProgressToken) hidePhotoshopImportProgress();
-                    }, 1500);
-                    return;
-                }
-
-                const importSuffix = finalSkippedNodeIds.length > 0 ? ` (已跳过未完成节点 ${finalSkippedNodeIds.length} 个并选中)` : '';
-                showPhotoshopImportProgress('导入对应文档完成', `成功导入 ${importedTotal} 张到对应文档${importSuffix}`, 100, { canCancel: false });
-                showToast(`已导入 ${importedTotal} 张到对应文档${importSuffix}`);
-                setTimeout(() => {
-                    if (progressToken === photoshopImportProgressToken) hidePhotoshopImportProgress();
-                }, 800);
-            } catch (e) {
-                console.warn('导入到对应文档失败:', e);
-                photoshopImportProgressToken++;
-                hidePhotoshopImportProgress();
-                applySkippedNodesSelection();
-                if (e && e.name === 'AbortError') {
-                    showToast('已中止导入对应文档');
-                    return;
-                }
-                showToast('导入到对应文档失败：' + (e.message || e));
-            }
-        }
-
-        async function copyImageToClipboard(url) {
-            const startedAt = performance.now();
-            const urlType = String(url || '').split(':')[0] || 'empty';
-            showToast("正在处理图片并复制...");
-
-            // 1. 原生桌面环境：优先使用 Windows 原生剪贴板（同时支持直接粘贴图片位图和粘贴文件）
-            if (window.nativeBridge && window.nativeBridge.isAvailable()) {
-                try {
-                    const tempItem = { url, filename: `AI_Gen_${Date.now()}.png` };
-                    const localPath = await ensureImageItemLocalFilePath(tempItem, 0);
-                    if (localPath) {
-                        const copyRes = await window.nativeBridge.request('copyFilesToClipboard', { paths: [localPath] }, { timeoutMs: 20000 });
-                        if (copyRes && copyRes.ok) {
-                            showToast("✅ 已成功复制图片到剪贴板（支持直接粘贴图片或文件）");
-                            return;
-                        }
-                    }
-                } catch (nativeErr) {
-                    console.warn('[copyImageToClipboard] 原生单图剪贴板写入失败，降级走 Web Clipboard:', nativeErr);
-                }
-            }
-
-            // 2. 纯 Web 环境或降级：写入纯二进制 image/png 位图 (绝不复制任何 blob 文本)
-            try {
-                if (!navigator.clipboard || !navigator.clipboard.write) {
-                    throw new Error("当前浏览器环境不支持或缺乏 HTTPS");
-                }
-
-                const blobPromise = getClipboardPngBlob(url);
-
-                try {
-                    const item = new ClipboardItem({ 'image/png': blobPromise });
-                    await navigator.clipboard.write([item]);
-                    showToast("✅ 已成功复制图片到剪贴板");
-                } catch (asyncErr) {
-                    const resolvedBlob = await blobPromise;
-                    const item = new ClipboardItem({ 'image/png': resolvedBlob });
-                    await navigator.clipboard.write([item]);
-                    showToast("✅ 已成功复制图片到剪贴板");
-                }
-                const cost = Math.round(performance.now() - startedAt);
-                if (window.debugLog) {
-                    debugLog('图片操作', '复制图片耗时', '图片已写入剪贴板位图。', cost > 1200 ? 'warn' : 'success', {
-                        costMs: cost,
-                        urlType,
-                        cacheBlobCount: window.imageBlobCache ? window.imageBlobCache.size : 0,
-                        cachePngCount: window.imageClipboardPngCache ? window.imageClipboardPngCache.size : 0
-                    });
-                }
-            } catch (e) {
-                console.warn("复制失败:", e);
-                showToast("❌ 复制失败，浏览器剪贴板权限被拦截");
-            }
+        function copyImageToClipboard(url) {
+            return copyImagesToClipboard([{ url, filename: `AI_Gen_${Date.now()}.png` }]);
         }
 
         function requestImageNavigatorUpdate() {
@@ -3856,7 +3027,7 @@
                 }
                 return hasAlpha;
             } catch (e) {
-                // 跨域受污染时智能容错：对于明确为 PNG/WebP 格式或抠图特征图，优先判定为透明图
+
                 const isLikelyTransparent = src.includes('.png') || src.includes('.webp') || src.startsWith('data:image/png') || src.startsWith('data:image/webp') || /transparent|rembg|segment|cutout/i.test(src);
                 if (isLikelyTransparent) {
                     if (cacheKey) _transparencyCache.set(cacheKey, true);
@@ -3993,10 +3164,6 @@ window.doDownloadTask = doDownloadTask;
 window.showImgMenu = showImgMenu;
 window.hideImgMenu = hideImgMenu;
 window.copyImageToClipboard = copyImageToClipboard;
-window.importImagesToPhotoshop = importImagesToPhotoshop;
-window.importImagesToPhotoshopDocument = importImagesToPhotoshopDocument;
-window.importSelectedNodesImagesToPhotoshop = importSelectedNodesImagesToPhotoshop;
-window.getPhotoshopImportItemsAndSkippedNodes = getPhotoshopImportItemsAndSkippedNodes;
 window.onNodeImageLoad = onNodeImageLoad;
 window.checkImageTransparency = checkImageTransparency;
 window.applyImageTransparencyBackground = applyImageTransparencyBackground;

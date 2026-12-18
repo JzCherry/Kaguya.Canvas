@@ -1,7 +1,7 @@
-// === 裁剪与拼回节点 ===
+
 const cropImageLoadCache = new Map();
 const CROP_IMAGE_CACHE_MAX_ITEMS = 24;
-const scheduledCropOutputTasks = new Map();
+const scheduledCropOutputTasks = new WeakMap();
 const activeCropPointerNodeIds = new Set();
 const CROP_ASPECT_RATIO_OPTIONS = [
     { value: 'free', label: '自由比例' },
@@ -21,15 +21,6 @@ const CROP_ASPECT_RATIO_OPTIONS = [
     { value: '21:9', label: '21:9' }
 ];
 const CROP_FIXED_ASPECT_VALUES = CROP_ASPECT_RATIO_OPTIONS.map(item => item.value).filter(value => value !== 'free');
-
-function blobToDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-    });
-}
 
 async function normalizeImageUrlForCanvas(url) {
     if (!url || url.startsWith('data:')) return url || '';
@@ -60,14 +51,14 @@ async function loadCropImage(url) {
             throw error;
         });
         cropImageLoadCache.set(key, loadPromise);
-        // 缓存的是已解码的 Image 元素，反复更换裁剪源会无上限堆积整张位图，
-        // 这里按 FIFO 限制常驻条目数
+
+
         if (cropImageLoadCache.size > CROP_IMAGE_CACHE_MAX_ITEMS) {
             const oldestKey = cropImageLoadCache.keys().next().value;
             if (oldestKey !== undefined && oldestKey !== key) cropImageLoadCache.delete(oldestKey);
         }
     } else {
-        // 命中即视为最近使用，重新插入以维持 FIFO 淘汰顺序贴近 LRU
+
         const cached = cropImageLoadCache.get(key);
         cropImageLoadCache.delete(key);
         cropImageLoadCache.set(key, cached);
@@ -75,12 +66,9 @@ async function loadCropImage(url) {
     return cropImageLoadCache.get(key);
 }
 
-function getInputNodesForNode(node) {
-    if (!node) return [];
-    return state.edges
-        .filter(edge => edge.target === node.id)
-        .map(edge => state.nodes.find(source => source.id === edge.source))
-        .filter(Boolean);
+function getInputNodesForNode(node, owner = CanvasDocument.active) {
+    if (!node || !owner) return [];
+    return getCanvasEdgeSources(owner.edges.filter(edge => edge.target === node.id), owner.nodes);
 }
 
 function getCropSourceImageInfo(node) {
@@ -106,49 +94,66 @@ function getCropSourceImageInfo(node) {
     };
 }
 
-async function getCropSourceFullImageUrl(node) {
-    const sourceInfo = getCropSourceImageInfo(node);
-    if (!sourceInfo || !sourceInfo.node) return '';
-    const srcNode = sourceInfo.node;
+async function getCropSourceFullImageUrl(node, outputOwner = null) {
+    const info = getCropSourceImageInfo(node);
+    if (!info?.node) return '';
+    const src = info.node;
+    const item = src.type === 'preview' ? getPreviewActiveImage(src) : src;
+    const url = await getNodeOutputImageUrlAsync(src, outputOwner);
+    if (!url || (item?.imageRef && url === item.thumb && item.thumb !== item.fullImage)) return '';
+    return url;
+}
 
-    // 1. 优先通过异步接口获取 100% 全分辨率超清原图
-    let fullUrl = '';
-    if (typeof getNodeOutputImageUrlAsync === 'function') {
-        try {
-            fullUrl = await getNodeOutputImageUrlAsync(srcNode);
-        } catch (_) {}
+const cropOutputRequests = new WeakMap();
+const restoredCropSelections = new WeakSet();
+
+const cropFolderEntries = new WeakMap();
+
+function restoreCropSelection(node) {
+    if (!hasCropSelection(node)) {
+        invalidateCropOutput(node);
+        return;
     }
-    // 2. 检查是否有工作区 Blob 资源
-    const ref = srcNode.imageRef || (srcNode.type === 'preview' && Array.isArray(srcNode.results) && srcNode.results[0]?.imageRef);
-    if (!fullUrl && ref && typeof getWorkspaceImageBlob === 'function') {
-        try {
-            const blob = await getWorkspaceImageBlob(ref);
-            if (blob && blob.size > 0) {
-                fullUrl = URL.createObjectURL(blob);
-                window.canvasBlobUrls = window.canvasBlobUrls || [];
-                window.canvasBlobUrls.push(fullUrl);
-            }
-        } catch (_) {}
-    }
-    // 3. 检查原图属性 (fullImage, original)
-    const checkFullRes = (u) => (typeof isLikelyFullResolutionImageUrl === 'function' ? isLikelyFullResolutionImageUrl(u, srcNode.thumb, { origW: srcNode.origW, origH: srcNode.origH }) : (u && u !== srcNode.thumb));
-    if (!fullUrl && srcNode.fullImage && checkFullRes(srcNode.fullImage)) {
-        fullUrl = srcNode.fullImage;
-    }
-    if (!fullUrl && srcNode.original && checkFullRes(srcNode.original)) {
-        fullUrl = srcNode.original;
-    }
-    return fullUrl || sourceInfo.url || '';
+    if (node.cropRect || node.cropMeta || node.cropBrushPaths?.length) restoredCropSelections.add(node);
 }
 
 function syncCropSourceSignature(node, sourceInfo) {
-    const signature = sourceInfo ? `${sourceInfo.node?.id || ''}:${hashTextForSignature(sourceInfo.url)}` : '';
+    const source = sourceInfo?.node;
+    if (!source && restoredCropSelections.has(node) && getInputNodesForNode(node).length) return;
+    const active = source?.type === 'preview' ? getPreviewActiveImage(source) : source;
+    const ref = active?.imageRef || '';
+    const legacy = source ? source.id + ':' + hashTextForSignature(sourceInfo.url) : '';
+    const signature = ref ? source.id + ':ref:' + ref : legacy;
+
+    const restored = restoredCropSelections.delete(node);
+    if (source?.type === 'folder') {
+        const entry = source.folderImages?.[0];
+        const previous = cropFolderEntries.get(node);
+        cropFolderEntries.set(node, entry);
+        if (previous && previous !== entry && !restored) invalidateCropOutput(node);
+    } else {
+        cropFolderEntries.delete(node);
+    }
     if (node.cropSourceSignature === signature) return;
-    cancelScheduledCropNodeOutput(node.id);
+    const sameSource = source && (node.cropMeta?.originalNodeId
+        ? node.cropMeta.originalNodeId === source.id
+        : String(node.cropSourceSignature || '').startsWith(source.id + ':'));
+    const keep = (restored && sameSource) || (ref && node.cropSourceSignature === legacy);
     node.cropSourceSignature = signature;
+    if (keep) return;
     node.cropRect = null;
     node.cropBrushPaths = [];
     node.cropBrushEraserPaths = [];
+    invalidateCropOutput(node);
+    node.cropStatus = sourceInfo ? '选中节点后开始裁剪' : '';
+}
+
+function invalidateCropOutput(node) {
+    cancelScheduledCropNodeOutput(node);
+    cropOutputRequests.delete(node);
+    node.imageRef = '';
+    node.cropResultThumb = '';
+    node.cropResultThumbMaxSize = 0;
     node.cropResultUrl = '';
     node.cropResultOrigW = null;
     node.cropResultOrigH = null;
@@ -156,7 +161,6 @@ function syncCropSourceSignature(node, sourceInfo) {
     node.cropMeta = null;
     node.cropResultPending = false;
     node.cropOutputRequested = false;
-    node.cropStatus = sourceInfo ? '选中节点后开始裁剪' : '';
 }
 
 function getDefaultCropRect() {
@@ -321,18 +325,18 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
     ctx.fillRect(0, 0, cssW, cssH);
 
     if ((node.cropMode || 'rect') === 'brush') {
-        // 1. 先绘制半透明原图做背景
+
         ctx.save();
         ctx.globalAlpha = 0.35;
         ctx.drawImage(img, view.x, view.y, view.w, view.h);
         ctx.restore();
 
-        // 2. 绘制高亮的涂抹区域
+
         const paths = Array.isArray(node.cropBrushPaths) ? node.cropBrushPaths : [];
         const eraserPaths = Array.isArray(node.cropBrushEraserPaths) ? node.cropBrushEraserPaths : [];
 
         if (paths.length > 0) {
-            // 创建遮罩 Canvas
+
             const maskCanvas = document.createElement('canvas');
             maskCanvas.width = view.w;
             maskCanvas.height = view.h;
@@ -379,7 +383,7 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
                 });
             }
 
-            // 用离屏 Canvas 将不透明原图和遮罩融合
+
             const tempCanvas = document.createElement('canvas');
             tempCanvas.width = view.w;
             tempCanvas.height = view.h;
@@ -388,11 +392,11 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
             tempCtx.globalCompositeOperation = 'destination-in';
             tempCtx.drawImage(maskCanvas, 0, 0);
 
-            // 绘制到主画布上
+
             ctx.drawImage(tempCanvas, view.x, view.y);
         }
 
-        // 3. 绘制鼠标悬停时的随动画笔大小圆形光标
+
         if (isCropNodeSelected(node) && canvas.__cropMouseLocalX != null && canvas.__cropMouseLocalY != null) {
             const currentSize = (node.cropBrushTool || 'brush') === 'eraser'
                 ? (Number(node.cropEraserSize) || Number(node.cropBrushSize) || 42)
@@ -403,7 +407,7 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
             ctx.beginPath();
             ctx.arc(canvas.__cropMouseLocalX, canvas.__cropMouseLocalY, cursorRadius, 0, Math.PI * 2);
 
-            // 双重描边保证在任何背景色上均可辨识
+
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
             ctx.lineWidth = 2.5;
             ctx.stroke();
@@ -430,16 +434,16 @@ function requestCropCanvasDraw(canvas, node) {
 }
 
 function cancelScheduledCropNodeOutput(nodeId) {
-    const task = scheduledCropOutputTasks.get(nodeId);
+    const node = typeof nodeId === 'object' ? nodeId : state.nodes.find(item => item.id === nodeId);
+    const task = scheduledCropOutputTasks.get(node);
     if (!task) return;
     if (task.type === 'idle' && typeof window.cancelIdleCallback === 'function') {
         window.cancelIdleCallback(task.id);
     } else {
         clearTimeout(task.id);
     }
-    scheduledCropOutputTasks.delete(nodeId);
-    const node = state.nodes.find(item => item.id === nodeId);
-    if (node) node.cropResultPending = false;
+    scheduledCropOutputTasks.delete(node);
+    node.cropResultPending = false;
 }
 
 function isCropOutputInteractionBusy(nodeId = '') {
@@ -454,13 +458,8 @@ function updateCropFooterStatus(node) {
 
 function clearCropNodeResult(node, status) {
     if (!node) return;
-    node.cropResultUrl = '';
-    node.cropResultOrigW = null;
-    node.cropResultOrigH = null;
+    invalidateCropOutput(node);
     node.cropResolvedAspectRatio = node.cropAspectRatio && node.cropAspectRatio !== 'free' ? node.cropAspectRatio : '';
-    node.cropMeta = null;
-    node.cropResultPending = false;
-    node.cropOutputRequested = false;
     if (status) node.cropStatus = status;
     updateCropFooterStatus(node);
 }
@@ -468,7 +467,7 @@ function clearCropNodeResult(node, status) {
 function hasCropSelection(node) {
     if (!node) return false;
     if ((node.cropMode || 'rect') === 'brush') return Array.isArray(node.cropBrushPaths) && node.cropBrushPaths.length > 0;
-    return true; // 矩形模式默认已有有效选区（getDefaultCropRect）
+    return true;
 }
 
 function scheduleCropNodeOutputAfterEdit(node, options = {}) {
@@ -477,6 +476,7 @@ function scheduleCropNodeOutputAfterEdit(node, options = {}) {
     scheduleCropNodeOutput(node, {
         delayMs: options.delayMs ?? 360,
         timeoutMs: options.timeoutMs ?? 1800,
+        outputToFolder: options.outputToFolder !== false,
         recordHistory: false,
         showErrors: false
     });
@@ -487,6 +487,8 @@ async function renderCropCanvas(canvas, node) {
     const { ctx, cssW, cssH } = prepareCropCanvasContext(canvas);
     const sourceInfo = getCropSourceImageInfo(node);
     syncCropSourceSignature(node, sourceInfo);
+    const renderToken = {};
+    canvas.__cropRenderToken = renderToken;
     if (!sourceInfo) {
         node.cropView = null;
         canvas.__cropLoadedImage = null;
@@ -495,8 +497,13 @@ async function renderCropCanvas(canvas, node) {
         return;
     }
 
-    const renderToken = {};
-    canvas.__cropRenderToken = renderToken;
+    const owner = CanvasDocument.active;
+    const source = sourceInfo.node;
+    const folderEntry = source.folderImages?.[0];
+    const signature = node.cropSourceSignature;
+    const current = () => canvas.__cropRenderToken === renderToken && owner.isCurrent(node)
+        && node.cropSourceSignature === signature && getCropSourceImageInfo(node)?.node === source
+        && (source.type !== 'folder' || source.folderImages?.[0] === folderEntry);
     try {
         let loadUrl = sourceInfo.url;
         if (typeof getCropSourceFullImageUrl === 'function') {
@@ -509,14 +516,15 @@ async function renderCropCanvas(canvas, node) {
             sourceInfo.url = loadUrl;
         }
         const img = await loadCropImage(loadUrl);
-        if (canvas.__cropRenderToken !== renderToken) return;
+        if (!current()) return;
         canvas.__cropLoadedImage = img;
         canvas.__cropLoadedSignature = node.cropSourceSignature || '';
         drawLoadedCropCanvas(canvas, node, img);
         if (!node.cropResultUrl && !node.cropResultPending && getCropSourceImageInfo(node)) {
-            scheduleCropNodeOutputAfterEdit(node, { delayMs: 0, timeoutMs: 800 });
+            scheduleCropNodeOutputAfterEdit(node, { delayMs: 0, timeoutMs: 800, outputToFolder: false });
         }
     } catch (error) {
+        if (!current()) return;
         node.cropView = null;
         canvas.__cropLoadedImage = null;
         canvas.__cropLoadedSignature = '';
@@ -904,42 +912,32 @@ function pushCropBrushPoint(node, point) {
     if (path) path.push(point);
 }
 
+
+function canFinishImageOutput(owner, node) {
+    return owner.owns(node) && canvasTabs.isOpen(owner);
+}
+
 async function updateCropNodeOutput(node) {
+    const owner = CanvasDocument.active;
+    if (!owner?.owns(node)) return '';
+    if (!hasCropSelection(node)) {
+        invalidateCropOutput(node);
+        return '';
+    }
+    const request = {};
+    cropOutputRequests.set(node, request);
+    const current = () => cropOutputRequests.get(node) === request && hasCropSelection(node) && canFinishImageOutput(owner, node);
     node.cropResultPending = true;
     node.cropOutputRequested = false;
     const sourceInfo = getCropSourceImageInfo(node);
     if (!sourceInfo) throw new Error('请先从左侧连接图片');
     
-    // 确保以全分辨率真实超清原图进行裁切，杜绝基于 420px 缩略图裁切导致严重降质与尺寸缩小
-    let fullUrl = '';
-    if (typeof getCropSourceFullImageUrl === 'function') {
-        try {
-            fullUrl = await getCropSourceFullImageUrl(node);
-        } catch (_) {}
-    } else if (typeof getNodeOutputImageUrlAsync === 'function') {
-        try {
-            fullUrl = await getNodeOutputImageUrlAsync(sourceInfo.node);
-        } catch (_) {}
-    }
-    let img = await loadCropImage(fullUrl || sourceInfo.url);
-    const naturalW = img.naturalWidth || img.width;
-    const naturalH = img.naturalHeight || img.height;
-    const targetW = Number(sourceInfo.width) || naturalW;
-    const targetH = Number(sourceInfo.height) || naturalH;
+    const fullUrl = await getCropSourceFullImageUrl(node, owner);
+    if (!current()) return '';
+    if (!fullUrl) throw new Error('裁剪需要原图，请检查图片来源后重试');
+    const img = await loadCropImage(fullUrl);
 
-    // 若当前载入的位图尺寸明显小于标称分辨率（例如使用了缩略图），触发强力自愈解析原图
-    if (naturalW < targetW * 0.7 && sourceInfo.node?.imageRef && typeof getWorkspaceImageBlob === 'function') {
-        try {
-            const origBlob = await getWorkspaceImageBlob(sourceInfo.node.imageRef);
-            if (origBlob && origBlob.size > 0) {
-                const origUrl = URL.createObjectURL(origBlob);
-                window.canvasBlobUrls = window.canvasBlobUrls || [];
-                window.canvasBlobUrls.push(origUrl);
-                img = await loadCropImage(origUrl);
-            }
-        } catch (_) {}
-    }
-
+    if (!current()) return '';
     const sourceW = img.naturalWidth || img.width;
     const sourceH = img.naturalHeight || img.height;
     const mode = node.cropMode || 'rect';
@@ -978,30 +976,30 @@ async function updateCropNodeOutput(node) {
     };
     if (mode === 'brush') applyBrushMask(ctx, meta, sw, sh);
 
-    node.cropResultUrl = canvas.toDataURL('image/png');
-    node.cropResultOrigW = sw;
-    node.cropResultOrigH = sh;
+    NodeRegistry.replaceOutput(node, canvas.toDataURL('image/png'), sw, sh);
     node.cropResolvedAspectRatio = '';
     meta.aspectRatio = getCropResolvedAspectRatio(node);
     node.cropMeta = meta;
     node.cropResultPending = false;
     node.cropStatus = mode === 'brush' ? '画笔裁剪已准备输出' : '矩形裁剪已准备输出';
 
-    // 自动为裁剪结果注册工作区资源库，获取专属 imageRef，杜绝后续降质
+
     if (node.cropResultUrl && typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
         window.registerWorkspaceImageBlobFromUrl(node.cropResultUrl, {
-            prefix: 'crop',
+            prefix: 'crop', resources: owner.imageResources,
             filename: `${node.title || '裁剪'}.png`
         }).then(ref => {
-            if (ref) node.imageRef = ref;
+            if (ref && current()) node.imageRef = ref;
         }).catch(() => {});
     }
 
-    // 立即为裁剪结果生成缩略图，确保在绘图节点中能正常显示
+
     if (node.cropResultUrl && typeof buildCanvasPreviewImage === 'function') {
         Promise.resolve().then(async () => {
             try {
+                if (!current()) return;
                 const thumb = await buildCanvasPreviewImage(node.cropResultUrl);
+                if (!current()) return;
                 const sizeOpt = { origW: sw, origH: sh };
                 let isSafeThumb = typeof isSafeCanvasThumbnailUrl === 'function'
                     ? isSafeCanvasThumbnailUrl(thumb, [node.cropResultUrl], sizeOpt)
@@ -1014,11 +1012,13 @@ async function updateCropNodeOutput(node) {
                     node.cropResultThumbMaxSize = typeof getCanvasPreviewImageSizeLimit === 'function' 
                         ? getCanvasPreviewImageSizeLimit() 
                         : 420;
-                    if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-                    if (typeof renderNodes === 'function') renderNodes();
+                    if (owner.isCurrent(node)) {
+                        markNodeDirty(node.id);
+                        renderNodes();
+                    }
                 }
             } catch (e) {
-                // 缩略图生成失败不影响裁剪结果
+
             }
         });
     }
@@ -1026,63 +1026,84 @@ async function updateCropNodeOutput(node) {
     return node.cropResultUrl;
 }
 
+
+function captureCropOutputFolders(owner, node, enabled) {
+    if (!enabled) return [];
+    const ids = new Set(owner.edges.filter(e => e.source === node.id).map(e => e.target));
+    return owner.nodes.filter(n => n.type === 'folder' && ids.has(n.id))
+        .map(folder => ({ folder, target: { ...folder } }));
+}
+
+async function saveCropOutput(owner, node, outputs, url, kind, current) {
+    let failures = 0;
+    const filename = kind + '_' + Date.now() + '.png';
+    for (const { folder, target } of outputs) {
+        const stillSelected = () => current() && owner.owns(folder) &&
+            owner.edges.some(e => e.source === node.id && e.target === folder.id) &&
+            folder.folderPath === target.folderPath && folder[folderBinding] === target[folderBinding];
+        if (!stillSelected()) { failures++; continue; }
+        let result;
+        try {
+            result = await saveImageResultsToFolderNode([{ url, filename }], target, { owner });
+        } catch { result = { saved: 0, failed: 1 }; }
+        const ok = result?.saved === 1 && !result.failed;
+        if (!ok) failures++;
+        if (!stillSelected()) continue;
+        if (ok) {
+            try { await refreshFolderNodeImages(folder, { silent: true, owner }); }
+            catch { console.warn('[output] 文件已写入，目录未刷新'); }
+        }
+        if (!stillSelected()) continue;
+        folder.folderError = ok ? '' : (result?.errors?.[0] || '未能写入目标目录');
+        folder.folderStatus = ok ? '已保存 1 张图片' : '图片保存失败';
+        if (owner.isCurrent(folder)) markNodeDirty(folder.id);
+    }
+    if (failures && current()) {
+        const label = kind === 'crop' ? '裁剪' : '拼回';
+        showToast(`${label}已完成，${failures} 个文件夹未保存，请检查目录`, 'warning');
+    }
+    return failures;
+}
+
 function runCropNodeOutput(node, options = {}) {
-    if (!node) return Promise.resolve('');
-    cancelScheduledCropNodeOutput(node.id);
-    return updateCropNodeOutput(node).then(async url => {
-        const connectedFolders = (window.state?.edges || [])
-            .filter(edge => edge.source === node.id)
-            .map(edge => state.nodes.find(target => target.id === edge.target))
-            .filter(target => target && target.type === 'folder');
-        if (connectedFolders.length > 0 && url && typeof saveImageResultsToFolderNode === 'function') {
-            const filename = `crop_${Date.now()}.png`;
-            for (const folderNode of connectedFolders) {
-                await saveImageResultsToFolderNode([{ url, filename }], folderNode);
-                if (typeof refreshFolderNodeImages === 'function') {
-                    await refreshFolderNodeImages(folderNode, { silent: true });
-                }
-                markNodeDirty(folderNode.id);
-            }
-        }
+    const owner = CanvasDocument.active;
+    if (!node || !owner?.owns(node)) return Promise.resolve('');
+    cancelScheduledCropNodeOutput(node);
+    const outputs = captureCropOutputFolders(owner, node, options.outputToFolder);
+    const pending = updateCropNodeOutput(node);
+    const request = cropOutputRequests.get(node);
+    return pending.then(async url => {
+        if (!url || cropOutputRequests.get(node) !== request || !canFinishImageOutput(owner, node)) return '';
+        const current = () => canFinishImageOutput(owner, node) && cropOutputRequests.get(node) === request && node.cropResultUrl === url;
+        if (options.recordHistory) canvasTabs.recordChange(owner, { changedNodeIds: [node.id] });
+        if (outputs.length) await saveCropOutput(owner, node, outputs, url, 'crop', current);
+        if (!current()) return '';
 
-        // 核心联动：实时通知所有直连该裁剪节点输出端的下游节点（如绘图节点 ai、对话节点 chat、拼回节点 stitch 等）
-        const downstreamEdges = (window.state?.edges || []).filter(edge => edge.source === node.id);
-        const downstreamNodes = downstreamEdges.map(edge => state.nodes.find(target => target.id === edge.target)).filter(Boolean);
-        downstreamNodes.forEach(target => {
-            markNodeDirty(target.id);
-            if (target.type === 'ai' || target.type === 'chat') {
-                if (typeof syncNodeOrderedReferenceImages === 'function') {
-                    syncNodeOrderedReferenceImages(target, { includeParallelInputs: target.type === 'ai' });
-                }
-            }
-        });
-        if (typeof syncAllNodeOrderedReferenceImages === 'function') {
-            syncAllNodeOrderedReferenceImages();
-        }
-
-        markNodeDirty(node.id);
-        renderNodes();
-        renderEdges();
-        if (options.recordHistory) recordHistory();
+        if (owner.isCurrent(node)) markCanvasOutputsChanged([node.id]);
+        commitCanvasEdit({}, { owner, node, edges: true, record: false });
         return url;
     }).catch(error => {
+        if (cropOutputRequests.get(node) !== request || !canFinishImageOutput(owner, node)) return '';
         node.cropResultPending = false;
         node.cropStatus = error.message || '裁剪失败';
-        markNodeDirty(node.id);
-        renderNodes();
+        if (owner.isCurrent(node)) {
+            markNodeDirty(node.id);
+            renderNodes();
+        }
         if (options.showErrors !== false) showToast(node.cropStatus);
         throw error;
     });
 }
 
 function scheduleCropNodeOutput(node, options = {}) {
-    if (!node || !node.id) return;
-    cancelScheduledCropNodeOutput(node.id);
+    const owner = CanvasDocument.active;
+    if (!node?.id || !owner?.owns(node)) return;
+    cancelScheduledCropNodeOutput(node);
 
     node.cropResultPending = true;
     const run = () => {
-        scheduledCropOutputTasks.delete(node.id);
-        if (!state.nodes.includes(node)) {
+        scheduledCropOutputTasks.delete(node);
+        if (!owner.isCurrent(node)) {
             node.cropResultPending = false;
             return;
         }
@@ -1096,20 +1117,23 @@ function scheduleCropNodeOutput(node, options = {}) {
     const startIdle = () => {
         if (typeof window.requestIdleCallback === 'function') {
             const idleId = window.requestIdleCallback(run, { timeout: options.timeoutMs || 1200 });
-            scheduledCropOutputTasks.set(node.id, { type: 'idle', id: idleId });
+            scheduledCropOutputTasks.set(node, { outputToFolder: !!options.outputToFolder, type: 'idle', id: idleId });
         } else {
             const timeoutId = setTimeout(run, 0);
-            scheduledCropOutputTasks.set(node.id, { type: 'timeout', id: timeoutId });
+            scheduledCropOutputTasks.set(node, { outputToFolder: !!options.outputToFolder, type: 'timeout', id: timeoutId });
         }
     };
 
     const delayId = setTimeout(startIdle, options.delayMs ?? 260);
-    scheduledCropOutputTasks.set(node.id, { type: 'timeout', id: delayId });
+    scheduledCropOutputTasks.set(node, { outputToFolder: !!options.outputToFolder, type: 'timeout', id: delayId });
 }
 
 async function outputCropNodeAsImageNode(node) {
-    if (!node) return '';
-    const url = await runCropNodeOutput(node, { recordHistory: false, showErrors: true });
+    const owner = CanvasDocument.active;
+    if (!node || !owner?.owns(node)) return '';
+    const url = await runCropNodeOutput(node, { recordHistory: false, showErrors: true, outputToFolder: true });
+    if (!url) return;
+    const current = () => node.cropResultUrl === url && hasCropSelection(node) && owner.isCurrent(node);
     const w = Number(node.cropResultOrigW) || Number(node.cropMeta?.w) || 0;
     const h = Number(node.cropResultOrigH) || Number(node.cropMeta?.h) || 0;
     const size = typeof computeImageNodeFastSize === 'function' && w && h
@@ -1121,7 +1145,7 @@ async function outputCropNodeAsImageNode(node) {
     const y = (Number(node.y) || 0) + (sourceHeight - targetHeight) / 2;
     const title = `${node.title || '裁剪'} 输出`;
 
-    // 自动为裁剪出的高清位图注册工作区 imageRef，持久化无损存储
+
     let imageRef = node.imageRef || '';
     if (!imageRef && url && typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
         try {
@@ -1129,10 +1153,11 @@ async function outputCropNodeAsImageNode(node) {
                 prefix: 'crop',
                 filename: `${title}.png`
             });
-            if (imageRef) node.imageRef = imageRef;
+            if (imageRef && current()) node.imageRef = imageRef;
         } catch (_) {}
     }
 
+    if (!current()) return;
     let newNodeId = '';
 
     if (typeof createImageNodeFromSource === 'function') {
@@ -1146,6 +1171,7 @@ async function outputCropNodeAsImageNode(node) {
             origH: h,
             imageRef: imageRef || node.imageRef || '',
             sourceKind: 'crop-output',
+            canInsert: current,
             fromAutoChain: true,
             deferRender: true
         });
@@ -1174,10 +1200,7 @@ async function outputCropNodeAsImageNode(node) {
         state.selectedNodes.add(newNodeId);
         markNodeDirty(node.id);
         markNodeDirty(newNodeId);
-        renderNodes();
-        renderEdges();
-        updateAlignPanelVisibility();
-        recordHistory();
+        commitCanvasEdit({}, { owner, node, edges: true, align: true });
         showToast('已输出裁剪图');
     }
     return newNodeId;
@@ -1195,10 +1218,8 @@ function bindCropNode(el, node) {
             node.cropMode = btn.dataset.cropMode || 'rect';
             clearCropNodeResult(node, '裁剪模式已更新');
             markNodeDirty(node.id);
-            renderNodes();
-            renderEdges();
+            commitCanvasEdit({}, { edges: true });
             scheduleCropNodeOutputAfterEdit(node);
-            recordHistory();
         });
     });
 
@@ -1238,10 +1259,8 @@ function bindCropNode(el, node) {
                 ratioMenu.classList.remove('open');
                 el.classList.remove('param-dropdown-open');
                 markNodeDirty(node.id);
-                renderNodes();
-                renderEdges();
+                commitCanvasEdit({}, { edges: true });
                 scheduleCropNodeOutputAfterEdit(node);
-                recordHistory();
             });
         });
     }
@@ -1253,20 +1272,13 @@ function bindCropNode(el, node) {
             e.stopPropagation();
             delete node.userManualSize;
             node.height = 390;
-            cancelScheduledCropNodeOutput(node.id);
             node.cropRect = null;
             node.cropBrushPaths = [];
             node.cropBrushEraserPaths = [];
-            node.cropResultUrl = '';
-            node.cropResolvedAspectRatio = '';
-            node.cropMeta = null;
-            node.cropResultPending = false;
-            node.cropOutputRequested = false;
-            node.cropStatus = '已清空裁剪区域';
+            clearCropNodeResult(node, '已清空裁剪区域');
+            window.syncAllNodeOrderedReferenceImages?.();
             markNodeDirty(node.id);
-            renderNodes();
-            renderEdges();
-            recordHistory();
+            commitCanvasEdit({}, { edges: true });
         });
     }
 
@@ -1293,9 +1305,7 @@ function bindCropNode(el, node) {
             e.stopPropagation();
             node.cropBrushTool = btn.dataset.cropTool === 'eraser' ? 'eraser' : 'brush';
             markNodeDirty(node.id);
-            renderNodes();
-            renderEdges();
-            recordHistory({ changedNodeIds: [node.id] });
+            commitCanvasEdit({ changedNodeIds: [node.id] }, { edges: true });
         });
     });
 
@@ -1313,10 +1323,8 @@ function bindCropNode(el, node) {
             e.stopPropagation();
             clearCropNodeResult(node, (node.cropBrushTool || 'brush') === 'eraser' ? '橡皮擦大小已更新' : '画笔大小已更新');
             markNodeDirty(node.id);
-            renderNodes();
-            renderEdges();
+            commitCanvasEdit({ changedNodeIds: [node.id] }, { edges: true });
             scheduleCropNodeOutputAfterEdit(node);
-            recordHistory({ changedNodeIds: [node.id] });
         });
     }
 
@@ -1328,10 +1336,8 @@ function bindCropNode(el, node) {
             node.cropBrushForceSquare = !!squareInput.checked;
             clearCropNodeResult(node, node.cropBrushForceSquare ? '画笔输出已设为 1:1' : '画笔输出已取消 1:1');
             markNodeDirty(node.id);
-            renderNodes();
-            renderEdges();
+            commitCanvasEdit({ changedNodeIds: [node.id] }, { edges: true });
             scheduleCropNodeOutputAfterEdit(node);
-            recordHistory({ changedNodeIds: [node.id] });
         });
     }
 
@@ -1446,8 +1452,8 @@ function bindCropNode(el, node) {
         canvas.style.cursor = (node.cropMode || 'rect') === 'brush' ? 'none' : canvas.style.cursor;
         if (didChange) {
             clearCropNodeResult(node, (node.cropMode || 'rect') === 'brush' ? ((node.cropBrushTool || 'brush') === 'eraser' ? '橡皮擦区域已更新，正在准备输出' : '画笔区域已更新，正在准备输出') : '裁剪区域已更新，正在准备输出');
+            commitCanvasEdit({ changedNodeIds: [node.id] }, { node, nodes: false });
             scheduleCropNodeOutputAfterEdit(node);
-            recordHistory({ changedNodeIds: [node.id] });
         } else {
             requestCropCanvasDraw(canvas, node);
         }
@@ -1494,7 +1500,25 @@ function getStitchInputSignature(node) {
     ].join('|');
 }
 
+const stitchRequests = new WeakMap();
+
 async function updateStitchNodeOutput(node) {
+    const request = {};
+    stitchRequests.set(node, request);
+    try {
+        return await composeStitchImage(node, request);
+    } catch (error) {
+        if (stitchRequests.get(node) !== request) return '';
+        throw error;
+    } finally {
+        if (stitchRequests.get(node) === request) {
+            stitchRequests.delete(node);
+            node.isStitching = false;
+        }
+    }
+}
+
+async function composeStitchImage(node, request) {
     const { cropNode, patchNode, patchUrl, patchWaiting } = getStitchInputs(node);
     if (!cropNode || !cropNode.cropMeta) throw new Error('请连接裁剪节点');
     if (patchWaiting) throw new Error('等待预览节点完成');
@@ -1502,30 +1526,55 @@ async function updateStitchNodeOutput(node) {
     const meta = cropNode.cropMeta;
     node.isStitching = true;
     node.stitchStatus = '正在拼回...';
-    const originalNode = meta.originalNodeId ? state.nodes.find(item => item.id === meta.originalNodeId) : null;
-    let originalUrl = '';
-    if (originalNode && typeof getNodeOutputImageUrlAsync === 'function') {
-        try {
-            originalUrl = await getNodeOutputImageUrlAsync(originalNode);
-        } catch (_) {}
-    }
-    if (!originalUrl) {
-        originalUrl = (originalNode && getNodeOutputImageUrl(originalNode)) || meta.originalUrl || '';
-    }
+    const owner = CanvasDocument.active;
+    const originalNode = meta.originalNodeId ? owner.findNode(meta.originalNodeId) : null;
+    const signature = getStitchInputSignature(node);
+    const cropUrl = cropNode.cropResultUrl;
+    const original = originalNode && getNodeOutputImageUrl(originalNode);
+    const sources = getInputNodesForNode(node, owner);
+    const feather = node.stitchFeatherRadius;
+    const unchanged = [originalNode, patchNode].filter(Boolean).map(source => {
+        const item = source.type === 'preview' ? getPreviewActiveImage(source) : source;
+        const ref = item?.imageRef, url = item?.url, content = item?.content;
+        return () => owner.owns(source) && (source.type !== 'preview' ||
+            (!source.isGenerating && getPreviewActiveImage(source) === item)) &&
+            item?.imageRef === ref && item?.url === url && item?.content === content;
+    });
+    const current = () => {
+        if (stitchRequests.get(node) !== request || !canFinishImageOutput(owner, node)) return false;
+        if (!owner.isCurrent(node)) {
+            const inputs = getInputNodesForNode(node, owner);
+            return inputs.length === sources.length && inputs.every((source, i) => source === sources[i]) &&
+                cropNode.cropMeta === meta && cropNode.cropResultUrl === cropUrl &&
+                node.stitchFeatherRadius === feather && unchanged.every(check => check());
+        }
+        const live = getStitchInputs(node);
+        return live.cropNode === cropNode && live.patchNode === patchNode && live.patchUrl === patchUrl &&
+            cropNode.cropMeta === meta && cropNode.cropResultUrl === cropUrl && signature === getStitchInputSignature(node) &&
+            (!meta.originalNodeId || owner.nodes.find(item => item.id === meta.originalNodeId) === originalNode) &&
+            (!originalNode || getNodeOutputImageUrl(originalNode) === original);
+    };
+    const stale = () => {
+        if (stitchRequests.get(node) === request) node.stitchStatus = '输入或画布已变化，请重新拼回';
+        return '';
+    };
+
+    const read = async (source, fallback) => {
+        if (source && typeof getNodeOutputImageUrlAsync === 'function') {
+            try { return await getNodeOutputImageUrlAsync(source, owner) || fallback; } catch (_) {}
+        }
+        return fallback;
+    };
+    const [originalUrl, fullPatchUrl] = await Promise.all([
+        read(originalNode, original || meta.originalUrl), read(patchNode, patchUrl)
+    ]);
+    if (!current()) return stale();
     if (!originalUrl) throw new Error('找不到裁剪前原图');
-
-    let fullPatchUrl = patchUrl;
-    if (patchNode && typeof getNodeOutputImageUrlAsync === 'function') {
-        try {
-            const asyncPatch = await getNodeOutputImageUrlAsync(patchNode);
-            if (asyncPatch) fullPatchUrl = asyncPatch;
-        } catch (_) {}
-    }
-
     const [originalImg, patchImg] = await Promise.all([
         loadCropImage(originalUrl),
         loadCropImage(fullPatchUrl)
     ]);
+    if (!current()) return stale();
     const canvas = document.createElement('canvas');
     canvas.width = meta.originalW || (originalImg.naturalWidth || originalImg.width);
     canvas.height = meta.originalH || (originalImg.naturalHeight || originalImg.height);
@@ -1541,20 +1590,19 @@ async function updateStitchNodeOutput(node) {
     patchCtx.drawImage(patchImg, 0, 0, meta.w, meta.h);
     applyStitchFeatherMask(patchCtx, meta, meta.w, meta.h, featherRadius);
     ctx.drawImage(patchCanvas, meta.x, meta.y);
-    node.stitchResultUrl = canvas.toDataURL('image/png');
-    node.stitchResultOrigW = canvas.width;
-    node.stitchResultOrigH = canvas.height;
+    const result = canvas.toDataURL('image/png');
+    NodeRegistry.replaceOutput(node, result, canvas.width, canvas.height);
     node.stitchStatus = `已拼回 ${formatResolution(canvas.width, canvas.height)}${featherRadius ? ` · 羽化${featherRadius}px` : ''}`;
-    node.stitchInputSignature = getStitchInputSignature(node);
-    node.isStitching = false;
+    node.stitchInputSignature = signature;
 
-    // 自动为拼回超清原图注册工作区 imageRef
+
     if (node.stitchResultUrl && typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
-        window.registerWorkspaceImageBlobFromUrl(node.stitchResultUrl, {
-            prefix: 'stitch',
+        const output = node.stitchResultUrl;
+        window.registerWorkspaceImageBlobFromUrl(output, {
+            prefix: 'stitch', resources: owner.imageResources,
             filename: `${node.title || '拼回'}.png`
         }).then(ref => {
-            if (ref) node.imageRef = ref;
+            if (ref && node.stitchResultUrl === output && canFinishImageOutput(owner, node)) node.imageRef = ref;
         }).catch(() => {});
     }
 
@@ -1562,33 +1610,31 @@ async function updateStitchNodeOutput(node) {
 }
 
 function bindStitchNode(el, node) {
+    const owner = CanvasDocument.active;
     const runBtn = el.querySelector('.stitch-run-btn');
-    const run = (manual = false) => {
+    const run = (manual = false, outputToFolder = true) => {
+        if (!owner.isCurrent(node)) return;
         delete node.userManualSize;
+        const outputs = captureCropOutputFolders(owner, node, outputToFolder);
         updateStitchNodeOutput(node).then(async url => {
-            const connectedFolders = (window.state?.edges || [])
-                .filter(edge => edge.source === node.id)
-                .map(edge => state.nodes.find(target => target.id === edge.target))
-                .filter(target => target && target.type === 'folder');
-            if (connectedFolders.length > 0 && url && typeof saveImageResultsToFolderNode === 'function') {
-                const filename = `stitch_${Date.now()}.png`;
-                for (const folderNode of connectedFolders) {
-                    await saveImageResultsToFolderNode([{ url, filename }], folderNode);
-                    if (typeof refreshFolderNodeImages === 'function') {
-                        await refreshFolderNodeImages(folderNode, { silent: true });
-                    }
-                    markNodeDirty(folderNode.id);
-                }
+            if (!canFinishImageOutput(owner, node)) return;
+            if (!url) {
+                if (node.isStitching || !owner.isCurrent(node)) return;
+                if (manual) showToast(node.stitchStatus);
+                markNodeDirty(node.id);
+                renderNodes();
+                return;
             }
-            markNodeDirty(node.id);
-            renderNodes();
-            renderEdges();
-            if (manual) {
-                recordHistory();
-                showToast('已拼回原图');
-            }
+            if (node.stitchResultUrl !== url) return;
+            if (manual) canvasTabs.recordChange(owner, { changedNodeIds: [node.id] });
+            const current = () => canFinishImageOutput(owner, node) && node.stitchResultUrl === url;
+            const failures = outputs.length ? await saveCropOutput(owner, node, outputs, url, 'stitch', current) : 0;
+            if (!current()) return;
+            if (owner.isCurrent(node)) markNodeDirty(node.id);
+            commitCanvasEdit({}, { owner, node, edges: true, record: false });
+            if (manual && !failures) showToast('已拼回原图', 'success');
         }).catch(error => {
-            node.isStitching = false;
+            if (!owner.isCurrent(node) || node.isStitching) return;
             node.stitchStatus = error.message || '拼回失败';
             markNodeDirty(node.id);
             renderNodes();
@@ -1617,22 +1663,27 @@ function bindStitchNode(el, node) {
             node.stitchFeatherRadius = Math.max(0, Math.min(128, Math.round(Number(e.target.value) || 0)));
             node.stitchInputSignature = '';
             markNodeDirty(node.id);
+            commitCanvasEdit({ changedNodeIds: [node.id] }, { owner, node, nodes: false });
             run(false);
-            recordHistory({ changedNodeIds: [node.id] });
         });
     }
 
     const signature = getStitchInputSignature(node);
     if (signature && signature !== node.stitchInputSignature && !node.isStitching) {
-        setTimeout(() => run(false), 0);
+        setTimeout(() => {
+            if (!node.isStitching && signature === getStitchInputSignature(node) && signature !== node.stitchInputSignature) {
+                run(false, false);
+            }
+        }, 0);
     }
 }
 
 function refreshConnectedStitchNodesForSource(sourceNodeId) {
-    if (!sourceNodeId) return;
-    const stitchNodes = state.edges
+    const owner = CanvasDocument.active;
+    if (!sourceNodeId || !owner) return;
+    const stitchNodes = owner.edges
         .filter(edge => edge.source === sourceNodeId)
-        .map(edge => state.nodes.find(item => item.id === edge.target && item.type === 'stitch'))
+        .map(edge => owner.nodes.find(item => item.id === edge.target && item.type === 'stitch'))
         .filter(Boolean);
     stitchNodes.forEach(stitchNode => {
         const inputs = getStitchInputs(stitchNode);
@@ -1647,13 +1698,14 @@ function refreshConnectedStitchNodesForSource(sourceNodeId) {
         }
         const signature = getStitchInputSignature(stitchNode);
         if (signature && signature !== stitchNode.stitchInputSignature && !stitchNode.isStitching) {
-            updateStitchNodeOutput(stitchNode).then(() => {
+            updateStitchNodeOutput(stitchNode).then(url => {
+                if (!owner.isCurrent(stitchNode) || stitchNode.isStitching) return;
                 markNodeDirty(stitchNode.id);
-                renderNodes();
-                renderEdges();
-                recordHistory({ changedNodeIds: [stitchNode.id] });
+                commitCanvasEdit({ changedNodeIds: [stitchNode.id] }, {
+                    owner, node: stitchNode, edges: true, record: !!url && stitchNode.stitchResultUrl === url
+                });
             }).catch(error => {
-                stitchNode.isStitching = false;
+                if (!owner.isCurrent(stitchNode) || stitchNode.isStitching) return;
                 stitchNode.stitchStatus = error.message || '拼回失败';
                 markNodeDirty(stitchNode.id);
                 renderNodes();
@@ -1662,6 +1714,8 @@ function refreshConnectedStitchNodesForSource(sourceNodeId) {
     });
 }
 
+window.hasCropSelection = hasCropSelection;
+window.restoreCropSelection = restoreCropSelection;
 window.getCropSourceImageInfo = getCropSourceImageInfo;
 window.CROP_ASPECT_RATIO_OPTIONS = CROP_ASPECT_RATIO_OPTIONS;
 window.getCropResolvedAspectRatio = getCropResolvedAspectRatio;
@@ -1677,39 +1731,24 @@ window.updateStitchNodeOutput = updateStitchNodeOutput;
 window.bindStitchNode = bindStitchNode;
 window.refreshConnectedStitchNodesForSource = refreshConnectedStitchNodesForSource;
 
-// === 自动在失去焦点时完成裁剪 ===
-let previouslySelectedCropNodeIds = new Set();
+
+let previouslySelectedCrops = new Set();
 
 function checkCropNodeSelectionDeselected() {
     if (!window.state || !Array.isArray(state.nodes)) return;
-    
-    const currentlySelectedCropNodeIds = new Set();
-    if (state.selectedNodes) {
-        state.selectedNodes.forEach(id => {
-            const node = state.nodes.find(n => n.id === id);
-            if (node && node.type === 'crop') {
-                currentlySelectedCropNodeIds.add(id);
-            }
-        });
-    }
+    const selected = new Set(state.nodes.filter(node => node.type === 'crop' && state.selectedNodes?.has(node.id)));
+    for (const node of previouslySelectedCrops) {
+        if (selected.has(node) || !state.nodes.includes(node)) continue;
+        const task = scheduledCropOutputTasks.get(node);
 
-    previouslySelectedCropNodeIds.forEach(id => {
-        if (!currentlySelectedCropNodeIds.has(id)) {
-            const node = state.nodes.find(n => n.id === id);
-            if (node) {
-                // 如果有未输出的裁剪区域，且有来源图，则立即完成裁剪并更新
-                if (hasCropSelection(node) && getCropSourceImageInfo(node)) {
-                    cancelScheduledCropNodeOutput(node.id);
-                    runCropNodeOutput(node, { recordHistory: true, showErrors: false }).catch(() => {});
-                }
-            }
+        if (task && hasCropSelection(node) && getCropSourceImageInfo(node)) {
+            runCropNodeOutput(node, { recordHistory: true, showErrors: false, outputToFolder: task.outputToFolder }).catch(() => {});
         }
-    });
-
-    previouslySelectedCropNodeIds = currentlySelectedCropNodeIds;
+    }
+    previouslySelectedCrops = selected;
 }
 
-// 优先注册到安全业务事件总线，彻底消除对全局 window.onNodeSelectionChange 的猴子补丁劫持
+
 if (window.CanvasBus && typeof window.CanvasBus.on === 'function') {
     window.CanvasBus.on('node:selection-changed', checkCropNodeSelectionDeselected);
 } else {

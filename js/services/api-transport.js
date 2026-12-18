@@ -1,4 +1,4 @@
-// 辉夜姬.Canvas - 参考图预处理、图床上传、提示词反推与网络重试传输层 (api-transport.js)
+
 
         function getApiPlatformName(baseUrl = aiConfig.baseUrl, apiType = aiConfig.apiType) {
             if (isTangguoBaseUrl(baseUrl)) return '糖果 API';
@@ -139,25 +139,86 @@
                 : modelRef;
         }
 
-        function getEffectiveApiConfig(modelId, fallback = {}) {
-            const customModel = getCustomModelByRefForApi(modelId);
-            const apiType = customModel.apiType || fallback.apiType || aiConfig.apiType || 'openai';
-            const apiKey = customModel.apiKey && customModel.apiKey.trim() !== ''
-                ? customModel.apiKey.trim()
-                : (fallback.apiKey ?? aiConfig.apiKey ?? '');
-            const baseUrl = customModel.baseUrl && customModel.baseUrl.trim() !== ''
-                ? customModel.baseUrl.trim()
-                : (fallback.baseUrl ?? aiConfig.baseUrl ?? '');
-            return { apiType, apiKey, baseUrl, modelId: resolveModelIdForApi(modelId) };
+
+        function canUseGlobalModelKey(baseUrl, apiType, globalUrl, globalType) {
+            if (apiType === globalType) {
+                if (serviceTarget(baseUrl, apiType) === serviceTarget(globalUrl, globalType)) return true;
+                if (!['openai', 'gemini'].includes(apiType)) return false;
+
+                const endpoint = address => {
+                    const raw = String(address || '').trim().replace(/\/+$/, '');
+                    if (!modelServiceRoot(raw)) return null;
+                    const path = apiType === 'gemini' ? /\/v1beta$/ :
+                        /\/v1\/(?:chat\/completions|images\/(?:generations|edits))$/;
+                    const root = modelServiceRoot(raw.replace(path, ''));
+                    const url = apiType === 'gemini' ? buildGeminiGenerateContentEndpoint(raw, 'model') : buildOpenAIChatEndpoint(raw);
+                    if (!root || !url) return null;
+                    try { return { root: root.href, url: new URL(url).href }; }
+                    catch { return null; }
+                };
+                const target = endpoint(baseUrl);
+                const global = endpoint(globalUrl);
+                return !!target && target.root === global?.root && target.url === global.url;
+            }
+            if (!(apiType === 'gemini' && globalType === 'openai') &&
+                !(apiType === 'openai' && globalType === 'gemini')) return false;
+            const root = modelServiceRoot(baseUrl);
+            return !!root && root.href === modelServiceRoot(globalUrl)?.href;
         }
 
-        // 核心：动态获取生效的 API KEY
-        function getEffectiveKey(modelId, fallbackGlobalKey = aiConfig.apiKey) {
+        function getEffectiveApiConfig(modelId, fallback = {}) {
+            if (localAgent.isLocal(modelId)) return { apiType: 'local-agent', localId: modelId, modelId: localAgent.name(modelId), apiKey: '', baseUrl: '' };
+            if (!syncConfiguration()) return { apiType: '', apiKey: '', baseUrl: '', modelId, keyError: '配置正在更新，请稍后重试' };
+            return modelConnection(modelId, getCustomModelByRefForApi(modelId), fallback);
+        }
+
+
+        function recoveryApiConfigs() {
+            if (!syncConfiguration()) return [];
+            const models = getCustomModels();
+            const byRef = new Map();
+            for (const model of models) {
+                const ref = getCustomModelRef(model);
+                if (ref && getCustomModelRealId(model) && !byRef.has(ref)) byRef.set(ref, model);
+            }
+            const refs = new Set([aiConfig.defaultModel, undefined, ...byRef.keys()]);
+            const legacy = models.find(model => model && !model.uid && getCustomModelRealId(model) === aiConfig.defaultModel);
+            return Array.from(refs, ref => {
+                const model = byRef.get(ref) || (ref && ref === aiConfig.defaultModel && legacy) || {};
+                return { ref, config: modelConnection(ref, model) };
+            });
+        }
+
+        function modelConnection(modelId, customModel, fallback = {}) {
+            const globalType = fallback.apiType || aiConfig.apiType || 'openai';
+            const globalUrl = fallback.baseUrl ?? aiConfig.baseUrl ?? '';
+            const apiType = customModel.apiType || globalType;
+            const modelUrl = String(customModel.baseUrl || '').trim();
+            const baseUrl = modelUrl || globalUrl;
+            const sameTarget = canUseGlobalModelKey(baseUrl, apiType, globalUrl, globalType);
+            const modelKey = String(customModel.apiKey || '').trim();
+            const apiKey = modelUrl && modelKey ? modelKey : (!modelKey && sameTarget ? (fallback.apiKey ?? aiConfig.apiKey ?? '') : '');
+            let keyError = '';
+            if (modelKey && !modelUrl) {
+                keyError = '模型的独立密钥缺少地址，请在模型高级设置里先填地址，再填密钥';
+            } else if (!apiKey && !sameTarget) {
+                keyError = apiType !== globalType
+                    ? '无法共用全局密钥，请核对服务地址或填写独立地址和密钥'
+                    : '模型地址与全局不同，请核对模型地址或填写独立密钥';
+            }
+            return { apiType, apiKey, baseUrl, modelId: getCustomModelRealId(customModel) || modelId, keyError };
+        }
+
+
+        function getEffectiveKey(modelId, fallbackGlobalKey) {
             return getEffectiveApiConfig(modelId, { apiKey: fallbackGlobalKey }).apiKey;
         }
 
         function getNormalizedBaseUrl(modelId) {
-            const apiConfig = getEffectiveApiConfig(modelId);
+            return normalizedApiTarget(getEffectiveApiConfig(modelId));
+        }
+
+        function normalizedApiTarget(apiConfig) {
             if (apiConfig.apiType === 'gemini') {
                 return normalizeMookoGeminiBaseUrl(apiConfig.baseUrl) || stripComflyApiPath(apiConfig.baseUrl);
             }
@@ -178,8 +239,8 @@
                         const sourceW = img.naturalWidth || img.width || 1;
                         const sourceH = img.naturalHeight || img.height || 1;
                         
-                        // 估算原始 DataURL 的大概字节大小，Base64 长度大约是实际字节数的 1.33 倍
-                        // 如果分辨率已经小于等于最大限制，且文件体积本来就很小（约小于 200KB），则不需要压缩，直接返回原图
+
+
                         const isSmallImage = src.length < 270000;
                         if (sourceW <= maxSize && sourceH <= maxSize && isSmallImage) {
                             resolve(src);
@@ -200,7 +261,7 @@
                             }
                         }
                         
-                        // 使用 64x64 极小探针画布检测透明像素（JPEG 直接跳过），杜绝大图同步 GPU 回读阻塞动画
+
                         let hasAlpha = false;
                         if (!/^data:image\/jpe?g;/i.test(src)) {
                             try {
@@ -264,7 +325,7 @@
                             compressedDataUrl = await encodeAsync('image/jpeg', 0.8);
                         }
                         
-                        // 确保压缩后的数据确实更小，否则使用原图
+
                         if (compressedDataUrl && compressedDataUrl.length < src.length) {
                             resolve(compressedDataUrl);
                         } else {
@@ -279,13 +340,8 @@
             });
         }
 
-        async function prepareVisionImageUrl(url, node = null) {
-            let dataUrl = '';
-            try {
-                dataUrl = await prepareGenerationReferenceImageUrl(url);
-            } catch (e) {
-                if (typeof url === 'string') dataUrl = url;
-            }
+        async function prepareVisionImageUrl(url, node = null, source = window.captureImageSource()) {
+            let dataUrl = await prepareGenerationReferenceImageUrl(url, source);
             if (node && node.compressRefEnabled && dataUrl && dataUrl.startsWith('data:image/')) {
                 try {
                     if (typeof window.compressRefImageForDrawing === 'function') {
@@ -300,7 +356,10 @@
             return dataUrl;
         }
 
-        function readBlobAsDataUrlForApi(blob) {
+
+        async function readBlobAsDataUrlForApi(blob) {
+            blob = await window.verifiedImageBlob(blob);
+            if (!blob) throw new Error('参考图无法解码，请检查原图');
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(String(reader.result || ''));
@@ -309,10 +368,10 @@
             });
         }
 
-        async function prepareGenerationReferenceImageUrl(url) {
+        async function prepareGenerationReferenceImageUrl(url, source = null) {
             if (!url) return '';
 
-            // 1. 文件夹参考图特殊处理
+
             if (typeof url === 'object' && url.type === 'folder-image') {
                 if (typeof readFolderImageAsDataUrl !== 'function') {
                     throw new Error('无法读取文件夹参考图，请重新选择文件夹后再生成');
@@ -320,36 +379,31 @@
                 return readFolderImageAsDataUrl(url);
             }
 
-            // 提取结构化元数据
+
             const refObj = (typeof url === 'object' && url !== null) ? url : null;
-            const imageRef = refObj?.imageRef || (typeof url === 'string' && window.canvasImageResources?.has(url) ? url : '');
-            const targetNodeId = refObj?.nodeId || '';
+            const imageRef = refObj?.imageRef || (typeof url === 'string' && (source ? source.images : window.canvasImageResources)?.has(url) ? url : '');
             const fallbackThumb = refObj?.thumb || '';
             const rawUrl = refObj
                 ? (typeof getReferenceImageUrl === 'function' ? getReferenceImageUrl(refObj) : (refObj.url || refObj.thumb || ''))
                 : String(url || '').trim();
 
-            // 2. 若直接是 data:image/，直接返回
-            if (rawUrl && rawUrl.startsWith('data:image/')) {
+
+            if (rawUrl && rawUrl.startsWith('data:image/') && (!imageRef || rawUrl !== fallbackThumb)) {
                 return rawUrl;
             }
 
-            // 3. 核心优先级：优先通过 imageRef 从物理临时暂存区 / 工作区资源中恢复 Blob（即使当前会话中的 ObjectURL 失效）
+
             if (imageRef && typeof getWorkspaceImageBlob === 'function') {
                 try {
-                    const wsBlob = await getWorkspaceImageBlob(imageRef);
-                    if (wsBlob instanceof Blob && wsBlob.size > 0) {
-                        const dataUrl = await readBlobAsDataUrlForApi(wsBlob);
-                        if (dataUrl && dataUrl.startsWith('data:image/')) {
-                            return dataUrl;
-                        }
-                    }
+                    const dataUrl = await window.readWorkspaceOriginal(imageRef, source, readBlobAsDataUrlForApi);
+                    if (dataUrl?.startsWith('data:image/')) return dataUrl;
                 } catch (e) {
                     console.warn(`[prepareGenerationReferenceImageUrl] 通过 imageRef(${imageRef}) 读取暂存文件失败:`, e);
                 }
             }
 
-            // 4. 尝试从 URL (fetchImageBlob) 中获取
+
+            if (imageRef) throw new Error('无法读取发起画布的原图，请检查参考图后重试');
             if (rawUrl) {
                 try {
                     if (typeof fetchImageBlob === 'function') {
@@ -365,87 +419,11 @@
                         return rawUrl;
                     }
                 } catch (fetchErr) {
-                    console.warn(`[prepareGenerationReferenceImageUrl] fetchImageBlob(${rawUrl}) 失败:`, fetchErr);
+                    console.warn('[prepareGenerationReferenceImageUrl] 参考图读取失败', fetchErr?.name);
                 }
             }
 
-            // 5. 跨维节点与物理暂存全量反查（针对重启会话/撤销重做/历史记录导致的旧 blob: URL）
-            if (targetNodeId && window.state && Array.isArray(window.state.nodes)) {
-                const targetNode = window.state.nodes.find(n => n.id === targetNodeId);
-                if (targetNode) {
-                    // 5.0 若目标是裁剪节点，优先确保使用裁剪后的结果图（绝对禁止越过裁剪使用裁剪前原图）
-                    if (targetNode.type === 'crop') {
-                        if (targetNode.cropResultUrl && targetNode.cropResultUrl.startsWith('data:image/')) {
-                            return targetNode.cropResultUrl;
-                        }
-                        if (typeof runCropNodeOutput === 'function') {
-                            try {
-                                const cropUrl = await runCropNodeOutput(targetNode);
-                                if (cropUrl && cropUrl.startsWith('data:image/')) {
-                                    return cropUrl;
-                                }
-                            } catch (_) {}
-                        }
-                    }
 
-                    // 5.0b 若目标节点经过了草图画板编辑/裁剪（具有 imageSketch），优先使用编辑裁剪后的合成图片
-                    if (targetNode.imageSketch || targetNode.sourceQuality === 'image-sketch') {
-                        if (targetNode.fullImage && targetNode.fullImage.startsWith('data:image/')) {
-                            return targetNode.fullImage;
-                        }
-                        if (targetNode.content && targetNode.content.startsWith('data:image/')) {
-                            return targetNode.content;
-                        }
-                    }
-
-                    // 5.1 检查节点自身的 imageRef
-                    if (targetNode.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                        try {
-                            const nodeBlob = await getWorkspaceImageBlob(targetNode.imageRef);
-                            if (nodeBlob instanceof Blob && nodeBlob.size > 0) {
-                                const dataUrl = await readBlobAsDataUrlForApi(nodeBlob);
-                                if (dataUrl && dataUrl.startsWith('data:image/')) {
-                                    return dataUrl;
-                                }
-                            }
-                        } catch (e) {}
-                    }
-                    // 5.2 检查 preview 节点的 activePreview 资源
-                    if (targetNode.type === 'preview' && Array.isArray(targetNode.results)) {
-                        const resIndex = refObj?.resultIndex != null ? Number(refObj.resultIndex) : (targetNode.activePreviewIndex || 0);
-                        const resItem = targetNode.results[resIndex] || targetNode.results[0];
-                        if (resItem?.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                            try {
-                                const resBlob = await getWorkspaceImageBlob(resItem.imageRef);
-                                if (resBlob instanceof Blob && resBlob.size > 0) {
-                                    const dataUrl = await readBlobAsDataUrlForApi(resBlob);
-                                    if (dataUrl && dataUrl.startsWith('data:image/')) {
-                                        return dataUrl;
-                                    }
-                                }
-                            } catch (e) {}
-                        }
-                        if (resItem?.thumb && resItem.thumb.startsWith('data:image/')) {
-                            console.warn('[prepareGenerationReferenceImageUrl] 原图暂存丢失，已平滑降级使用 Preview 缩略图');
-                            return resItem.thumb;
-                        }
-                    }
-                    // 5.3 检查节点的 thumb / content Base64
-                    const nodeThumb = targetNode.thumb || targetNode.content || '';
-                    if (nodeThumb && nodeThumb.startsWith('data:image/')) {
-                        console.warn('[prepareGenerationReferenceImageUrl] 原图暂存丢失，已平滑降级使用节点内置缩略图');
-                        return nodeThumb;
-                    }
-                }
-            }
-
-            // 6. 兜底尝试 fallbackThumb
-            if (fallbackThumb && fallbackThumb.startsWith('data:image/')) {
-                console.warn('[prepareGenerationReferenceImageUrl] 已降级使用传入的参考图缩略图');
-                return fallbackThumb;
-            }
-
-            // 若原本不是 blob: 开头的普通网络 URL，直接返回原网络 URL 供生图使用
             if (rawUrl && !rawUrl.startsWith('blob:') && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://'))) {
                 return rawUrl;
             }
@@ -460,7 +438,7 @@
             } catch (e) {}
             const arr = String(dataUrl || '').split(',');
             if (arr.length < 2) throw new Error('参考图数据格式异常，无法上传');
-            // 畸形 data URL（缺少冒号或分号）下 match 返回 null，直接取 [1] 会抛 TypeError
+
             const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/png';
             const bstr = atob(arr[1]);
             let n = bstr.length;
@@ -472,9 +450,9 @@
         }
 
         async function uploadToComfly(base64Data, apiKey, signal = null) {
-            const effectiveKey = apiKey || aiConfig.apiKey;
+            const effectiveKey = apiKey || (serviceTarget(aiConfig.baseUrl) === serviceTarget('https://ai.comfly.org/v1') ? aiConfig.apiKey : '');
             if (!effectiveKey) {
-                throw new Error('未配置 API Key，请在设置中填写全局 API Key 或专用的 Comfly API Key');
+                throw new Error('请在设置中填写 Comfly 专用 API Key');
             }
 
             throwIfSignalAborted(signal);
@@ -589,7 +567,7 @@
             }
             if (ref && typeof ref === 'object') {
                 if (ref.type === 'folder-image') {
-                    return `f|${compressFlag}|${modeFlag}|${ref.path || ref.name || ''}`;
+                    return `f|${compressFlag}|${modeFlag}|${ref[folderBinding]?.version || 0}|${ref.path || ref.name || ''}`;
                 }
                 const idKey = ref.imageRef || ref.url || (typeof getReferenceImageUrl === 'function' ? getReferenceImageUrl(ref) : '') || '';
                 if (idKey) {
@@ -599,33 +577,33 @@
             return null;
         }
 
-        async function resolveReferenceImageBlobFast(url) {
+        async function resolveReferenceImageBlobFast(url, source = null) {
             if (!url || (typeof url === 'object' && url.type === 'folder-image')) return null;
             const refObj = (typeof url === 'object' && url !== null) ? url : null;
-            const imageRef = refObj?.imageRef || (typeof url === 'string' && window.canvasImageResources?.has(url) ? url : '');
+            const imageRef = refObj?.imageRef || (typeof url === 'string' && (source ? source.images : window.canvasImageResources)?.has(url) ? url : '');
             const rawUrl = refObj
                 ? (typeof getReferenceImageUrl === 'function' ? getReferenceImageUrl(refObj) : (refObj.url || refObj.thumb || ''))
                 : String(url || '').trim();
-            if (rawUrl && rawUrl.startsWith('data:image/')) return null;
+            if (rawUrl && rawUrl.startsWith('data:image/') && (!imageRef || rawUrl !== refObj?.thumb)) return null;
 
             if (imageRef && typeof getWorkspaceImageBlob === 'function') {
                 try {
-                    const wsBlob = await getWorkspaceImageBlob(imageRef);
-                    if (wsBlob instanceof Blob && wsBlob.size > 0) return wsBlob;
+                    return await window.readWorkspaceOriginal(imageRef, source);
                 } catch (_) {}
             }
+            if (imageRef) return null;
             if (rawUrl && (rawUrl.startsWith('blob:') || rawUrl.startsWith('/local-file/') || rawUrl.startsWith('http://127.0.0.1:')) && typeof fetchImageBlob === 'function') {
                 try {
                     const blob = await fetchImageBlob(rawUrl);
                     if (blob instanceof Blob && blob.size > 0) {
-                        return blob.type ? blob : new Blob([blob], { type: 'image/png' });
+                        return window.verifiedImageBlob(blob);
                     }
                 } catch (_) {}
             }
             return null;
         }
 
-        async function prepareGenerationReferenceImages(refs = [], node = null, signal = null, batchCache = null) {
+        async function prepareGenerationReferenceImages(refs = [], node = null, signal = null, batchCache = null, source = null) {
             const preparedRefs = [];
             for (let idx = 0; idx < (refs || []).length; idx++) {
                 const ref = refs[idx];
@@ -641,9 +619,9 @@
                         throwIfSignalAborted(signal);
                     }
                     let dataUrl = '';
-                    // 开启压缩时优先直接拿原始 Blob 交给 createImageBitmap 离线程解码压缩，彻底省去十几 MB 的原始 Base64 编解码中转
+
                     if (node && node.compressRefEnabled && typeof window.compressRefImageForDrawing === 'function') {
-                        const rawBlob = await resolveReferenceImageBlobFast(ref);
+                        const rawBlob = await resolveReferenceImageBlobFast(ref, source);
                         throwIfSignalAborted(signal);
                         if (rawBlob) {
                             try {
@@ -655,7 +633,7 @@
                         }
                     }
                     if (!dataUrl) {
-                        dataUrl = await prepareGenerationReferenceImageUrl(ref);
+                        dataUrl = await prepareGenerationReferenceImageUrl(ref, source);
                         if (node && node.compressRefEnabled && dataUrl && dataUrl.startsWith('data:image/')) {
                             try {
                                 if (typeof window.compressRefImageForDrawing === 'function') {
@@ -669,6 +647,12 @@
                         }
                     }
                     throwIfSignalAborted(signal);
+                    if (localAgent.isLocal(node?.model)) {
+                        if (!dataUrl?.startsWith('data:image/')) throw new Error('无法读取本地参考图原件');
+                        return dataUrl;
+                    }
+                    if (dataUrl?.startsWith('data:image/') && ['imgbb', 'comfly'].includes(window.appSettings.refImageMode)
+                        && !syncConfiguration()) throw new Error('设置已更新，请重新确认');
                     if (window.appSettings.refImageMode === 'imgbb' && dataUrl && dataUrl.startsWith('data:image/')) {
                         try {
                             dataUrl = await uploadToImgBB(dataUrl, window.appSettings.imgbbApiKey, signal);
@@ -739,15 +723,22 @@
                 .trim();
         }
 
-        async function reverseReferencePromptForNode(node, refs = [], basePrompt = '') {
+        async function reverseReferencePromptForNode(node, refs = [], basePrompt = '', referenceSource = null, signal = null) {
             const imageRefs = (refs || []).filter(Boolean);
             if (imageRefs.length === 0) return '';
             const reverseModelRef = node.reverseModel || getDefaultReverseModel();
+            if (localAgent.isLocal(reverseModelRef)) {
+                const instruction = (node.reversePrompt || window.DEFAULT_REVERSE_REF_PROMPT || '').trim();
+                const prompt = basePrompt?.trim() ? instruction + '\n\n用户补充要求：' + basePrompt.trim() : instruction;
+                const source = referenceSource || window.captureImageSource();
+                const images = await Promise.all(imageRefs.map(ref => prepareVisionImageUrl(ref, node, source)));
+                return (await localAgent.submit(reverseModelRef, 'reverse', prompt, images, signal)).reply;
+            }
             const apiConfig = getEffectiveApiConfig(reverseModelRef);
             const reverseModel = apiConfig.modelId || resolveModelIdForApi(reverseModelRef);
             const effectiveKey = apiConfig.apiKey;
             if (!effectiveKey) {
-                const error = new Error('请先配置反推语言模型的 API KEY');
+                const error = new Error(apiConfig.keyError || '请先配置反推语言模型的 API KEY');
                 error.code = 'missing_reverse_key';
                 throw error;
             }
@@ -757,7 +748,8 @@
             const userText = basePrompt && basePrompt.trim()
                 ? `${instruction}\n\n用户补充要求：${basePrompt.trim()}`
                 : instruction;
-            const visionUrls = await Promise.all(imageRefs.map(url => prepareVisionImageUrl(url, node)));
+            const source = referenceSource || window.captureImageSource();
+            const visionUrls = await Promise.all(imageRefs.map(ref => prepareVisionImageUrl(ref, node, source)));
             const headers = { 'Content-Type': 'application/json' };
             const urlLower = String(apiConfig.baseUrl || '').toLowerCase();
             const isOfficialGemini = apiConfig.apiType === 'gemini' && (urlLower.includes('googleapis.com') || urlLower.includes('google.dev') || !urlLower);
@@ -870,7 +862,7 @@
                 if (streamedData) {
                     data = streamedData;
                 } else {
-                    // 如果是纯文本且看起来像 URL，包装成标准格式
+
                     if (rawText.trim().startsWith('http')) {
                         return { data: [{ url: rawText.trim() }] };
                     }
@@ -878,6 +870,8 @@
                 }
             }
 
+
+            if (ok && data === null) throw new Error('服务返回空结果，未确认任务是否受理。请先核对服务端记录。');
             const firstArrayError = Array.isArray(data) ? (data[0]?.error?.message || data[0]?.error || data[0]?.message) : null;
             if (!ok || data?.error || firstArrayError) {
                 const errMsg = data?.error?.message
@@ -915,7 +909,7 @@
             return btoa(binary);
         }
 
-        async function fetchViaLocalHttpProxy(endpoint, fetchOptions, timeoutMs) {
+        async function fetchViaLocalHttpProxy(endpoint, fetchOptions, timeoutMs, onResponse) {
             const port = window.__KAGUYA_HTTP_PORT__;
             const token = window.__KAGUYA_HTTP_TOKEN__;
             if (!port || !token) return null;
@@ -952,6 +946,7 @@
                 if (upstreamStatusHeader != null && upstreamStatusHeader !== '') {
                     const status = Number(upstreamStatusHeader);
                     const ok = status >= 200 && status < 300;
+                    if (status > 0) onResponse?.();
                     const contentType = proxyRes.headers.get('X-Kaguya-Upstream-Content-Type') || proxyRes.headers.get('content-type') || '';
                     if (contentType.includes('image/')) {
                         const blob = await proxyRes.blob();
@@ -974,7 +969,7 @@
                     return parseAITextResponse(status, ok, textResponse);
                 }
 
-                // 代理层自身返回的上游传输异常（如 SSL 握手中断 / 超时 / DNS 失败）
+
                 let proxyErrMsg = `HTTP ${proxyRes.status}`;
                 try {
                     const errJson = await proxyRes.json();
@@ -986,10 +981,11 @@
                     if (externalSignal?.aborted) throw createAbortError();
                     throw new Error(`请求超时，已等待 ${Math.round(timeoutMs / 1000)} 秒`);
                 }
-                if (reachedLocalProxy) {
+
+                if (reachedLocalProxy || String(fetchOptions?.method).toUpperCase() === 'POST') {
                     throw err;
                 }
-                // 仅当本地代理端口不可达（例如旧版壳）时，才回退至 nativeBridge postMessage 通道
+
                 return null;
             } finally {
                 clearTimeout(timer);
@@ -997,12 +993,12 @@
             }
         }
 
-        async function fetchNativeAIResult(endpoint, fetchOptions, timeoutMs) {
+        async function fetchNativeAIResult(endpoint, fetchOptions, timeoutMs, onResponse) {
             throwIfSignalAborted(fetchOptions?.signal);
 
-            // 优先走本地流式 HTTP 代理通道：彻底绕过 WebView2 postMessage 二次 JSON 转义与 COM UI 线程大字符串拷贝，零卡顿提交
+
             if (window.__KAGUYA_HTTP_PORT__ && window.__KAGUYA_HTTP_TOKEN__) {
-                const proxiedResult = await fetchViaLocalHttpProxy(endpoint, fetchOptions, timeoutMs);
+                const proxiedResult = await fetchViaLocalHttpProxy(endpoint, fetchOptions, timeoutMs, onResponse);
                 if (proxiedResult !== null) {
                     return proxiedResult;
                 }
@@ -1040,6 +1036,7 @@
                 nativeResponse = await nativePromise;
             }
 
+            if (nativeResponse?.ok || nativeResponse?.status > 0) onResponse?.();
             const headers = nativeResponse?.headers || {};
             const contentType = getHeaderValue(headers, 'content-type');
             if (contentType.includes('image/')) {
@@ -1052,7 +1049,39 @@
             return parseAITextResponse(status, ok, nativeResponse?.bodyText || '');
         }
 
-        // === 异步并发 API 请求核心 ===
+        function parseFriendlyErrorMessage(error) {
+            if (!error) return '发生未知错误';
+            let message = typeof error === 'string' ? error : (error.message || error.error || JSON.stringify(error));
+            if (typeof message !== 'string') message = String(message);
+
+            if (message.includes('未确认任务是否受理')) return '未确认任务是否受理，未自动重发。请先核对服务端记录。';
+            if (/SslStream|HttpRequestException.*SSL|EOF or 0 bytes|unexpected EOF|SSL connection could not be established|CERT_/i.test(message)) {
+                return '网络连接中断 (SSL/TLS 握手终止)';
+            }
+            if (/ETIMEDOUT|timeout|Timed out|request_timeout/i.test(message)) {
+                return '网络请求超时 (目标服务器未响应)';
+            }
+            if (/ECONNREFUSED|Failed to fetch|NetworkError|ENOTFOUND|getaddrinfo/i.test(message)) {
+                return '无法连接到服务器 (网络中断或连接被拒绝)';
+            }
+            if (/ECONNRESET|socket hang up|Connection reset|ResponseEnded|ended prematurely/i.test(message)) {
+                return '网络连接被重置 (服务器或代理断开)';
+            }
+            if (/401|403|Unauthorized|Forbidden|Invalid Key|invalid_api_key/i.test(message)) {
+                return '鉴权失败 (API Key 无效或超限)';
+            }
+            if (/429|rate_limit|rate limit/i.test(message)) {
+                return '请求过于频繁 (触发速率限制)';
+            }
+            if (/500|502|503|504|Bad Gateway|Internal Server Error|Service Unavailable/i.test(message)) {
+                return '服务器内部或网关异常 (50x Error)';
+            }
+
+            const cleanMsg = message.split('\n')[0].split('\r')[0].trim();
+            return cleanMsg.length > 70 ? cleanMsg.substring(0, 67) + '...' : cleanMsg || '生成请求失败';
+        }
+
+
         function isSslHandshakeError(error) {
             if (!error) return false;
             let message = typeof error === 'string' ? error : (error.message || error.error || JSON.stringify(error));
@@ -1105,97 +1134,11 @@
             });
         }
 
-        function setNodeGenerationRetryStatus(previewNode, aiNode, slotIndex, statusInfo) {
-            if (!statusInfo) return;
-            const type = statusInfo.type;
-
-            if (type === 'success' || type === 'failed' || type === 'reset') {
-                if (previewNode) {
-                    if (slotIndex != null && previewNode.retryStatuses) {
-                        delete previewNode.retryStatuses[slotIndex];
-                        if (Object.keys(previewNode.retryStatuses).length === 0) {
-                            delete previewNode.retryStatuses;
-                            delete previewNode.retryStatusText;
-                        } else {
-                            previewNode.retryStatusText = Object.values(previewNode.retryStatuses)[0] || '';
-                        }
-                    } else {
-                        delete previewNode.retryStatuses;
-                        delete previewNode.retryStatusText;
-                    }
-                    if (typeof window.updatePreviewNodeGenerationPhaseInPlace === 'function') {
-                        window.updatePreviewNodeGenerationPhaseInPlace(previewNode);
-                    } else if (typeof markNodeDirty === 'function') {
-                        markNodeDirty(previewNode.id);
-                        if (typeof renderNodes === 'function') renderNodes();
-                    }
-                }
-
-                if (aiNode) {
-                    delete aiNode.retryStatusText;
-                    if (typeof window.updateAINodeGenerationPhaseInPlace === 'function') {
-                        window.updateAINodeGenerationPhaseInPlace(aiNode);
-                    } else if (typeof markNodeDirty === 'function') {
-                        markNodeDirty(aiNode.id);
-                        if (typeof renderNodes === 'function') renderNodes();
-                    }
-                }
-                return;
-            }
-
-            let previewText = '';
-            let cellText = '';
-            let aiText = '';
-            const attempt = statusInfo.attempt || 1;
-
-            if (type === 'countdown') {
-                const sec = statusInfo.remainingSec || 3;
-                previewText = `网络连接中断，${sec}s后重试 (第 ${attempt} 次)...`;
-                cellText = `重试中(${sec}s)`;
-                aiText = `重试中(${sec}s)`;
-            } else if (type === 'retrying') {
-                previewText = `网络重连中 (第 ${attempt} 次)...`;
-                cellText = `重连中(${attempt})`;
-                aiText = `重连中(${attempt})`;
-            }
-
-            if (previewNode) {
-                previewNode.retryStatusText = previewText;
-                if (slotIndex != null) {
-                    if (!previewNode.retryStatuses) previewNode.retryStatuses = {};
-                    previewNode.retryStatuses[slotIndex] = cellText;
-                }
-                if (typeof window.updatePreviewNodeGenerationPhaseInPlace === 'function') {
-                    window.updatePreviewNodeGenerationPhaseInPlace(previewNode);
-                } else if (typeof markNodeDirty === 'function') {
-                    markNodeDirty(previewNode.id);
-                    if (typeof renderNodes === 'function') renderNodes();
-                }
-            }
-
-            if (aiNode) {
-                aiNode.retryStatusText = aiText;
-                if (typeof window.updateAINodeGenerationPhaseInPlace === 'function') {
-                    window.updateAINodeGenerationPhaseInPlace(aiNode);
-                } else if (typeof markNodeDirty === 'function') {
-                    markNodeDirty(aiNode.id);
-                    if (typeof renderNodes === 'function') renderNodes();
-                }
-            }
-        }
-
         function isRetryableAIRequestError(error) {
             const message = String(error?.message || error || '');
             if (!message) return false;
             return /ResponseEnded|ended prematurely|HttpIOException|HttpRequestException|Failed to fetch|network|ECONNRESET|ETIMEDOUT|timeout/i.test(message)
                 || error?.name === 'TypeError';
-        }
-
-        function getAIRequestRetryCount(endpoint, fetchOptions = {}) {
-            if (fetchOptions.retryCount != null) return Math.max(0, Number(fetchOptions.retryCount) || 0);
-            const method = String(fetchOptions.method || 'GET').toUpperCase();
-            if (method !== 'POST') return 0;
-            return isComflyBaseUrl(endpoint) ? 1 : 0;
         }
 
         function waitAIRequestRetry(attempt, signal) {
@@ -1231,7 +1174,8 @@
                 }
             }
             const timeoutMs = fetchOptions?.timeoutMs || 1000000;
-            const standardRetryCount = getAIRequestRetryCount(endpoint, fetchOptions);
+            const submitting = String(fetchOptions?.method || 'GET').toUpperCase() === 'POST';
+            const standardRetryCount = Math.max(0, Number(fetchOptions?.retryCount) || 0);
             const enableSslRetry = fetchOptions?.enableSslRetry !== false;
             const maxSslRetryDurationMs = fetchOptions?.maxSslRetryDurationMs ?? (5 * 60 * 1000);
             const sslRetryIntervalMs = fetchOptions?.sslRetryIntervalMs ?? 3000;
@@ -1248,12 +1192,15 @@
                 if (fetchOptions?.signal) fetchOptions.signal.addEventListener('abort', abortExternalSignal, { once: true });
                 const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+                let receivedResponse = false;
+                const onResponse = () => { receivedResponse = true; };
                 try {
                     let result;
                     if (shouldUseNativeHttp(endpoint, fetchOptions)) {
-                        result = await fetchNativeAIResult(endpoint, fetchOptions, timeoutMs);
+                        result = await fetchNativeAIResult(endpoint, fetchOptions, timeoutMs, onResponse);
                     } else {
                         const response = await fetch(endpoint, { ...fetchOptions, signal: controller.signal });
+                        if (response.status > 0 || response.ok) onResponse();
                         const contentType = response.headers.get('content-type') || '';
                         if (contentType.includes('image/')) {
                             const blob = await response.blob();
@@ -1293,7 +1240,13 @@
 
                     throwIfSignalAborted(fetchOptions?.signal);
 
-                    // 1. 优先检查是否为 SSL/TLS 握手终止错误（支持 5 分钟内自动重试）
+
+                    if (submitting) {
+                        if (!receivedResponse) {
+                            throw new Error('未确认任务是否受理，未自动重发。请先核对服务端记录。' + (lastError.message || ''));
+                        }
+                        throw lastError;
+                    }
                     if (enableSslRetry && isSslHandshakeError(lastError)) {
                         if (!firstSslErrorAt) firstSslErrorAt = Date.now();
                         const elapsedMs = Date.now() - firstSslErrorAt;
@@ -1341,7 +1294,7 @@
                         }
                     }
 
-                    // 2. 常规重试检查 (针对非 SSL 错误，如普通超时、Comfly 1次重试等)
+
                     const shouldStandardRetry = standardAttempt < standardRetryCount && isRetryableAIRequestError(lastError);
                     if (!shouldStandardRetry) {
                         throw lastError;

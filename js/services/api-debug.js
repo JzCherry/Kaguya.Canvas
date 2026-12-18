@@ -1,14 +1,23 @@
-// 辉夜姬.Canvas - API 调试拦截弹窗与诊断报告生成模块 (api-debug.js)
 
-// === 调试模式二次确认相关状态与函数 ===
+
+
 let activeDebugModalResolver = null;
 let debugConfirmAborted = false;
 let currentFullPayload = '';
 
+
+function compactImageDebugText(value) {
+    const text = String(value ?? '');
+    if (text.length < 600 && !/data:image\//i.test(text)) return text;
+    const summary = data => '[图片数据已省略，' + data.length + ' 字符]';
+    return text.replace(/data:image\/[\w.+-]+(?:;[\w=.-]+)*;base64,[A-Za-z0-9+/_=-]+/gi, summary)
+        .replace(/[A-Za-z0-9+/_-]{600,}={0,2}/g, summary);
+}
+
 function formatPayloadForDebug(payload) {
     if (payload === null || payload === undefined) return '';
     
-    // 如果是 FormData，提取键值对展示
+
     if (payload instanceof FormData) {
         const obj = {};
         for (let [key, value] of payload.entries()) {
@@ -31,11 +40,11 @@ function formatPayloadForDebug(payload) {
             if (payload.startsWith('data:image/')) {
                 return `[BASE64 IMAGE DATA: ${payload.length} characters]`;
             }
-            return payload.replace(/(data:image\/[^;]+;base64,)[^\"]+/g, '$1[TRUNCATED BASE64 DATA...]');
+            return compactImageDebugText(payload);
         }
     }
     
-    // 递归替换可能存在的超长 Base64
+
     function shrinkObject(item) {
         if (item === null || item === undefined) return item;
         if (typeof item === 'string') {
@@ -45,7 +54,7 @@ function formatPayloadForDebug(payload) {
             if (item.length > 2000 && /^[A-Za-z0-9+/=]+$/.test(item.slice(0, 100))) {
                 return `[疑似 BASE64 数据: ${item.length} 字符]`;
             }
-            return item;
+            return compactImageDebugText(item);
         }
         if (Array.isArray(item)) {
             return item.map(shrinkObject);
@@ -103,12 +112,12 @@ function closeDebugConfirmModal() {
     setTimeout(() => { modal.style.display = 'none'; }, 200);
 }
 
-// 绑定 DOM 监听事件
+
 document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('debug-request-confirm-modal');
     if (!modal) return;
     
-    // 确认继续
+
     document.getElementById('debug-confirm-continue-btn').addEventListener('click', () => {
         closeDebugConfirmModal();
         if (activeDebugModalResolver) {
@@ -118,7 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     
-    // 中止取消
+
     const handleCancel = () => {
         closeDebugConfirmModal();
         debugConfirmAborted = true;
@@ -132,11 +141,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('debug-confirm-cancel-btn').addEventListener('click', handleCancel);
     document.getElementById('debug-confirm-close-btn').addEventListener('click', handleCancel);
     
-    // 键盘快捷键支持 (Y/N/Escape)
+
     document.addEventListener('keydown', (event) => {
         if (!modal.classList.contains('show')) return;
         
-        // 防御可编辑输入框，只读的 textarea 除外
+
         const active = document.activeElement;
         const isEditing = active && (
             active.tagName === 'INPUT' || 
@@ -159,7 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
     
-    // 复制原文
+
     document.getElementById('debug-confirm-copy-btn').addEventListener('click', () => {
         let textToCopy = currentFullPayload;
         if (textToCopy && typeof textToCopy !== 'string') {
@@ -181,18 +190,18 @@ document.addEventListener('DOMContentLoaded', () => {
             const len = text.length;
             if (len < 600) return false;
             
-            // 快速粗筛：Base64 仅由 A-Z, a-z, 0-9, +, /, = 构成，不允许出现任何空格、标点（除+=/）或中文等。
-            // 为了兼顾性能，不采用全字正则，而采用分段高频抽样检测。
+
+
             const checkChunk = (start, end) => {
                 for (let i = start; i < end; i++) {
                     const code = text.charCodeAt(i);
                     if (
-                        (code >= 65 && code <= 90) ||    // A-Z
-                        (code >= 97 && code <= 122) ||   // a-z
-                        (code >= 48 && code <= 57) ||    // 0-9
-                        code === 43 ||                   // +
-                        code === 47 ||                   // /
-                        code === 61                      // =
+                        (code >= 65 && code <= 90) ||
+                        (code >= 97 && code <= 122) ||
+                        (code >= 48 && code <= 57) ||
+                        code === 43 ||
+                        code === 47 ||
+                        code === 61
                     ) {
                         continue;
                     }
@@ -201,11 +210,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             };
 
-            // 如果字符串较短，全量检查。
+
             if (len <= 1000) {
                 return checkChunk(0, len);
             }
-            // 如果是长字符串，抽样检查头部、中部和尾部各 200 个字符
+
             const chunkLen = 200;
             const mid = Math.floor(len / 2);
             return checkChunk(0, chunkLen) && 
@@ -223,7 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `[base64-like string, ${text.length} chars]`;
             }
             if (keepFull) {
-                return text;
+                return compactImageDebugText(text);
             }
             return text.length > 720 ? text.slice(0, 720) + `... [truncated ${text.length} chars]` : text;
         }
@@ -297,6 +306,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function createGenerationDebugSession(options) {
+            if (options.apiType === 'local-agent') {
+                options = { ...options, node: { type: 'ai' }, baseUrl: 'local-agent', directSources: [], basePrompt: '',
+                    tasks: options.tasks.map(() => ({})) };
+            }
             return {
                 version: CANVAS_VERSION,
                 generatedAt: new Date().toISOString(),
@@ -395,6 +408,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function buildGenerationDebugReport(session, taskDebug, status, extra = {}) {
+            if (session?.apiType === 'local-agent') return (session.currentModel || '本地 Agent') + ' · ' + status;
             const report = [
                 '# 辉夜姬.Canvas 调试记录',
                 `状态: ${status}`,
@@ -426,7 +440,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 warnings: taskDebug.warnings || [],
                 extra
             }));
-            let text = report.join('\n');
+            let text = compactImageDebugText(report.join('\n'));
             if (text.length > 300000) text = text.slice(0, 300000) + '\n\n[调试记录过长，已截断]';
             return text;
         }

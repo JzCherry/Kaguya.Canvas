@@ -1,4 +1,4 @@
-// 辉夜姬.Canvas - AI 绘图节点参数菜单与预设收藏夹管理模块 (node-ai-favorites.js)
+
 
 function buildAIParamMenu(className, label, value, options) {
         const currentValue = value == null ? '' : String(value);
@@ -116,8 +116,11 @@ function startAIParamChipInlineRename(chip) {
         const rawVal = input.value.trim();
         const newName = (rawVal === defaultLabel || rawVal === '') ? '' : rawVal;
         if (newName !== (item.name || '')) {
-            if (typeof renameFavoriteAIParam === 'function') {
-                renameFavoriteAIParam(favoriteId, newName);
+            if (!renameFavoriteAIParam(favoriteId, newName, item)) {
+                committed = false;
+                chip.classList.add('renaming');
+                chip.setAttribute('draggable', 'false');
+                return;
             }
             if (newName) {
                 showToast(`收藏参数已命名为「${newName}」`);
@@ -247,17 +250,13 @@ function showAIParamChipContextMenu(x, y, favoriteId, chip, node) {
                 startAIParamChipInlineRename(chip);
             }, 50);
         } else if (action === 'move-left') {
-            if (typeof moveFavoriteAIParam === 'function') moveFavoriteAIParam(favoriteId, 'prev');
-            showToast('已向前移动');
+            if (moveFavoriteAIParam(favoriteId, 'prev')) showToast('已向前移动');
         } else if (action === 'move-right') {
-            if (typeof moveFavoriteAIParam === 'function') moveFavoriteAIParam(favoriteId, 'next');
-            showToast('已向后移动');
+            if (moveFavoriteAIParam(favoriteId, 'next')) showToast('已向后移动');
         } else if (action === 'move-top') {
-            if (typeof moveFavoriteAIParam === 'function') moveFavoriteAIParam(favoriteId, 'top');
-            showToast('已置顶');
+            if (moveFavoriteAIParam(favoriteId, 'top')) showToast('已置顶');
         } else if (action === 'delete') {
-            if (typeof deleteFavoriteAIParam === 'function') deleteFavoriteAIParam(favoriteId);
-            showToast('已删除此收藏');
+            if (deleteFavoriteAIParam(favoriteId)) showToast('已删除此收藏');
         } else if (action === 'manage') {
             openAIParamFavoritesManagerModal();
         }
@@ -368,11 +367,15 @@ function openAIParamFavoritesManagerModal() {
         const bodyEl = overlay.querySelector('#ai-param-manager-modal-body');
         if (!bodyEl) return;
 
+        const initial = new Map(getNormalizedFavoriteAIParams().map(item => [item.id, item]));
         bodyEl.querySelectorAll('.ai-param-manager-name-input').forEach(input => {
             const favId = input.dataset.favoriteId;
+            let expected = initial.get(favId);
             input.addEventListener('change', () => {
                 if (typeof renameFavoriteAIParam === 'function') {
-                    renameFavoriteAIParam(favId, input.value.trim());
+                    if (renameFavoriteAIParam(favId, input.value.trim(), expected)) {
+                        expected = getNormalizedFavoriteAIParams().find(p => p.id === favId);
+                    } else refreshModal();
                 }
             });
             input.addEventListener('keydown', e => {
@@ -388,15 +391,14 @@ function openAIParamFavoritesManagerModal() {
                 const favId = btn.dataset.favoriteId;
                 const action = btn.dataset.action;
                 if (action === 'up') {
-                    if (typeof moveFavoriteAIParam === 'function') moveFavoriteAIParam(favId, 'prev');
-                    refreshModal();
+                    if (moveFavoriteAIParam(favId, 'prev')) refreshModal();
                 } else if (action === 'down') {
-                    if (typeof moveFavoriteAIParam === 'function') moveFavoriteAIParam(favId, 'next');
-                    refreshModal();
+                    if (moveFavoriteAIParam(favId, 'next')) refreshModal();
                 } else if (action === 'delete') {
-                    if (typeof deleteFavoriteAIParam === 'function') deleteFavoriteAIParam(favId);
-                    showToast('已删除收藏参数');
-                    refreshModal();
+                    if (deleteFavoriteAIParam(favId)) {
+                        showToast('已删除收藏参数');
+                        refreshModal();
+                    }
                 }
             });
         });
@@ -460,8 +462,7 @@ function openAIParamFavoritesManagerModal() {
                         else if (!isAfter && fromIdx < toTargetIdx) toIdx = toTargetIdx - 1;
                         toIdx = Math.max(0, Math.min(params.length - 1, toIdx));
                         if (fromIdx !== toIdx) {
-                            if (typeof reorderFavoriteAIParams === 'function') reorderFavoriteAIParams(fromIdx, toIdx);
-                            refreshModal();
+                            if (reorderFavoriteAIParams(fromIdx, toIdx)) refreshModal();
                         }
                     }
                 }
@@ -480,7 +481,6 @@ function openAIParamFavoritesManagerModal() {
 
     bindModalListEvents();
 }
-window.openAIParamFavoritesManagerModal = openAIParamFavoritesManagerModal;
 
 function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
     const existing = document.getElementById('ai-param-edit-modal-overlay');
@@ -504,14 +504,15 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
         compressRefEnabled: targetItem.compressRefEnabled !== undefined ? !!targetItem.compressRefEnabled : false,
         reverseModel: targetItem.reverseModel || ''
     };
-    const allModels = typeof getAllModels === 'function' ? getAllModels() : [];
+    const allModels = localAgent.models(getAllModels(), draft.model);
     const imageModels = allModels.filter(m => (typeof isModelMatchUsage === 'function') ? isModelMatchUsage(m, 'image') : (m.type === 'image' || m.categories?.includes('图片')));
     const candidateModels = imageModels.length ? imageModels : allModels;
 
     const renderEditBody = () => {
         const isGPT = typeof window.isGPTImageModel === 'function' && window.isGPTImageModel(draft.model);
         const isGPT2 = typeof window.isGPTImage2Model === 'function' && window.isGPTImage2Model(draft.model);
-        const drawingParams = typeof getModelDrawingParams === 'function'
+        const lovart = lovartDrawing.controls(draft);
+        const drawingParams = lovart ? lovart.params : typeof getModelDrawingParams === 'function'
             ? getModelDrawingParams(draft.model)
             : (window.DEFAULT_DRAWING_PARAMS || ['ratio', 'size', 'count']);
 
@@ -598,7 +599,7 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
             { value: 'sync', label: '同步' }
         ];
 
-        // 模型选项分组
+
         const groupedModels = {};
         candidateModels.forEach(m => {
             const group = m.group || '其他模型';
@@ -628,12 +629,12 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
         `;
 
         let paramFieldsHtml = '';
-        if (hasRatio) paramFieldsHtml += buildSelectRow('比例', 'aspectRatio', ratioOptions, draft.aspectRatio || 'Auto');
-        if (hasSize) paramFieldsHtml += buildSelectRow('尺寸', 'imageSize', sizeOptions, draft.imageSize || 'Auto');
+        if (hasRatio) paramFieldsHtml += buildSelectRow('比例', 'aspectRatio', lovart?.ratios || ratioOptions, draft.aspectRatio || 'Auto');
+        if (hasSize) paramFieldsHtml += buildSelectRow(lovart ? '分辨率' : '尺寸', 'imageSize', lovart?.sizes || sizeOptions, draft.imageSize || 'Auto');
         if (hasResolution) paramFieldsHtml += buildSelectRow('分辨率', 'imageSize', resOptions, draft.imageSize || 'auto');
         if (hasCount) paramFieldsHtml += buildSelectRow('数量', 'imageCount', countOptions, draft.imageCount || '1');
         if (hasMode) paramFieldsHtml += buildSelectRow('模式', 'generationMode', modeOptions, draft.generationMode || 'async');
-        if (hasQuality) paramFieldsHtml += buildSelectRow('质量', 'imageQuality', [
+        if (hasQuality) paramFieldsHtml += buildSelectRow('质量', 'imageQuality', lovart?.qualities || [
             { value: 'auto', label: 'Auto' },
             { value: 'low', label: '低的' },
             { value: 'medium', label: '中间' },
@@ -644,7 +645,7 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
             { value: 'jpeg', label: 'JPG' },
             { value: 'svg', label: 'SVG' }
         ], draft.imageFormat || 'png');
-        if (hasBackground) paramFieldsHtml += buildSelectRow('背景', 'imageBackground', [
+        if (hasBackground) paramFieldsHtml += buildSelectRow('背景', 'imageBackground', lovart?.backgrounds || [
             { value: 'auto', label: '自动' },
             { value: 'opaque', label: '不透明' },
             { value: 'transparent', label: '透明' }
@@ -666,10 +667,11 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
             paramFieldsHtml += buildSelectRow('数量', 'imageCount', countOptions, draft.imageCount || '1');
         }
 
-        const chatModels = allModels.filter(m => m.type === 'chat');
+        const localReverse = localAgent.isLocal(draft.model) ? lovartDrawing.reverse(draft.model) : '';
+        const chatModels = localAgent.models(allModels.filter(m => m.type === 'chat'), draft.reverseModel || localReverse, 'reverse');
         const availableReverseModels = chatModels.length ? chatModels : allModels;
         const defaultReverseModel = (typeof getDefaultReverseModel === 'function' ? getDefaultReverseModel() : '') || (chatModels[0]?.id || window.aiConfig?.defaultModel || '');
-        const currentReverseModel = draft.reverseModel || defaultReverseModel;
+        const currentReverseModel = draft.reverseModel || localReverse || defaultReverseModel;
 
         const groupedReverseModels = {};
         availableReverseModels.forEach(m => {
@@ -828,7 +830,7 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
                     return;
                 }
                 draft[field] = val;
-                // 如果改变了 GPT 模型的比例，连动更新尺寸
+
                 const isGPT = typeof window.isGPTImageModel === 'function' && window.isGPTImageModel(draft.model);
                 if (field === 'aspectRatio' && isGPT) {
                     bodyEl.innerHTML = renderEditBody();
@@ -880,15 +882,12 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
             const revModel = overlay.querySelector('#ai-param-edit-reverse-model');
             if (revModel) draft.reverseModel = revModel.value;
 
-            if (typeof updateFavoriteAIParam === 'function') {
-                updateFavoriteAIParam(favoriteId, draft);
-            }
+            if (!updateFavoriteAIParam(favoriteId, draft, targetItem)) return;
             showToast('已更新收藏参数');
             closeModal();
         });
     }
 }
-window.openAIParamFavoriteEditModal = openAIParamFavoriteEditModal;
 
 function bindAIParamFavListEvents(favListEl, node) {
     if (!favListEl) return;
@@ -908,8 +907,7 @@ function bindAIParamFavListEvents(favListEl, node) {
             if (typeof applyAIParamFavoriteToNode === 'function') {
                 if (!applyAIParamFavoriteToNode(node, favoriteId)) return;
                 markNodeDirty(node.id);
-                renderNodes();
-                recordHistory();
+                commitCanvasEdit();
                 showToast('已套用收藏参数和模型');
             }
         });
@@ -1010,10 +1008,7 @@ function bindAIParamFavListEvents(favListEl, node) {
                     else if (!isAfter && fromIndex < targetIndex) toIndex = targetIndex - 1;
                     toIndex = Math.max(0, Math.min(params.length - 1, toIndex));
                     if (fromIndex !== toIndex) {
-                        if (typeof reorderFavoriteAIParams === 'function') {
-                            reorderFavoriteAIParams(fromIndex, toIndex);
-                            showToast('已更新收藏参数排序');
-                        }
+                        if (reorderFavoriteAIParams(fromIndex, toIndex)) showToast('已更新收藏参数排序');
                     }
                 }
             }

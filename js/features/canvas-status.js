@@ -1,7 +1,7 @@
-// === Canvas runtime status bar ===
+
 (function initCanvasStatus() {
     const collapsedKey = 'canvas_status_collapsed';
-    const GEN_STATS_KEY = 'kaguya_gen_stats_v1';
+    const MAX_RECENT_TASK_KEYS = 1024;
     const els = {};
     let fpsFrames = 0;
     let fpsLast = performance.now();
@@ -17,6 +17,15 @@
     let lastBalanceText = '--';
     let lastBalanceTitle = '';
     let genStats = null;
+    let statsWarning = '';
+    function showStatsWarning(message) {
+        if (!statsWarning) console.warn('[stats]', message);
+        statsWarning = message;
+        for (const el of [els.todayCountWrap, els.todayCostWrap]) {
+            if (el) el.title = message;
+        }
+        return false;
+    }
     let activeStatsAnchor = null;
     let statsPopoverHideTimer = null;
 
@@ -74,7 +83,8 @@
             todayPricedCount: 0,
             totalCount: 0,
             totalCost: 0,
-            totalPricedCount: 0
+            totalPricedCount: 0,
+            recentTaskKeys: []
         };
     }
 
@@ -87,14 +97,19 @@
         stats.totalCount = Math.max(stats.todayCount, Math.floor(Number(raw?.totalCount) || 0));
         stats.totalCost = Math.max(stats.todayCost, roundCost(raw?.totalCost));
         stats.totalPricedCount = Math.max(stats.todayPricedCount, Math.floor(Number(raw?.totalPricedCount) || 0));
+        if (Array.isArray(raw?.recentTaskKeys)) {
+            stats.recentTaskKeys = raw.recentTaskKeys.filter(key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)).slice(-MAX_RECENT_TASK_KEYS);
+        }
         return stats;
     }
 
     function saveGenStats(stats = genStats) {
         if (!stats) return;
-        try {
-            localStorage.setItem(GEN_STATS_KEY, JSON.stringify(stats));
-        } catch (e) {}
+        if (!safeLocalStorageSet(GEN_STATS_KEY, JSON.stringify(stats))) {
+            return showStatsWarning('本次统计未保存，累计数字可能不完整');
+        }
+        statsWarning = '';
+        return true;
     }
 
     function ensureTodayBucket(stats) {
@@ -158,42 +173,88 @@
         return stats;
     }
 
-    function loadGenStats() {
-        if (genStats) {
-            if (ensureTodayBucket(genStats)) saveGenStats(genStats);
-            return genStats;
-        }
-        try {
-            const raw = localStorage.getItem(GEN_STATS_KEY);
-            if (raw !== null) {
-                genStats = normalizeGenStats(JSON.parse(raw));
-                if (ensureTodayBucket(genStats)) saveGenStats(genStats);
-                return genStats;
-            }
-        } catch (e) {}
+    function readStoredGenStats() {
+        const raw = localStorage.getItem(GEN_STATS_KEY);
+        if (raw === null) return null;
+        const value = JSON.parse(raw);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('生图统计格式无效');
+        const stats = normalizeGenStats(value);
+        ensureTodayBucket(stats);
+        return stats;
+    }
 
-        genStats = migrateGenStatsFromHistory();
-        saveGenStats(genStats);
-        return genStats;
+    function loadGenStats() {
+        if (genStats && genStats.todayKey === getLocalDateKey()) return genStats;
+        try {
+            const saved = readStoredGenStats();
+            if (saved) return genStats = saved;
+        } catch {
+
+            return genStats = migrateGenStatsFromHistory();
+        }
+
+        if (historyMode === 'loading') {
+            const provisional = genStats = migrateGenStatsFromHistory();
+            historyReady.then(() => {
+                if (genStats === provisional) { genStats = null; updateGenStatsUI(); }
+            });
+            return provisional;
+        }
+        if (historyMode === 'unavailable') return genStats = migrateGenStatsFromHistory();
+
+        const initial = genStats = migrateGenStatsFromHistory();
+        withCanvasStorageLock(GEN_STATS_KEY, () => {
+            if (genStats !== initial) return false;
+            const saved = readStoredGenStats();
+            if (saved) {
+                genStats = saved;
+                updateGenStatsUI();
+                return false;
+            }
+            if (localStorage.getItem('canvas_write_' + GEN_STATS_KEY)) return false;
+            return saveGenStats(initial);
+        }).catch(error => console.warn('[stats] 无法初始化生图统计', error));
+        return initial;
+    }
+
+
+    function readGenStatsForUpdate() {
+        try {
+            const saved = readStoredGenStats();
+            if (saved) return genStats = saved;
+            if (!localStorage.getItem('canvas_write_' + GEN_STATS_KEY)) {
+                return genStats = genStats || migrateGenStatsFromHistory();
+            }
+        } catch {}
+        showStatsWarning('暂时无法读取累计统计，已保留原记录');
+        return null;
     }
 
     function updateGenStatsUI() {
         const stats = loadGenStats();
         const countText = `${stats.todayCount}张`;
-        const costText = formatCostYuan(stats.todayCost);
-        const totalCostText = formatCostYuan(stats.totalCost);
+        const costText = stats.todayCount && !stats.todayPricedCount ? '—' : formatCostYuan(stats.todayCost);
+        const totalCostText = stats.totalCount && !stats.totalPricedCount ? '—' : formatCostYuan(stats.totalCost);
         const unpricedToday = Math.max(0, stats.todayCount - stats.todayPricedCount);
         const unpricedTip = unpricedToday > 0 ? `（含 ${unpricedToday} 张未返价）` : '';
 
         if (els.todayCount) els.todayCount.textContent = countText;
         if (els.todayCost) els.todayCost.textContent = costText;
 
-        const summaryTip = `今日成功生图 ${stats.todayCount} 张 · 花费 ${costText}${unpricedTip}\n历史累计 ${stats.totalCount} 张 · 花费 ${totalCostText}\n点击查看明细与清零选项`;
+        const summaryTip = (statsWarning ? statsWarning + '\n' : '') + `今日成功生图 ${stats.todayCount} 张 · 花费 ${costText}${unpricedTip}\n历史累计 ${stats.totalCount} 张 · 花费 ${totalCostText}\n点击查看明细与清零选项`;
         if (els.todayCountWrap) els.todayCountWrap.title = summaryTip;
         if (els.todayCostWrap) els.todayCostWrap.title = summaryTip;
     }
 
-    function recordSuccessfulImageGeneration(entries) {
+    window.reloadGenerationStats = function reloadGenerationStats() {
+        genStats = null;
+        if (localStorage.getItem(GEN_STATS_KEY) !== null) updateGenStatsUI();
+    };
+    window.addEventListener('storage', event => {
+        if (event.key === GEN_STATS_KEY) window.reloadGenerationStats();
+    });
+
+    function recordSuccessfulImageGeneration(entries, taskKey = '') {
         let addCount = 0;
         let addCost = 0;
         let addPricedCount = 0;
@@ -220,43 +281,54 @@
 
         if (addCount <= 0) return loadGenStats();
 
-        const stats = loadGenStats();
-        ensureTodayBucket(stats);
-        stats.todayCount += addCount;
-        stats.todayCost = roundCost(stats.todayCost + addCost);
-        stats.todayPricedCount += addPricedCount;
-        stats.totalCount += addCount;
-        stats.totalCost = roundCost(stats.totalCost + addCost);
-        stats.totalPricedCount += addPricedCount;
-        saveGenStats(stats);
+        return withCanvasStorageLock(GEN_STATS_KEY, () => {
+            const stats = readGenStatsForUpdate();
+            if (!stats) return false;
+            ensureTodayBucket(stats);
+            if (taskKey) {
+                if (stats.recentTaskKeys.includes(taskKey)) return stats;
+                stats.recentTaskKeys.push(taskKey);
+                if (stats.recentTaskKeys.length > MAX_RECENT_TASK_KEYS) stats.recentTaskKeys.shift();
+            }
+            stats.todayCount += addCount;
+            stats.todayCost = roundCost(stats.todayCost + addCost);
+            stats.todayPricedCount += addPricedCount;
+            stats.totalCount += addCount;
+            stats.totalCost = roundCost(stats.totalCost + addCost);
+            stats.totalPricedCount += addPricedCount;
+            if (!saveGenStats(stats)) { genStats = null; return false; }
 
-        updateGenStatsUI();
-        const popover = els.genStatsPopover || byId('status-gen-stats-popover');
-        if (popover && popover.classList.contains('show')) {
-            renderGenStatsPopover();
-        }
-        return stats;
+            updateGenStatsUI();
+            const popover = els.genStatsPopover || byId('status-gen-stats-popover');
+            if (popover && popover.classList.contains('show')) {
+                renderGenStatsPopover();
+            }
+            return stats;
+        });
     }
 
     function resetGenStats(scope = 'today') {
-        const stats = loadGenStats();
-        const todayKey = getLocalDateKey();
-        if (scope === 'all') {
-            genStats = createEmptyGenStats(todayKey);
-            saveGenStats(genStats);
+        return withCanvasStorageLock(GEN_STATS_KEY, () => {
+            const todayKey = getLocalDateKey();
+            if (scope === 'all' || scope === 'factory') {
+                genStats = createEmptyGenStats(todayKey);
+                if (!saveGenStats(genStats)) { genStats = null; return false; }
+                updateGenStatsUI();
+                renderGenStatsPopover();
+                if (scope === 'all') window.showToast?.('已重置今日与历史累计生图统计');
+                return;
+            }
+            const stats = readGenStatsForUpdate();
+            if (!stats) return false;
+            stats.todayKey = todayKey;
+            stats.todayCount = 0;
+            stats.todayCost = 0;
+            stats.todayPricedCount = 0;
+            if (!saveGenStats(stats)) { genStats = null; return false; }
             updateGenStatsUI();
             renderGenStatsPopover();
-            window.showToast?.('已重置今日与历史累计生图统计');
-            return;
-        }
-        stats.todayKey = todayKey;
-        stats.todayCount = 0;
-        stats.todayCost = 0;
-        stats.todayPricedCount = 0;
-        saveGenStats(stats);
-        updateGenStatsUI();
-        renderGenStatsPopover();
-        window.showToast?.('已清零今日生图与花费统计');
+            window.showToast?.('已清零今日生图与花费统计');
+        });
     }
 
     function renderGenStatsPopover() {
@@ -279,12 +351,12 @@
                 <div class="status-stats-card">
                     <span class="status-stats-card-title">今日统计</span>
                     <div class="status-stats-row"><span>成功生图</span><strong class="status-num">${stats.todayCount} 张</strong></div>
-                    <div class="status-stats-row"><span>今日花费</span><strong class="status-num accent">${escapeHtml(formatCostYuan(stats.todayCost))}</strong></div>
+                    <div class="status-stats-row"><span>今日花费</span><strong class="status-num accent">${escapeHtml(stats.todayCount && !stats.todayPricedCount ? '—' : formatCostYuan(stats.todayCost))}</strong></div>
                 </div>
                 <div class="status-stats-card">
                     <span class="status-stats-card-title">历史累计</span>
                     <div class="status-stats-row"><span>累计生图</span><strong class="status-num">${stats.totalCount} 张</strong></div>
-                    <div class="status-stats-row"><span>累计花费</span><strong class="status-num accent">${escapeHtml(formatCostYuan(stats.totalCost))}</strong></div>
+                    <div class="status-stats-row"><span>累计花费</span><strong class="status-num accent">${escapeHtml(stats.totalCount && !stats.totalPricedCount ? '—' : formatCostYuan(stats.totalCost))}</strong></div>
                 </div>
             </div>
             <div class="status-stats-note">${escapeHtml(noteText)}</div>
@@ -395,7 +467,7 @@
         const aiNodes = nodes.filter(n => n && n.type === 'ai');
         const processedPreviewIds = new Set();
 
-        // 1. 遍历正在生成或有活跃任务的 AI 节点
+
         aiNodes.forEach(aiNode => {
             if (aiNode.isGenerating || (Array.isArray(aiNode.activeGenerationStarts) && aiNode.activeGenerationStarts.length > 0)) {
                 const stats = typeof window.getAINodeGenerationStats === 'function'
@@ -407,7 +479,7 @@
                 failed += stats.failed;
                 pending += stats.pending;
 
-                // 标记已统计过的预览节点
+
                 if (Array.isArray(aiNode.activeGenerationTargets)) {
                     aiNode.activeGenerationTargets.forEach(tn => {
                         const id = typeof tn === 'object' ? tn?.id : tn;
@@ -422,7 +494,7 @@
             }
         });
 
-        // 2. 检查是否有独立的在生成的 preview 节点（未被上述 AI 节点包含）
+
         const previewNodes = nodes.filter(n => n && n.type === 'preview');
         previewNodes.forEach(pn => {
             if (pn.isGenerating && !processedPreviewIds.has(pn.id)) {
@@ -452,7 +524,7 @@
 
         const globalStats = getCanvasGlobalGenerationStats();
         
-        // 只要有正在生成的 pending 或活跃统计时展示
+
         if (globalStats.pending > 0 || (globalStats.total > 0 && (globalStats.success > 0 || globalStats.failed > 0))) {
             const sig = `${globalStats.success}_${globalStats.failed}_${globalStats.pending}_${globalStats.total}`;
             if (window._lastGlobalBadgeSig !== sig || !badgesContainer.firstElementChild) {
@@ -486,7 +558,7 @@
 
         const count = typeof getCanvasThumbnailLoadingCount === 'function' ? getCanvasThumbnailLoadingCount() : 0;
 
-        // 正在生成中
+
         if (count > 0) {
             if (thumbReadyTimer) {
                 clearTimeout(thumbReadyTimer);
@@ -501,7 +573,7 @@
                 thumbPeakCount = Math.max(thumbPeakCount, count);
             }
 
-            // 信息栏胶囊徽章（文案去重，徽标内部清晰展示状态与剩余数）
+
             wrap.style.display = '';
             if (badge) {
                 badge.className = 'status-thumb-badge stat-pending';
@@ -512,7 +584,7 @@
             }
             textEl.textContent = `生成中 (${count})`;
 
-            // 顶部全局浮动药丸（当缩略图批次较多或从打开文件触发时，呈现醒目且不遮挡操作的感知）
+
             if (floatingToast && thumbPeakCount >= 2) {
                 floatingToast.style.display = 'inline-flex';
                 floatingToast.className = 'canvas-floating-thumb-pill show';
@@ -528,13 +600,13 @@
             return;
         }
 
-        // 刚从活跃生成变为 0：触发完成态安心反馈
+
         if (lastThumbCount > 0) {
             lastThumbCount = 0;
             if (thumbReadyTimer) clearTimeout(thumbReadyTimer);
             if (thumbFadeCleanupTimer) clearTimeout(thumbFadeCleanupTimer);
 
-            // 信息栏徽章转为翠绿「已就绪」
+
             if (badge) {
                 badge.className = 'status-thumb-badge stat-ready';
                 badge.title = '节点缩略图已全部就绪';
@@ -544,7 +616,7 @@
             }
             textEl.textContent = '已就绪';
 
-            // 浮动药丸转为就绪反馈
+
             if (floatingToast && floatingToast.classList.contains('show')) {
                 floatingToast.classList.add('stat-ready');
                 if (floatingIconSlot) {
@@ -555,7 +627,7 @@
                 }
             }
 
-            // 持续展示 1.2 秒后平滑淡出退场
+
             thumbReadyTimer = setTimeout(() => {
                 if (badge) badge.classList.add('fading-out');
                 if (floatingToast) floatingToast.classList.add('fading-out');
@@ -576,7 +648,7 @@
             return;
         }
 
-        // 如果未处于就绪过渡且 count 为 0，确保彻底隐藏
+
         if (!thumbReadyTimer && wrap.style.display !== 'none') {
             wrap.style.display = 'none';
             if (floatingToast && floatingToast.style.display !== 'none') {
@@ -695,37 +767,9 @@
         fpsRafId = requestAnimationFrame(tickFps);
     }
 
-    function patchStatusHooks() {
-        const originalRecordHistory = window.recordHistory;
-        if (typeof originalRecordHistory === 'function' && !originalRecordHistory.__canvasStatusPatched) {
-            window.recordHistory = function patchedRecordHistory(...args) {
-                const result = originalRecordHistory.apply(this, args);
-                if (window.canvasTabs && typeof window.canvasTabs.syncActiveFromGlobals === 'function') {
-                    window.canvasTabs.syncActiveFromGlobals();
-                }
-                updateCanvasStatus();
-                return result;
-            };
-            window.recordHistory.__canvasStatusPatched = true;
-        }
-
-        const originalMarkCanvasClean = window.markCanvasClean;
-        if (typeof originalMarkCanvasClean === 'function' && !originalMarkCanvasClean.__canvasStatusPatched) {
-            window.markCanvasClean = function patchedMarkCanvasClean(...args) {
-                const result = originalMarkCanvasClean.apply(this, args);
-                if (window.canvasTabs && typeof window.canvasTabs.syncActiveFromGlobals === 'function') {
-                    window.canvasTabs.syncActiveFromGlobals();
-                }
-                updateCanvasStatus();
-                return result;
-            };
-            window.markCanvasClean.__canvasStatusPatched = true;
-        }
-    }
-
-    const BALANCE_NORMAL_INTERVAL = 3600000; // 正常轮询周期：1 小时 (60 分钟)
-    const BALANCE_RETRY_INTERVAL = 60000;   // 失败重试间隔：1 分钟 (10 分钟内重试 10 次)
-    const BALANCE_MAX_RETRIES = 10;         // 连续失败最大重试次数：10 次
+    const BALANCE_NORMAL_INTERVAL = 3600000;
+    const BALANCE_RETRY_INTERVAL = 60000;
+    const BALANCE_MAX_RETRIES = 10;
 
     let userBalanceFetching = false;
     let balanceRetryCount = 0;
@@ -747,31 +791,43 @@
     }
 
     function getNewApiUserId() {
-        return (window.aiConfig && window.aiConfig.newApiUserId) || localStorage.getItem('sys_new_api_user_id') || localStorage.getItem('ai_new_api_user_id') || '';
+        return window.aiConfig?.newApiUserId || '';
     }
 
     function getNewApiSystemToken() {
-        return (window.aiConfig && window.aiConfig.newApiSystemToken) || localStorage.getItem('sys_new_api_system_token') || localStorage.getItem('ai_new_api_system_token') || '';
+        return window.aiConfig?.newApiSystemToken || '';
     }
 
-    function promptSetNewApiConfig() {
+    async function promptSetNewApiConfig() {
+        if (!syncConfiguration()) return;
+        const revision = configRevision;
+        const service = serviceTarget(aiConfig.baseUrl, aiConfig.apiType);
         const currentId = getNewApiUserId();
         const currentToken = getNewApiSystemToken();
 
         const inputId = window.prompt('【步骤 1/2】请输入平台用户ID（在个人中心查看，对应 New-API-User）：', currentId);
-        if (inputId === null) return;
+        if (inputId === null || !await configurationUnchangedAfterDialog(revision)) return;
         const nextId = inputId.trim();
 
         const inputToken = window.prompt('【步骤 2/2】请输入系统令牌（在个人中心「系统令牌」页面生成，对应 Authorization Bearer Token）：', currentToken);
-        if (inputToken === null) return;
+        if (inputToken === null || !await configurationUnchangedAfterDialog(revision)) return;
+        if (service !== serviceTarget(aiConfig.baseUrl, aiConfig.apiType) ||
+            currentId !== getNewApiUserId() || currentToken !== getNewApiSystemToken()) return;
         const nextToken = inputToken.trim();
+        try {
+            writeConfigurationKeys(new Map([
+                ['sys_new_api_user_id', nextId],
+                ['sys_new_api_system_token', nextToken]
+            ]));
+        } catch (error) {
+            window.showToast?.(error.message);
+            return;
+        }
 
         if (window.aiConfig) {
             window.aiConfig.newApiUserId = nextId;
             window.aiConfig.newApiSystemToken = nextToken;
         }
-        localStorage.setItem('sys_new_api_user_id', nextId);
-        localStorage.setItem('sys_new_api_system_token', nextToken);
 
         const idInput = byId('cfg-new-api-user-id');
         if (idInput) idInput.value = nextId;
@@ -802,6 +858,7 @@
     }
 
     async function fetchUserBalance(showToastNotice = false) {
+        if (!syncConfiguration()) return;
         if (showToastNotice) {
             balanceRetryCount = 0;
             clearBalanceScheduleTimer();
@@ -901,7 +958,7 @@
             const tooltip = `用户ID: ${userId} | 余额: ${balanceStr} | 刷新时间: ${nowTime} (点击刷新，双击修改配置)`;
             updateBalanceUI(balanceStr, tooltip);
 
-            // 查询成功，清空重试计数并安排常规 1 小时轮询
+
             balanceRetryCount = 0;
             scheduleNextBalanceFetch(BALANCE_NORMAL_INTERVAL);
 
@@ -916,7 +973,7 @@
                 userMsg = '网络或跨域(CORS)请求被阻断';
             }
 
-            // 失败重试策略：10分钟内重试10次（每60秒1次），全部失败后按常规1小时轮询重试
+
             if (balanceRetryCount < BALANCE_MAX_RETRIES) {
                 balanceRetryCount++;
                 const retryTip = `查询用户余额出错: ${userMsg} (将在 1 分钟后自动重试 [第 ${balanceRetryCount}/${BALANCE_MAX_RETRIES} 次]，点击可立即重试)`;
@@ -1156,12 +1213,12 @@
                     const ok = typeof window.showCustomConfirm === 'function'
                         ? await window.showCustomConfirm('确定要清零今日生图数量与今日花费吗？（历史累计将保留）', '清零今日统计')
                         : window.confirm('确定要清零今日生图数量与今日花费吗？');
-                    if (ok) resetGenStats('today');
+                    if (ok && await resetGenStats('today') === false) window.showToast?.('统计清零失败，已保留原记录', 'warning');
                 } else if (action === 'reset-all') {
                     const ok = typeof window.showCustomConfirm === 'function'
                         ? await window.showCustomConfirm('确定要重置今日与历史累计的全部生图统计吗？此操作不可撤销。', '重置全部统计')
                         : window.confirm('确定要重置今日与历史累计的全部生图统计吗？');
-                    if (ok) resetGenStats('all');
+                    if (ok && await resetGenStats('all') === false) window.showToast?.('统计重置失败，已保留原记录', 'warning');
                 }
             });
         }
@@ -1181,7 +1238,6 @@
             }
         });
 
-        patchStatusHooks();
         refreshCanvasStatusBarDOM();
         startStatusTimer();
 
@@ -1200,7 +1256,7 @@
         document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('canvas-visibility-change', handleVisibility);
 
-        // 首次加载查询余额（内部自动按成功/失败调度下一次常规轮询或错误重试）
+
         fetchUserBalance(false);
 
         window.addEventListener('canvas-storage-updated', (e) => {
@@ -1209,7 +1265,7 @@
             }
         });
 
-        // 首次加载异步查询存储大小
+
         setTimeout(() => {
             if (typeof window.calculateCanvasStorageMetrics === 'function') {
                 window.calculateCanvasStorageMetrics().then(m => {

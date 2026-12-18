@@ -9,44 +9,116 @@ let statusZoomLastText = '';
 let wheelZoomMaintenanceTimer = null;
 let wheelZoomMaintenanceIdleId = null;
 let wheelZoomMaintenanceIdleIsFallback = false;
-let canvasBackgroundTransform = null;
 let lastRasterizedZoom = 1;
 let lodReRasterizePending = false;
 let lodReRasterizeRaf = null;
 let lastLodStepAt = 0;
 let cachedCanvasGridBgEl = null;
+let renderCanvasGrid = null;
 
 function scheduleRenderEdges(tempEdgeEnd = null) {
     if (typeof scheduleRenderEdgesThrottled === 'function') scheduleRenderEdgesThrottled(tempEdgeEnd);
     else renderEdges(tempEdgeEnd);
 }
 
-function getCanvasGridRepeatPeriod() {
-    const theme = document.documentElement.getAttribute('data-canvas-theme');
-    if (theme === 'coldgrid') return 80;
-    if (theme === 'comic') return 90;
-    return 160;
+
+function createCanvasGridLayer(svg, id) {
+    function append(parent, tag, attrs) {
+        const el = document.createElementNS(svg.namespaceURI, tag);
+        for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+        parent.appendChild(el);
+        return el;
+    }
+    const pattern = append(svg, 'pattern', { id, patternUnits: 'userSpaceOnUse' });
+    const dots = append(pattern, 'circle', { r: 1.15, fill: 'var(--canvas-grid-dot)' });
+    const minor = append(pattern, 'path', { stroke: 'var(--grid-minor)' });
+    const major = append(pattern, 'path', { stroke: 'var(--grid-major)', 'stroke-width': 'var(--grid-major-width, 1)' });
+    const rect = append(svg, 'rect', { width: '100%', height: '100%', fill: `url(#${id})` });
+    return (step, lines, opacity) => {
+        rect.setAttribute('opacity', opacity);
+        if (!opacity) return;
+        const period = lines ? step * 5 : step;
+
+        const half = step / 2;
+        pattern.setAttribute('width', period);
+        pattern.setAttribute('height', period);
+        pattern.setAttribute('x', -half);
+        pattern.setAttribute('y', -half);
+        dots.style.display = lines ? 'none' : '';
+        if (lines) {
+            const cross = p => `M${p} 0V${period}M0 ${p}H${period}`;
+            minor.setAttribute('d', [1, 2, 3, 4].map(i => cross(half + i * step)).join(''));
+            major.setAttribute('d', cross(half));
+        } else {
+            minor.removeAttribute('d');
+            major.removeAttribute('d');
+            dots.setAttribute('cx', half);
+            dots.setAttribute('cy', half);
+        }
+    };
 }
 
-function updateCanvasBackgroundPosition() {
-    if (!container) return;
-    if (!cachedCanvasGridBgEl || !cachedCanvasGridBgEl.isConnected) {
-        cachedCanvasGridBgEl = document.getElementById('canvas-grid-bg');
-    }
-    const bgEl = cachedCanvasGridBgEl;
-    if (!bgEl) return;
-    const isFixed = !window.appSettings || window.appSettings.fixedCanvasBackground !== false;
-    const x = isFixed ? 0 : state.panX;
-    const y = isFixed ? 0 : state.panY;
-    const period = isFixed ? 160 : getCanvasGridRepeatPeriod();
-    const modX = isFixed ? 0 : ((x % period) + period) % period;
-    const modY = isFixed ? 0 : ((y % period) + period) % period;
-    const nextTransform = `translate3d(${modX}px, ${modY}px, 0px)`;
-    if (canvasBackgroundTransform !== nextTransform) {
-        bgEl.style.transform = nextTransform;
-        canvasBackgroundTransform = nextTransform;
-    }
+function createCanvasGrid(bg) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    const fine = createCanvasGridLayer(svg, 'canvas-grid-fine');
+    const coarse = createCanvasGridLayer(svg, 'canvas-grid-coarse');
+    bg.appendChild(svg);
+    let lastTheme, lastZoom, base, period, transform;
+    return (x, y, zoom) => {
+        const fixed = window.appSettings?.fixedCanvasBackground !== false;
+        const theme = document.documentElement.dataset.canvasTheme || 'kaguya';
+        if (fixed) {
+            if (lastZoom !== 0) {
+                bg.classList.remove('is-adaptive');
+                bg.style.transform = '';
+                transform = '';
+                lastZoom = 0;
+            }
+            return;
+        }
+        if (zoom !== lastZoom || theme !== lastTheme) {
+            const lines = theme === 'coldgrid' || theme === 'comic';
+            if (theme !== lastTheme) {
+
+                base = parseFloat(getComputedStyle(bg).getPropertyValue('--canvas-grid-size'));
+                lastTheme = theme;
+            }
+
+            let scale = zoom / 4;
+            while (scale < 0.5) scale *= 2;
+            const step = base * scale;
+
+            const ratio = Math.min(1, Math.max(0, (scale - 0.625) / 0.125));
+            const weight = ratio * ratio * (3 - 2 * ratio);
+            fine(step, lines, weight);
+            coarse(step * 2, lines, 1 - weight);
+            period = step * (lines ? 5 : 1) * 2;
+            if (!lastZoom) bg.classList.add('is-adaptive');
+            lastZoom = zoom;
+        }
+
+        const offset = value => (value % period - period) % period;
+        const next = `translate3d(${offset(x)}px, ${offset(y)}px, 0px)`;
+        if (transform !== next) {
+            bg.style.transform = next;
+            transform = next;
+        }
+    };
 }
+
+function updateCanvasBackgroundPosition(view) {
+    if (!viewport) return;
+    if (!cachedCanvasGridBgEl?.isConnected) {
+        cachedCanvasGridBgEl = document.getElementById('canvas-grid-bg');
+        if (!cachedCanvasGridBgEl) return;
+        renderCanvasGrid = createCanvasGrid(cachedCanvasGridBgEl);
+    }
+    const { tx, ty, zoom } = view?.zoom > 0 ? view : canvasViewTransform(viewport.classList.contains('is-zooming'));
+    renderCanvasGrid(tx, ty, zoom);
+}
+
+window.addEventListener('canvas-theme-change', () => updateCanvasBackgroundPosition());
 
 let activeZoomScaleNodeElements = new Set();
 
@@ -81,12 +153,19 @@ function clearSelectedNodesZoomScale() {
     activeZoomScaleNodeElements.clear();
 }
 
-function applyViewportTransform(options = {}) {
+function canvasViewTransform(isZooming) {
     const zoom = Math.max(Number(state.zoom) || 1, 0.0001);
-    if (viewport.style.zoom) viewport.style.zoom = '';
     const dpr = Math.max(Number(window.devicePixelRatio) || 1, 1);
-    const tx = options.isZooming ? state.panX : Math.round(state.panX * dpr) / dpr;
-    const ty = options.isZooming ? state.panY : Math.round(state.panY * dpr) / dpr;
+    const tx = isZooming ? state.panX : Math.round(state.panX * dpr) / dpr;
+    const ty = isZooming ? state.panY : Math.round(state.panY * dpr) / dpr;
+    return { zoom, tx, ty };
+}
+
+function applyViewportTransform(options = {}) {
+    if (viewport.style.zoom) viewport.style.zoom = '';
+    const view = canvasViewTransform(options.isZooming);
+    const { zoom, tx, ty } = view;
+    updateCanvasBackgroundPosition(view);
     viewport.style.transform = `translate3d(${tx}px, ${ty}px, 0px) scale(${zoom})`;
     if (!options.isZooming) {
         syncSelectedNodesZoomScale(zoom);
@@ -104,7 +183,6 @@ function renderViewport(options = {}) {
         viewport.style.willChange = 'auto';
     }
     applyViewportTransform(options);
-    updateCanvasBackgroundPosition();
     viewport.classList.remove('zoom-blocks');
     if (!statusZoomEl || !statusZoomEl.isConnected) {
         statusZoomEl = document.getElementById('status-zoom');
@@ -130,8 +208,8 @@ function isScrollableWheelTarget(target) {
     if (target === container || target === viewport || target === edgesLayer) return false;
     let el = target && target.nodeType === Node.ELEMENT_NODE ? target : target?.parentElement;
     while (el && el !== container) {
-        // 先用便宜的尺寸判断筛掉绝大多数不可能滚动的层级，
-        // 只对确实存在溢出内容的元素调用 getComputedStyle，避免滚轮事件里逐层做样式计算
+
+
         const mayScrollY = el.scrollHeight > el.clientHeight + 1;
         const mayScrollX = el.scrollWidth > el.clientWidth + 1;
         if (mayScrollY || mayScrollX) {
@@ -241,9 +319,12 @@ function updateSelectionStatus() {
     const el = document.getElementById('status-selected');
     if (el) el.textContent = state.selectedNodes.size;
 }
-function refreshNodeSelectionClasses() {
+function refreshNodeSelectionClasses(changedIds) {
     const zoom = Math.max(Number(state.zoom) || 1, 0.0001);
-    document.querySelectorAll('.node').forEach(nodeEl => {
+    const elements = changedIds
+        ? changedIds.map(id => document.getElementById(id)).filter(el => el?.classList.contains('node'))
+        : document.querySelectorAll('.node');
+    elements.forEach(nodeEl => {
         const isSelected = state.selectedNodes.has(nodeEl.id);
         nodeEl.classList.toggle('selected', isSelected);
         if (isSelected) {
@@ -268,9 +349,14 @@ function sameSelectionSet(nextSelection) {
 }
 function replaceSelectedNodes(nextSelection) {
     if (sameSelectionSet(nextSelection)) return false;
-    state.selectedNodes.clear();
-    nextSelection.forEach(id => state.selectedNodes.add(id));
-    refreshNodeSelectionClasses();
+    const previous = state.selectedNodes;
+    const changed = [];
+    for (const id of previous) if (!nextSelection.has(id)) changed.push(id);
+    for (const id of nextSelection) if (!previous.has(id)) changed.push(id);
+
+    restoreNodeSelection(nextSelection);
+    notifyNodeSelectionChange();
+    refreshNodeSelectionClasses(changed);
     updateAlignPanelVisibility();
     return true;
 }
@@ -577,7 +663,7 @@ function applyUniformResizeGroup(dx, dy, dir) {
     const triggerNode = state.nodes.find(n => n.id === state.interaction.resizeNodeId);
     const isGroupResize = triggerNode && triggerNode.type === 'group';
 
-    // 1. 如果是单方向拉伸 (e 或 s)：不管是多选还是组，都是自由比例的统一加宽/统一加高！
+
     if (dir === 'e' || dir === 's') {
         if (isGroupResize) {
             const groupNode = triggerNode;
@@ -640,8 +726,8 @@ function applyUniformResizeGroup(dx, dy, dir) {
         return false;
     }
 
-    // 2. 如果是 se 方向（拉右下角）：打组或者多选节点是要【锁死比例】！
-    // 我们直接使用等比缩放计算：
+
+
     const minSize = getResizeGroupMinSize(items, bounds);
     const draft = buildResizeDraftFromDelta(dir, bounds.x, bounds.y, bounds.w, bounds.h, dx, dy, minSize);
     const ratio = bounds.w / Math.max(bounds.h, 1);
@@ -786,10 +872,10 @@ function prepareDraggedNodeItems() {
     if (typeof window.stopActiveAlignAnimation === 'function') window.stopActiveAlignAnimation();
     commitDraggedNodeTransforms();
     state.interaction.dragNodeStartPositions.clear();
-    // 新一轮拖拽开始，清空上一次的对齐吸附候选缓存
+
     state.interaction.dragSnapCandidates = null;
     
-    // 收集所有要移动的节点（包含选中节点及其组内子节点）
+
     const targets = new Set(state.selectedNodes);
     const nodesById = new Map(state.nodes.map(x => [x.id, x]));
     state.selectedNodes.forEach(id => {
@@ -817,6 +903,7 @@ function hidePromptRefTooltip() {
     }
     hideThumbnailLargePreview();
 }
+CanvasBus.on(CanvasEvents.CANVAS_TAB_SWITCHED, hidePromptRefTooltip);
 function movePromptRefTooltip(clientX, clientY) {
     if (!promptRefTooltip || !promptRefTooltip.classList.contains('show')) return;
     const offset = 18;
@@ -829,16 +916,33 @@ function movePromptRefTooltip(clientX, clientY) {
     promptRefTooltip.style.left = `${left}px`;
     promptRefTooltip.style.top = `${top}px`;
 }
-function showPromptRefTooltip(refUrl, clientX, clientY) {
+function setReferencePreviewImage(container, url, thumb, alt) {
+    const img = document.createElement('img');
+    img.draggable = false;
+    img.alt = alt;
+    img.onerror = () => {
+
+        if (img.parentElement !== container) return;
+        if (thumb && thumb !== url) {
+            img.src = thumb;
+            thumb = '';
+            return;
+        }
+        container.classList.remove('show');
+        img.remove();
+    };
+    container.replaceChildren(img);
+    img.src = url;
+    container.classList.add('show');
+}
+function showPromptRefTooltip(refUrl, clientX, clientY, thumb = '') {
     if (!promptRefTooltip || !refUrl) return;
-    promptRefTooltip.innerHTML = `<img src="${escapeHtml(refUrl)}" draggable="false" alt="引用预览">`;
-    promptRefTooltip.classList.add('show');
+    setReferencePreviewImage(promptRefTooltip, refUrl, thumb, '引用预览');
     movePromptRefTooltip(clientX, clientY);
 }
-function showThumbnailLargePreview(refUrl, clientX, clientY) {
+function showThumbnailLargePreview(refUrl, clientX, clientY, thumb = '') {
     if (!thumbnailLargePreview || !refUrl) return;
-    thumbnailLargePreview.innerHTML = `<img src="${escapeHtml(refUrl)}" draggable="false" alt="大图预览">`;
-    thumbnailLargePreview.classList.add('show');
+    setReferencePreviewImage(thumbnailLargePreview, refUrl, thumb, '大图预览');
     moveThumbnailLargePreview(clientX, clientY);
 }
 function moveThumbnailLargePreview(clientX, clientY) {
@@ -897,9 +1001,9 @@ function computeDragSnap(dx, dy) {
     const dragPointsX = [{ value: dragBounds.x }, { value: dragBounds.cx }, { value: dragBounds.right }];
     const dragPointsY = [{ value: dragBounds.y }, { value: dragBounds.cy }, { value: dragBounds.bottom }];
 
-    // 未选中节点的包围盒在整段拖拽期间不变，仅在拖拽开始时测量一次并缓存。
-    // 否则每帧 mousemove 都会对全部节点调用 getNodeBounds（内含 find 与可能的 offsetWidth 读取），
-    // 在节点较多时造成持续的强制同步布局
+
+
+
     if (!Array.isArray(state.interaction.dragSnapCandidates)) {
         state.interaction.dragSnapCandidates = state.nodes
             .filter(otherNode => !selectedIds.has(otherNode.id))
@@ -958,7 +1062,7 @@ function computeDragSnap(dx, dy) {
 
 
 
-// === 画布基础交互逻辑 ===
+
 function showMenu(screenX, screenY, worldX, worldY, edgeStartId = null, edgeStartPort = null, wasShiftDown = false) {
     state.menu.visible = true; state.menu.worldX = worldX; state.menu.worldY = worldY;
     state.menu.pendingEdgeStartId = edgeStartId; state.menu.pendingEdgeStartPort = edgeStartPort; state.menu.wasShiftDown = wasShiftDown; 
@@ -994,7 +1098,8 @@ contextMenu.addEventListener('click', (e) => {
 
     if (item.dataset.action === 'add-node') {
         const type = item.dataset.type || 'default';
-        const newNodeId = createNode({ x: state.menu.worldX - 100, y: state.menu.worldY - 24, title: item.dataset.title, type: type, content: item.dataset.content || '', fromMenu: true });
+        const historyGroup = type === 'parallel' ? {} : undefined;
+        const newNodeId = createNode({ x: state.menu.worldX - 100, y: state.menu.worldY - 24, title: item.dataset.title, type: type, content: item.dataset.content || '', fromMenu: true, historyGroup });
         const pendingSourceId = state.menu.pendingEdgeStartId;
         const pendingSourcePort = state.menu.pendingEdgeStartPort || 'output';
         if (pendingSourceId && newNodeId && pendingSourceId !== newNodeId) {
@@ -1008,12 +1113,13 @@ contextMenu.addEventListener('click', (e) => {
             }
         }
         
-        // 并行模块自动接续画图模块
+
         const isFromLeftDrag = pendingSourceId && pendingSourcePort === 'input';
         if (type === 'parallel' && window.appSettings.parallelNodeAutoChain !== false && !isFromLeftDrag) {
+            const owner = window.canvasTabs.getActiveTab();
+            const parallelNode = state.nodes.find(n => n.id === newNodeId);
             setTimeout(() => {
-                const parallelNode = state.nodes.find(n => n.id === newNodeId);
-                if (parallelNode) {
+                if (parallelNode && window.canvasTabs.getActiveTab() === owner && state.nodes.includes(parallelNode)) {
                     const getAutoChainNodeRect = (node, fallbackW, fallbackH) => {
                         const el = node?.id ? document.getElementById(node.id) : null;
                         const w = (el && el.offsetWidth > 0) ? el.offsetWidth : (Number(node?.width) || fallbackW);
@@ -1041,12 +1147,12 @@ contextMenu.addEventListener('click', (e) => {
                     let bestCandidate = null;
                     let bestScore = Infinity;
 
-                    // 寻找周围近距离范围内、且输入端为空闲的绘图节点
+
                     for (const n of state.nodes) {
                         if (n.type !== 'ai') continue;
                         if (pendingSourceId && n.id === pendingSourceId) continue;
 
-                        // 排除已经有输入端连线的绘图节点（仅检查输入端，允许已有输出端如预览节点）
+
                         const hasInputEdge = state.edges.some(
                             e => e.target === n.id && (!e.targetPort || e.targetPort === 'input')
                         );
@@ -1057,7 +1163,7 @@ contextMenu.addEventListener('click', (e) => {
                         if (alreadyLinked) continue;
 
                         const aiRect = getAutoChainNodeRect(n, 560, 570);
-                        // 排除明显位于并行节点左侧上游的绘图节点（允许正上方/正下方居中对齐时的轻微偏左）
+
                         if (aiRect.right < pRect.left - 220) continue;
 
                         const gapX = Math.max(0, pRect.left - aiRect.right, aiRect.left - pRect.right);
@@ -1091,13 +1197,8 @@ contextMenu.addEventListener('click', (e) => {
                         });
                     }
 
-                    state.edges.push({ source: newNodeId, target: targetAiNodeId, sourcePort: 'output', targetPort: 'input' });
-                    if (bestCandidate && typeof syncNodeOrderedReferenceImages === 'function') {
-                        syncNodeOrderedReferenceImages(bestCandidate, { includeParallelInputs: true });
-                    }
-                    renderNodes();
-                    renderEdges();
-                    recordHistory();
+                    if (!connectCanvasEdges([{ source: newNodeId, target: targetAiNodeId, sourcePort: 'output', targetPort: 'input' }])) return;
+                    commitCanvasEdit({ historyGroup }, { edges: true });
                 }
             }, 50);
         }
@@ -1105,83 +1206,29 @@ contextMenu.addEventListener('click', (e) => {
     }
 });
 
-function removeEdgeAndRecord(edgeRef, options = {}) {
-    if (!edgeRef) return false;
-    const before = state.edges.length;
-    const removedEdges = state.edges.filter(edge => edge.source === edgeRef.source && edge.target === edgeRef.target);
-    state.edges = state.edges.filter(edge => !(edge.source === edgeRef.source && edge.target === edgeRef.target));
-    if (state.edges.length === before) return false;
-    if (typeof clearCanvasEdgeHoverIfMatches === 'function') clearCanvasEdgeHoverIfMatches(edgeRef);
-    refreshReferenceNodesAfterEdgesChanged(removedEdges, options);
-    if (!options.skipRender) renderEdges();
-    if (options.recordHistory !== false) recordHistory();
+function disconnectAndRecord(matches, options) {
+    const { removed, referencesChanged } = detachCanvasEdges(matches);
+    if (!removed.length) return false;
+    for (const edge of removed) window.clearCanvasEdgeHoverIfMatches?.(edge);
+    commitCanvasEdit({}, {
+        record: options.recordHistory !== false,
+        nodes: referencesChanged && !options.skipRender, edges: !options.skipRender
+    });
     return true;
 }
 
-function refreshReferenceNodesAfterEdgesChanged(removedEdges = [], options = {}) {
-    const changedIds = new Set();
-    removedEdges.forEach(edge => {
-        const targetNode = state.nodes.find(node => node.id === edge.target);
-        if (!targetNode) return;
-
-        if (targetNode.type === 'ai' || targetNode.type === 'chat') {
-            if (typeof syncNodeOrderedReferenceImages === 'function') {
-                syncNodeOrderedReferenceImages(targetNode, { includeParallelInputs: targetNode.type === 'ai' });
-            } else {
-                targetNode.orderedRefImages = null;
-            }
-            markNodeDirty(targetNode.id);
-            changedIds.add(targetNode.id);
-        } else if (targetNode.type === 'parallel') {
-            markNodeDirty(targetNode.id);
-            changedIds.add(targetNode.id);
-            const downstreamEdges = state.edges.filter(e => e.source === targetNode.id);
-            downstreamEdges.forEach(dEdge => {
-                const downstreamNode = state.nodes.find(node => node.id === dEdge.target);
-                if (downstreamNode && (downstreamNode.type === 'ai' || downstreamNode.type === 'chat')) {
-                    if (typeof syncNodeOrderedReferenceImages === 'function') {
-                        syncNodeOrderedReferenceImages(downstreamNode, { includeParallelInputs: downstreamNode.type === 'ai' });
-                    } else {
-                        downstreamNode.orderedRefImages = null;
-                    }
-                    markNodeDirty(downstreamNode.id);
-                    changedIds.add(downstreamNode.id);
-                }
-            });
-        }
-    });
-    if (changedIds.size > 0 && !options.skipRender) {
-        renderNodes();
-    }
+function removeEdgeAndRecord(edgeRef, options = {}) {
+    if (!edgeRef) return false;
+    return disconnectAndRecord(edge => edge.source === edgeRef.source && edge.target === edgeRef.target, options);
 }
 
 function clearNodePortEdgesAndRecord(nodeId, portType, options = {}) {
     if (!nodeId || !portType) return false;
     const normalizedPortType = portType === 'output' ? 'output' : 'input';
-    const removedEdges = state.edges.filter(edge => {
-        if (normalizedPortType === 'input') {
-            return edge.target === nodeId && (edge.targetPort || 'input') === 'input';
-        }
-        return edge.source === nodeId && (edge.sourcePort || 'output') === 'output';
-    });
-    if (removedEdges.length === 0) return false;
-
-    const removedKeys = new Set(removedEdges.map(edge => typeof getCanvasEdgeKey === 'function'
-        ? getCanvasEdgeKey(edge)
-        : `${edge.source || ''}::${edge.target || ''}`));
-    state.edges = state.edges.filter(edge => {
-        const edgeKey = typeof getCanvasEdgeKey === 'function'
-            ? getCanvasEdgeKey(edge)
-            : `${edge.source || ''}::${edge.target || ''}`;
-        return !removedKeys.has(edgeKey);
-    });
-
-    removedEdges.forEach(edge => {
-        if (typeof clearCanvasEdgeHoverIfMatches === 'function') clearCanvasEdgeHoverIfMatches(edge);
-    });
-    refreshReferenceNodesAfterEdgesChanged(removedEdges, options);
-    if (!options.skipRender) renderEdges();
-    if (options.recordHistory !== false) recordHistory();
+    const changed = disconnectAndRecord(edge => normalizedPortType === 'input'
+        ? edge.target === nodeId && (edge.targetPort || 'input') === 'input'
+        : edge.source === nodeId && (edge.sourcePort || 'output') === 'output', options);
+    if (!changed) return false;
     if (typeof showToast === 'function') {
         showToast(normalizedPortType === 'input' ? '已清空该输入点的连接线' : '已清空该输出点的连接线');
     }
@@ -1220,7 +1267,7 @@ container.addEventListener('mousedown', (e) => {
     if (!window.appSettings || !window.appSettings.photoshopControls || !state.keys.space) return;
     if (e.target.closest('#context-menu') || e.target.closest('#img-context-menu') || e.target.closest('#align-panel')) return;
 
-    // 如果鼠标点击的目标就在可编辑文本输入框内，用户正在定位光标或编辑文本，绝不拦截为空格平移，绝不强行失焦
+
     const isTargetEditable = !!(
         e.target.isContentEditable ||
         e.target.tagName === 'INPUT' ||
@@ -1235,7 +1282,7 @@ container.addEventListener('mousedown', (e) => {
     hideImgMenu();
     alignPanel.style.display = 'none';
 
-    // 如果当前焦点在输入框（如提示词区域），进入空格平移时使其失焦以防连续输入空格，并安全撤销刚按下的空格
+
     const activeEl = document.activeElement;
     const isInputActive = activeEl && (
         activeEl.isContentEditable ||
@@ -1396,7 +1443,7 @@ function processCanvasPointerMove(e, options = {}) {
                 state.interaction.shouldCloneOnDrag = false;
                 commitDraggedNodeTransforms();
                 const originalSelectedIds = Array.from(state.selectedNodes);
-                // 收集包含选中节点以及所有组内子节点的克隆 ID 列表
+
                 const idsToClone = new Set(originalSelectedIds);
                 originalSelectedIds.forEach(id => {
                     const node = state.nodes.find(n => n.id === id);
@@ -1417,7 +1464,7 @@ function processCanvasPointerMove(e, options = {}) {
                         n.isTemporaryClone = true;
                     });
                     
-                    // 1. 将原节点位置（包含组及子节点）重置到拖拽前起始位置并更新其 DOM
+
                     idsToCloneArr.forEach(id => {
                         const node = state.nodes.find(n => n.id === id);
                         const startPos = state.interaction.dragNodeStartPositions.get(id);
@@ -1434,19 +1481,11 @@ function processCanvasPointerMove(e, options = {}) {
                         }
                     });
 
-                    // 2. 将克隆出来的节点/边加进全局 state
-                    state.nodes.push(...newNodes);
-                    state.edges.push(...newEdges);
 
-                    // 3. 将选中目标切换为克隆出来的对应节点
-                    state.selectedNodes.clear();
-                    originalSelectedIds.forEach(origId => {
-                        if (idMapping && idMapping[origId]) {
-                            state.selectedNodes.add(idMapping[origId]);
-                        }
-                    });
+                    const selection = Array.from(originalSelectedIds, id => idMapping?.[id]).filter(Boolean);
+                    insertCanvasGraph(newNodes, newEdges, { selection });
 
-                    // 4. 重建 dragNodeStartPositions 状态映射，更新为克隆后的新节点 ID
+
                     const newDragStartPositions = new Map();
                     idsToCloneArr.forEach(origId => {
                         const origNode = state.nodes.find(n => n.id === origId);
@@ -1460,7 +1499,7 @@ function processCanvasPointerMove(e, options = {}) {
                     });
                     state.interaction.dragNodeStartPositions = newDragStartPositions;
 
-                    // 5. 标记新节点脏并重新进行节点与边渲染，随后重建拖拽节点缓存指向克隆体
+
                     if (typeof markNodesDirtyByIds === 'function') {
                         markNodesDirtyByIds(newNodes.map(n => n.id));
                     }
@@ -1502,7 +1541,7 @@ function processCanvasPointerMove(e, options = {}) {
             }
             if (item.el) {
                 if (useGpuTransform) {
-                    // 拖拽期纯 GPU Compositor 位移：零 Layout 变更、零兄弟超椭圆重绘
+
                     item.el.style.transform = transformStr;
                 } else {
                     item.el.style.left = node.x + 'px';
@@ -1540,6 +1579,17 @@ function processCanvasPointerMove(e, options = {}) {
         });
         replaceSelectedNodes(nextSelection);
     }
+}
+
+function finalizeDraggedCopies() {
+    const ids = [];
+    for (const node of state.nodes) {
+        if (!node?.isTemporaryClone) continue;
+        delete node.isTemporaryClone;
+        ids.push(node.id);
+    }
+    if (ids.length) markCanvasDependenciesDirty(ids);
+    return ids.length > 0;
 }
 
 function resetCanvasInteractionState(options = {}) {
@@ -1580,21 +1630,8 @@ function resetCanvasInteractionState(options = {}) {
     state.interaction.resizeGroupItems = [];
     state.interaction.resizeGroupBounds = null;
     state.interaction.selectionBaseNodes = null;
-    // 清理异常中断（如 Alt+拖拽途中切窗失焦）残留的临时克隆占位标记
-    if (Array.isArray(state.nodes)) {
-        let finalizedClone = false;
-        state.nodes.forEach(n => {
-            if (n && n.isTemporaryClone) {
-                delete n.isTemporaryClone;
-                if (typeof markNodeDirty === 'function') markNodeDirty(n.id);
-                finalizedClone = true;
-            }
-        });
-        if (finalizedClone) {
-            if (typeof renderNodes === 'function') renderNodes();
-            if (typeof recordHistory === 'function') recordHistory();
-        }
-    }
+
+    if (Array.isArray(state.nodes) && finalizeDraggedCopies()) commitCanvasEdit();
     clearSnapGuides();
     if (typeof cancelScheduledRenderEdges === 'function') cancelScheduledRenderEdges();
     const isLightboxActive = (window.elLightbox && window.elLightbox.classList.contains('show'))
@@ -1661,79 +1698,42 @@ function handleCanvasPointerUp(e) {
             }
 
             let addedEdge = false;
-            let resolvedSourceId = sourceId;
-            let resolvedSourcePort = sourcePort;
-            let resolvedTargetId = targetId;
-            let resolvedTargetPort = targetPort;
             const isReverseDrag = sourcePort === 'input' && targetPort === 'output';
             const isSameDirectionPorts = (sourcePort === 'input' && targetPort === 'input')
                 || (sourcePort === 'output' && targetPort === 'output');
-
-            if (isReverseDrag) {
-                resolvedSourceId = targetId;
-                resolvedSourcePort = 'output';
-                resolvedTargetId = sourceId;
-                resolvedTargetPort = 'input';
-            }
-
-            if (targetId && sourceId && targetId !== sourceId && !isSameDirectionPorts) {
-                if (state.keys.shift && state.selectedNodes && state.selectedNodes.has(sourceId)) {
-                    state.selectedNodes.forEach(id => {
-                        const edgeSource = isReverseDrag ? targetId : id;
-                        const edgeTarget = isReverseDrag ? id : targetId;
-                        if (edgeSource !== edgeTarget && !state.edges.find(edge => edge.source === edgeSource && edge.target === edgeTarget)) {
-                            state.edges.push({ source: edgeSource, target: edgeTarget, sourcePort: resolvedSourcePort, targetPort: resolvedTargetPort });
-                            addedEdge = true;
-                        }
-                    });
-                } else {
-                    if (!state.edges.find(edge => edge.source === resolvedSourceId && edge.target === resolvedTargetId)) {
-                        state.edges.push({ source: resolvedSourceId, target: resolvedTargetId, sourcePort: resolvedSourcePort, targetPort: resolvedTargetPort });
-                        addedEdge = true;
-                    }
-                }
+            if (targetId && sourceId && targetId !== sourceId && !isSameDirectionPorts && state.nodes.some(n => n.id === sourceId)) {
+                const sources = state.keys.shift && state.selectedNodes.has(sourceId) ? state.selectedNodes : [sourceId];
+                addedEdge = connectCanvasEdges(Array.from(sources, id => ({
+                    source: isReverseDrag ? targetId : id,
+                    target: isReverseDrag ? id : targetId,
+                    sourcePort: isReverseDrag ? 'output' : sourcePort,
+                    targetPort: isReverseDrag ? 'input' : targetPort
+                })));
             } else if (!targetId && e.isTrusted !== false && typeof e.clientX === 'number') {
                 const wc = screenToWorld(e.clientX, e.clientY);
                 showMenu(e.clientX, e.clientY, wc.x, wc.y, sourceId, sourcePort, !!state.keys.shift);
             }
-            if (addedEdge && resolvedTargetId) {
-                markNodeDirty(resolvedTargetId);
-                if (resolvedSourceId) markNodeDirty(resolvedSourceId);
-            }
-            renderNodes();
+
             if (typeof cancelScheduledRenderEdges === 'function') cancelScheduledRenderEdges();
-            renderEdges();
-            updateAlignPanelVisibility();
-            if (addedEdge) recordHistory();
+            commitCanvasEdit({}, { record: !!addedEdge, edges: true, align: true });
         }
         if (state.interaction.mode === 'dragging_node') {
             commitDraggedNodeTransforms();
-            let hasTempClone = false;
-            state.nodes.forEach(n => {
-                if (n.isTemporaryClone) {
-                    delete n.isTemporaryClone;
-                    if (typeof markNodeDirty === 'function') {
-                        markNodeDirty(n.id);
-                    }
-                    hasTempClone = true;
-                }
-            });
-            if (hasTempClone) {
-                if (typeof renderNodes === 'function') renderNodes();
-                if (typeof renderEdges === 'function') renderEdges();
+            const hasTempClone = finalizeDraggedCopies();
+            if (state.interaction.moved || hasTempClone) {
+                commitCanvasEdit({}, { record: !!state.interaction.moved, nodes: hasTempClone, edges: hasTempClone });
             }
             if (state.interaction.moved) {
                 window.updateNavigator?.();
-                recordHistory();
                 shouldRenderEdgesOnReset = true;
             }
         }
         if (state.interaction.mode === 'resizing' && state.interaction.moved) {
+            commitCanvasEdit({}, { nodes: false });
             window.clearEdgePortSizeCache?.();
             window.scheduleNodeAutoSize?.(state.interaction.resizeNodeId);
             (state.interaction.resizeGroupItems || []).forEach(item => window.scheduleNodeAutoSize?.(item.id));
             window.updateNavigator?.();
-            recordHistory();
             shouldRenderEdgesOnReset = true;
         }
         if (state.interaction.mode === 'selecting') {
@@ -1745,8 +1745,8 @@ function handleCanvasPointerUp(e) {
     }
 }
 
-// 连线悬停/剪刀态检测涉及 DOM 命中测试，在高刷屏上每秒可被 mousemove 触发上百次。
-// 用 rAF 合并到每帧最多一次，并始终使用最新一次的指针位置。
+
+
 let pendingEdgeInteractionProbe = null;
 let edgeInteractionProbeRaf = null;
 
@@ -1755,17 +1755,29 @@ function flushEdgeInteractionProbe() {
     const probe = pendingEdgeInteractionProbe;
     pendingEdgeInteractionProbe = null;
     if (!probe || typeof updateCanvasEdgeInteractionState !== 'function') return;
+
+    if (probe.view !== window.canvasTabs?.getActiveTab()?.viewToken || probe.edges !== state.edges) return;
+    if (probe.from && probe.from !== canvasScissorSession.lastPoint) return;
     updateCanvasEdgeInteractionState(probe.target, probe.x, probe.y);
 }
 
+
+function flushPendingScissorMove() {
+    if (!pendingEdgeInteractionProbe?.from || !isCanvasScissorModifierActive()) return;
+    if (edgeInteractionProbeRaf !== null) cancelAnimationFrame(edgeInteractionProbeRaf);
+    flushEdgeInteractionProbe();
+}
+
 function scheduleEdgeInteractionProbe(target, x, y) {
-    pendingEdgeInteractionProbe = { target, x, y };
+    const from = typeof isCanvasScissorModifierActive === 'function' && isCanvasScissorModifierActive() &&
+        canvasScissorSession.active ? canvasScissorSession.lastPoint : null;
+    pendingEdgeInteractionProbe = { target, x, y, from, edges: state.edges, view: window.canvasTabs?.getActiveTab()?.viewToken };
     if (edgeInteractionProbeRaf !== null) return;
     edgeInteractionProbeRaf = requestAnimationFrame(flushEdgeInteractionProbe);
 }
 
-// 高回报率鼠标（250Hz~1000Hz）在拖拽节点/平移画布时单帧内会连发多次 mousemove，
-// 用 rAF 合并为每帧仅应用一次最新指针坐标，松手时同步 flush 保证落点像素精确。
+
+
 let pendingCanvasPointerMove = null;
 let canvasPointerMoveRaf = null;
 
@@ -1825,8 +1837,8 @@ function handlePointerButtonsReleasedDuringActiveMode(e) {
     }
 }
 
-// 对齐调试窗口拖拽的零抖动直驱链路：dragging_node / panning 直接由 pointermove 同步驱动，
-// 消除额外一层 requestAnimationFrame 包装带来的与 Chromium 输入重采样错拍抖动。
+
+
 window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
     if (window.elLightbox && window.elLightbox.classList.contains('show')) return;
@@ -1851,15 +1863,19 @@ window.addEventListener('mousemove', (e) => {
     }
     currentMouseX = e.clientX;
     currentMouseY = e.clientY;
+    if (mode === 'selecting') {
+        scheduleCanvasPointerMove(e);
+        return;
+    }
     processCanvasPointerMove(e);
     if (mode === 'idle') {
         scheduleEdgeInteractionProbe(e.target, e.clientX, e.clientY);
     }
 });
 
-// 指针释放统一入口：pointerup 在鼠标设备上先于 mouseup 触发，
-// 若两者都直接调用会让 handleCanvasPointerUp（及内部的 renderEdges）在一次释放里跑两遍。
-// 这里以 pointerup 为主通道，mouseup 仅作为无 Pointer Events 场景的兜底。
+
+
+
 window.addEventListener('mouseup', (e) => {
     if (state.interaction.mode === 'idle') return;
     handleCanvasPointerUp(e);
@@ -1919,7 +1935,7 @@ container.addEventListener('contextmenu', (e) => {
     showMenu(e.clientX, e.clientY, worldCoords.x, worldCoords.y);
 });
 
-// 快捷键指示器
+
 
 window.renderViewport = renderViewport;
 window.updateCanvasBackgroundPosition = updateCanvasBackgroundPosition;

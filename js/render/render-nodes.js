@@ -1,4 +1,4 @@
-// === 节点渲染逻辑 ===
+
 const NODE_ICON_MAP = {
     'ai': '<svg class="svg-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>',
     'preview': '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -24,10 +24,9 @@ const NODE_LIGHT_RENDER_THRESHOLDS = [
 let renderNodesRAF = null;
 let pendingRenderNodesOptions = null;
 let folderRefThumbObserver = null;
-const folderRefThumbLoading = new Set();
-const imageCanvasThumbLoading = new Set();
-const previewCanvasThumbLoading = new Set();
-const stitchCanvasThumbLoading = new Set();
+const imageCanvasThumbLoading = new Map();
+const previewCanvasThumbLoading = new Map();
+const stitchCanvasThumbLoading = new Map();
 
 const CANVAS_THUMBNAIL_MAX_CONCURRENCY = Math.min(8, Math.max(3, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? Math.floor(navigator.hardwareConcurrency / 2) : 4)));
 let activeCanvasThumbnailWorkers = 0;
@@ -63,26 +62,30 @@ function getCanvasThumbnailLoadingCount() {
 }
 window.getCanvasThumbnailLoadingCount = getCanvasThumbnailLoadingCount;
 
-window.thumbnailCache = window.thumbnailCache || new Map();
+
+const thumbnailCache = new Map();
+let thumbnailCacheBytes = 0;
+function cachedCanvasThumbnail(key) {
+    if (!key || key.length > 1024 || key.startsWith('data:')) return '';
+    const hit = thumbnailCache.get(key);
+    return hit?.limit === getCanvasPreviewImageSizeLimit() ? hit.value : '';
+}
 
 function addToThumbnailCache(key, value) {
-    if (!key || !value || typeof key !== 'string') return;
-    const cache = window.thumbnailCache;
-    if (!cache) return;
-    if (cache.size >= 300 && !cache.has(key)) {
-        const firstKey = cache.keys().next().value;
-        if (firstKey !== undefined) {
-            const evicted = cache.get(firstKey);
-            cache.delete(firstKey);
-            // 被淘汰的缩略图若是 Blob URL，必须显式释放，否则底层位图内存无法回收
-            if (typeof evicted === 'string' && evicted.startsWith('blob:') && evicted !== value) {
-                try { URL.revokeObjectURL(evicted); } catch (err) { /* URL 已失效时无需处理 */ }
-            }
-        }
+    if (!key || key.length > 1024 || key.startsWith('data:') || !value?.startsWith('data:image/') || key === value) return;
+    const bytes = 2 * (key.length + value.length);
+    if (bytes > 4 * 1024 * 1024) return;
+    function remove(id) {
+        thumbnailCacheBytes -= thumbnailCache.get(id).bytes;
+        thumbnailCache.delete(id);
     }
-    cache.set(key, value);
+    if (thumbnailCache.has(key)) remove(key);
+    while (thumbnailCache.size >= 300 || thumbnailCacheBytes + bytes > 32 * 1024 * 1024) {
+        remove(thumbnailCache.keys().next().value);
+    }
+    thumbnailCache.set(key, { value, limit: getCanvasPreviewImageSizeLimit(), bytes });
+    thumbnailCacheBytes += bytes;
 }
-window.addToThumbnailCache = addToThumbnailCache;
 
 window.NODE_LIGHT_RENDER_ZOOM = NODE_LIGHT_RENDER_ZOOM;
 
@@ -193,6 +196,7 @@ function getNodeRenderSize(node) {
     };
 }
 
+
 function shouldRenderNodeInViewport(node, rect) {
     return true;
 }
@@ -215,12 +219,12 @@ function requestRenderNavigatorUpdate() {
     else if (typeof updateNavigator === 'function') updateNavigator();
 }
 
-// === 视口边界动态裁剪与动画休眠引擎 (工业级节能标准) ===
+
 function updateNodesViewportVisibility() {
     if (!window.state || !Array.isArray(window.state.nodes) || !window.state.nodes.length) return;
     if (typeof window.screenToWorld !== 'function') return;
 
-    const PADDING = 280; // 宽裕的缓冲区，确保平移边缘不露馅
+    const PADDING = 280;
     const tl = window.screenToWorld(-PADDING, -PADDING);
     const br = window.screenToWorld(window.innerWidth + PADDING, window.innerHeight + PADDING);
     const viewLeft = Math.min(tl.x, br.x);
@@ -254,12 +258,6 @@ function normalizeCanvasImageUrl(value) {
 function getWorkspaceImageFullUrl(imageRef) {
     if (!imageRef || typeof getWorkspaceImageUrl !== 'function') return '';
     return getWorkspaceImageUrl(imageRef) || '';
-}
-
-function getCanvasPreviewImageSizeLimit() {
-    const quality = window.appSettings?.canvasImageQuality;
-    if (quality === 'original') return 99999;
-    return Math.max(1, Number(window.CANVAS_PREVIEW_IMAGE_SIZE) || 420);
 }
 
 function isSafeCanvasThumbnailUrl(candidate, fullCandidates = [], options = {}) {
@@ -309,8 +307,8 @@ function getImageNodeDisplayUrl(node) {
         || '';
     if (!thumb) {
         const fullUrl = getImageNodeFullUrl(node);
-        if (fullUrl && window.thumbnailCache && window.thumbnailCache.has(fullUrl)) {
-            const cached = window.thumbnailCache.get(fullUrl);
+        if (fullUrl) {
+            const cached = cachedCanvasThumbnail(fullUrl);
             if (cached) {
                 node.thumb = cached;
                 node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
@@ -319,7 +317,7 @@ function getImageNodeDisplayUrl(node) {
         }
     }
     if (thumb && !hasTaggedCanvasPreviewThumb(node)) {
-        // 若存在旧版/跨版本缩略图但未打当前尺寸 Tag 标记，自动补齐 tag 并保护现有 thumb 绝不硬截断为 ''
+
         node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
     }
     return thumb;
@@ -346,8 +344,8 @@ function getPreviewResultDisplayUrl(res, node) {
     let thumb = isSafeCanvasThumbnailUrl(res.thumb, getPreviewResultFullCandidates(res), sizeOpt);
     if (!thumb) {
         const fullUrl = getPreviewResultFullUrl(res);
-        if (fullUrl && window.thumbnailCache && window.thumbnailCache.has(fullUrl)) {
-            const cached = window.thumbnailCache.get(fullUrl);
+        if (fullUrl) {
+            const cached = cachedCanvasThumbnail(fullUrl);
             if (cached) {
                 res.thumb = cached;
                 res.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
@@ -356,10 +354,41 @@ function getPreviewResultDisplayUrl(res, node) {
         }
     }
     if (thumb && !hasTaggedCanvasPreviewThumb(res)) {
-        // 若存在缩略图但缺失 Tag 标记，补齐 tag 并兜底保留显示，防止渲染变为空白
+
         res.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
     }
     return thumb;
+}
+
+
+function queueCanvasThumbnail(node, target, fullUrl, loading, currentUrl, apply, fail) {
+    const owner = CanvasDocument.active;
+    const limit = getCanvasPreviewImageSizeLimit();
+    if (loading.get(target)?.url === fullUrl && loading.get(target).limit === limit) return;
+    const job = { url: fullUrl, limit };
+    const current = () => loading.get(target) === job && owner.owns(node)
+        && canvasTabs.isOpen(owner) && currentUrl() === fullUrl && limit === getCanvasPreviewImageSizeLimit();
+    loading.set(target, job);
+    window.updateCanvasStatus?.();
+    runCanvasThumbnailJob(async () => {
+        if (!current()) return;
+        const thumb = normalizeCanvasImageUrl(await buildCanvasPreviewImage(fullUrl));
+        if (!current() || !thumb) return;
+        if (!thumb.startsWith('data:image/') && !thumb.startsWith('blob:')
+            && !isSafeCanvasThumbnailUrl(thumb, [fullUrl], target)) return;
+        apply(thumb);
+        addToThumbnailCache(fullUrl, thumb);
+        if (owner === CanvasDocument.active) {
+            markNodeDirty(node.id);
+            renderNodes();
+            requestRenderNavigatorUpdate();
+        }
+    }).catch(() => {
+        if (fail && current()) fail();
+    }).finally(() => {
+        if (loading.get(target) === job) loading.delete(target);
+        window.updateCanvasStatus?.();
+    });
 }
 
 function scheduleImageNodeCanvasThumbnail(node) {
@@ -367,119 +396,48 @@ function scheduleImageNodeCanvasThumbnail(node) {
     const fullUrl = getImageNodeFullUrl(node);
     const sizeOpt = { origW: node.origW, origH: node.origH };
     if (!fullUrl || isSafeCanvasThumbnailUrl(node.thumb, getImageNodeFullCandidates(node), sizeOpt)) return;
-    if (typeof window.thumbnailCache?.get === 'function' && window.thumbnailCache.has(fullUrl)) {
-        const cached = window.thumbnailCache.get(fullUrl);
-        if (cached) {
-            node.content = cached;
-            node.thumb = cached;
-            node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
-            return;
-        }
+    const cached = cachedCanvasThumbnail(fullUrl);
+    if (cached) {
+        node.content = cached;
+        node.thumb = cached;
+        node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
+        return;
     }
-    const key = `${node.id}:${fullUrl}`;
-    if (imageCanvasThumbLoading.has(key)) return;
-    imageCanvasThumbLoading.add(key);
-    window.updateCanvasStatus?.();
-    runCanvasThumbnailJob(async () => {
-        const latest = state.nodes.find(item => item.id === node.id);
-        if (!latest) return;
-        const latestFullUrl = getImageNodeFullUrl(latest);
-        const thumb = await buildCanvasPreviewImage(latestFullUrl);
-        const latestSizeOpt = { origW: latest.origW, origH: latest.origH };
-        let safeThumb = isSafeCanvasThumbnailUrl(thumb, getImageNodeFullCandidates(latest), latestSizeOpt);
-        if (!safeThumb && thumb && (thumb.startsWith('data:image/') || thumb.startsWith('blob:'))) {
-            safeThumb = thumb;
+    queueCanvasThumbnail(node, node, fullUrl, imageCanvasThumbLoading, () => getImageNodeFullUrl(node), thumb => {
+        node.content = node.thumb = thumb;
+        node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
+        if (!node.imageAutoFitSignature && typeof getImageAutoFitSignature === 'function') {
+            node.imageAutoFitSignature = getImageAutoFitSignature(thumb, node.origW, node.origH);
         }
-        if (!safeThumb) return;
-        latest.content = safeThumb;
-        latest.thumb = safeThumb;
-        latest.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
-        if (latestFullUrl) addToThumbnailCache(latestFullUrl, safeThumb);
-        latest.imageAutoFitSignature = latest.imageAutoFitSignature || (typeof getImageAutoFitSignature === 'function' ? getImageAutoFitSignature(safeThumb, latest.origW, latest.origH) : '');
-        markNodeDirty(latest.id);
-        renderNodes();
-        requestRenderNavigatorUpdate();
-    }).catch(() => {
-        const latest = state.nodes.find(item => item.id === node.id);
-        if (latest && (latest.thumb || latest.content)) {
-            latest.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
-        }
-    }).finally(() => {
-        imageCanvasThumbLoading.delete(key);
-        window.updateCanvasStatus?.();
+    }, () => {
+        if (node.thumb || node.content) node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
     });
 }
 
 function schedulePreviewResultCanvasThumbnail(node, resultIndex) {
     if (!node || !node.id || typeof buildCanvasPreviewImage !== 'function') return;
-    const res = Array.isArray(node.results) ? node.results[resultIndex] : null;
-    const sizeOpt = res ? { origW: res.origW || res.width, origH: res.origH || res.height } : {};
-    if (!res || res.type !== 'image' || isSafeCanvasThumbnailUrl(res.thumb, getPreviewResultFullCandidates(res), sizeOpt)) return;
-    const fullUrl = getPreviewResultFullUrl(res) || res.url || res.originalUrl || '';
+    const res = node.results?.[resultIndex];
+    if (node.downloadStatuses?.[resultIndex] || res?.type !== 'image') return;
+    const sizeOpt = { origW: res.origW || res.width, origH: res.origH || res.height };
+    if (isSafeCanvasThumbnailUrl(res.thumb, getPreviewResultFullCandidates(res), sizeOpt)) return;
+    const currentUrl = () => node.results?.[resultIndex] === res && res.type === 'image'
+        && (getPreviewResultFullUrl(res) || res.url || res.originalUrl);
+    const fullUrl = currentUrl();
     if (!fullUrl) return;
-    const key = `${node.id}:${resultIndex}:${fullUrl}`;
-    if (previewCanvasThumbLoading.has(key)) return;
-    previewCanvasThumbLoading.add(key);
-    window.updateCanvasStatus?.();
-    runCanvasThumbnailJob(async () => {
-        const latest = state.nodes.find(item => item.id === node.id);
-        const latestRes = latest && Array.isArray(latest.results) ? latest.results[resultIndex] : null;
-        if (!latestRes || latestRes.type !== 'image') return;
-        const latestFullUrl = getPreviewResultFullUrl(latestRes) || latestRes.url || latestRes.originalUrl || '';
-        const thumb = await buildCanvasPreviewImage(latestFullUrl);
-        const latestSizeOpt = { origW: latestRes.origW || latestRes.width, origH: latestRes.origH || latestRes.height };
-        let safeThumb = isSafeCanvasThumbnailUrl(thumb, getPreviewResultFullCandidates(latestRes), latestSizeOpt);
-        if (!safeThumb && thumb && (thumb.startsWith('data:image/') || thumb.startsWith('blob:'))) {
-            safeThumb = thumb;
-        }
-        if (!safeThumb) return;
-        latestRes.thumb = safeThumb;
-        latestRes.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
-        if (latestFullUrl) addToThumbnailCache(latestFullUrl, safeThumb);
-        markNodeDirty(latest.id);
-        renderNodes();
-        requestRenderNavigatorUpdate();
-    }).catch(() => {
-        const latest = state.nodes.find(item => item.id === node.id);
-        const latestRes = latest && Array.isArray(latest.results) ? latest.results[resultIndex] : null;
-        if (latestRes && (latestRes.thumb || latestRes.url)) {
-            latestRes.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
-        }
-    }).finally(() => {
-        previewCanvasThumbLoading.delete(key);
-        window.updateCanvasStatus?.();
+    queueCanvasThumbnail(node, res, fullUrl, previewCanvasThumbLoading, currentUrl, thumb => {
+        res.thumb = thumb;
+        res.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
+    }, () => {
+        if (res.thumb || res.url) res.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
     });
 }
 
 function scheduleNodeResultCanvasThumbnail(node, fullUrl, thumbField, loadingSet) {
     if (!node || !node.id || !fullUrl || !thumbField || typeof buildCanvasPreviewImage !== 'function') return;
-    const key = `${node.id}:${thumbField}:${fullUrl}`;
-    if (loadingSet.has(key)) return;
-    loadingSet.add(key);
-    window.updateCanvasStatus?.();
-    runCanvasThumbnailJob(async () => {
-        const latest = state.nodes.find(item => item.id === node.id);
-        if (!latest) return;
-        const latestFullUrl = latest.stitchResultUrl || latest.cropResultUrl || latest.processorResultUrl || fullUrl;
-        const thumb = await buildCanvasPreviewImage(latestFullUrl);
-        const latestSizeOpt = {
-            origW: latest.cropResultOrigW || latest.stitchResultOrigW || latest.processorResultOrigW,
-            origH: latest.cropResultOrigH || latest.stitchResultOrigH || latest.processorResultOrigH
-        };
-        let safeThumb = isSafeCanvasThumbnailUrl(thumb, [latestFullUrl], latestSizeOpt);
-        if (!safeThumb && thumb && (thumb.startsWith('data:image/') || thumb.startsWith('blob:'))) {
-            safeThumb = thumb;
-        }
-        if (!safeThumb) return;
-        latest[thumbField] = safeThumb;
-        latest[`${thumbField}MaxSize`] = getCanvasPreviewImageSizeLimit();
-        if (latestFullUrl) addToThumbnailCache(latestFullUrl, safeThumb);
-        markNodeDirty(latest.id);
-        renderNodes();
-        requestRenderNavigatorUpdate();
-    }).catch(() => {}).finally(() => {
-        loadingSet.delete(key);
-        window.updateCanvasStatus?.();
+    const urlField = thumbField.replace(/Thumb$/, 'Url');
+    queueCanvasThumbnail(node, node, fullUrl, loadingSet, () => node[urlField], thumb => {
+        node[thumbField] = thumb;
+        node[thumbField + 'MaxSize'] = getCanvasPreviewImageSizeLimit();
     });
 }
 
@@ -506,50 +464,18 @@ function getNodeCanvasDisplayImageUrl(node) {
         const firstImage = typeof getFolderNodeImageRefs === 'function' ? getFolderNodeImageRefs(node)[0] : null;
         return firstImage ? (firstImage.thumb || '') : '';
     }
-    if (node.type === 'crop') {
-        const sizeOpt = { origW: node.cropResultOrigW, origH: node.cropResultOrigH };
-        let thumb = isSafeCanvasThumbnailUrl(node.cropResultThumb, [node.cropResultUrl], sizeOpt) || '';
-        if (!thumb && node.cropResultUrl) {
-            if (window.thumbnailCache && window.thumbnailCache.has(node.cropResultUrl)) {
-                const cached = window.thumbnailCache.get(node.cropResultUrl);
-                if (cached) {
-                    node.cropResultThumb = cached;
-                    node.cropResultThumbMaxSize = getCanvasPreviewImageSizeLimit();
-                    thumb = cached;
-                }
-            }
+    const output = NodeRegistry.outputFor(node);
+    if (output) {
+        const url = node[output.url];
+        const size = { origW: node[output.width], origH: node[output.height] };
+        const thumb = isSafeCanvasThumbnailUrl(node[output.thumb], [url], size);
+        if (thumb) return thumb;
+        const cached = url && cachedCanvasThumbnail(url);
+        if (cached) {
+            node[output.thumb] = cached;
+            node[output.limit] = getCanvasPreviewImageSizeLimit();
         }
-        return thumb || node.cropResultUrl || '';
-    }
-    if (node.type === 'stitch') {
-        const sizeOpt = { origW: node.stitchResultOrigW, origH: node.stitchResultOrigH };
-        let thumb = isSafeCanvasThumbnailUrl(node.stitchResultThumb, [node.stitchResultUrl], sizeOpt) || '';
-        if (!thumb && node.stitchResultUrl) {
-            if (window.thumbnailCache && window.thumbnailCache.has(node.stitchResultUrl)) {
-                const cached = window.thumbnailCache.get(node.stitchResultUrl);
-                if (cached) {
-                    node.stitchResultThumb = cached;
-                    node.stitchResultThumbMaxSize = getCanvasPreviewImageSizeLimit();
-                    thumb = cached;
-                }
-            }
-        }
-        return thumb || node.stitchResultUrl || '';
-    }
-    if (node.type === 'imageProcessor') {
-        const sizeOpt = { origW: node.processorResultOrigW, origH: node.processorResultOrigH };
-        let thumb = isSafeCanvasThumbnailUrl(node.processorResultThumb, [node.processorResultUrl], sizeOpt) || '';
-        if (!thumb && node.processorResultUrl) {
-            if (window.thumbnailCache && window.thumbnailCache.has(node.processorResultUrl)) {
-                const cached = window.thumbnailCache.get(node.processorResultUrl);
-                if (cached) {
-                    node.processorResultThumb = cached;
-                    node.processorResultThumbMaxSize = getCanvasPreviewImageSizeLimit();
-                    thumb = cached;
-                }
-            }
-        }
-        return thumb || node.processorResultUrl || '';
+        return cached || url || '';
     }
     return '';
 }
@@ -583,17 +509,9 @@ function scheduleNodeCanvasThumbnailIfNeeded(node) {
         if (active) schedulePreviewResultCanvasThumbnail(node, active.index);
         return;
     }
-    if (node.type === 'crop' && node.cropResultUrl && !getNodeCanvasDisplayImageUrl(node)) {
-        scheduleNodeResultCanvasThumbnail(node, node.cropResultUrl, 'cropResultThumb', stitchCanvasThumbLoading);
-        return;
-    }
-    if (node.type === 'stitch' && node.stitchResultUrl && !getNodeCanvasDisplayImageUrl(node)) {
-        scheduleNodeResultCanvasThumbnail(node, node.stitchResultUrl, 'stitchResultThumb', stitchCanvasThumbLoading);
-        return;
-    }
-    if (node.type === 'imageProcessor' && node.processorResultUrl && !getNodeCanvasDisplayImageUrl(node)) {
-        scheduleNodeResultCanvasThumbnail(node, node.processorResultUrl, 'processorResultThumb', stitchCanvasThumbLoading);
-        return;
+    const output = NodeRegistry.outputFor(node);
+    if (output && node[output.url] && !node[output.thumb]) {
+        scheduleNodeResultCanvasThumbnail(node, node[output.url], output.thumb, stitchCanvasThumbLoading);
     }
 }
 
@@ -733,12 +651,6 @@ function getNodePortByHalf(nodeEl, clientX) {
     return clientX < rect.left + rect.width / 2 ? 'input' : 'output';
 }
 
-function getPreviewImageItems(node) {
-    return (node.results || [])
-        .map((res, index) => ({ res, index }))
-        .filter(item => item.res && item.res.type === 'image');
-}
-
 function getPreviewGridMetrics(resultCount) {
     const total = Math.max(1, Number(resultCount) || 1);
     const cols = total === 1 ? 1 : (total <= 4 ? 2 : 3);
@@ -833,9 +745,7 @@ function togglePreviewNodeViewMode(nodeId) {
         node.previewMode = 'grid';
     } else {
         node.previewMode = 'focus';
-        if (node.activePreviewIndex == null || !imageItems.some(item => item.index === node.activePreviewIndex)) {
-            node.activePreviewIndex = imageItems[0]?.index ?? 0;
-        }
+
     }
     if (typeof fitPreviewNodeToContent === 'function') {
         fitPreviewNodeToContent(node);
@@ -994,20 +904,26 @@ function applyNodeElementLayout(el, node) {
             node.height = Math.max(Number(node.height) || 0, 220);
         }
     }
-    el.className = "node" + getNodeTypeClass(node) + (state.selectedNodes.has(node.id) ? " selected" : "") + (node.imageMissing ? " node-image-missing" : "");
-    if (keepPreviewMetaVisible) el.classList.add('preview-meta-visible');
-    el.id = node.id;
-    el.dataset.nodeType = node.type || 'default';
-    el.style.left = node.x + 'px'; el.style.top = node.y + 'px';
-    if(node.width) el.style.width = node.width + 'px';
-    if(node.height) el.style.height = node.height + 'px';
+
+    const classes = 'node' + getNodeTypeClass(node) + (state.selectedNodes.has(node.id) ? ' selected' : '')
+        + (node.imageMissing ? ' node-image-missing' : '') + (keepPreviewMetaVisible ? ' preview-meta-visible' : '')
+        + (el.classList.contains('node-offscreen') ? ' node-offscreen' : '');
+    if (el.className !== classes) el.className = classes;
+    if (el.id !== node.id) el.id = node.id;
+    const type = node.type || 'default';
+    if (el.dataset.nodeType !== type) el.dataset.nodeType = type;
+    const style = el.style;
+    if (style.left !== node.x + 'px') style.left = node.x + 'px';
+    if (style.top !== node.y + 'px') style.top = node.y + 'px';
+    if (node.width && style.width !== node.width + 'px') style.width = node.width + 'px';
+    if (node.height && style.height !== node.height + 'px') style.height = node.height + 'px';
 }
 
 function buildNodeTitleContent(node) {
     if (node.type === 'image' || node.type === 'preview' || node.type === 'compare') return '';
     if (node.type === 'ai') {
         const aiInEdges = state.edges.filter(e => e.target === node.id);
-        const aiSources = aiInEdges.map(e => state.nodes.find(n => n.id === e.source)).filter(Boolean);
+        const aiSources = getCanvasEdgeSources(aiInEdges);
         let connectedInfoHtml = '';
         if (aiSources.length > 0) {
             const typeNames = { text: '文本', image: '图片', chat: '对话', parallel: '并行', folder: '文件夹', ai: '绘图', preview: '预览', crop: '裁剪', stitch: '拼回', camera: '机位', group: '编组', default: '节点' };
@@ -1052,26 +968,16 @@ function buildNodeSizeBadgeContent(node) {
 
 function getReferenceCanvasDisplayUrl(ref) {
     if (!ref || typeof ref === 'string') return '';
-    if (ref.type === 'folder-image' || ref.type === 'folder-collapsed-ref' || ref.type === 'parallel-collapsed-ref') {
-        let thumb = ref.thumb || '';
-        if (!thumb) {
-            const cacheKey = ref.path || `${ref.folderNodeId}:${ref.relativePath || ref.path || ref.name || ''}`;
-            if (cacheKey && window.thumbnailCache && window.thumbnailCache.has(cacheKey)) {
-                const cached = window.thumbnailCache.get(cacheKey);
-                if (cached) {
-                    ref.thumb = cached;
-                    thumb = cached;
-                }
-            }
-        }
-        return thumb;
+    if (ref.type === 'folder-image' || ref.type === 'folder-collapsed-ref' || ref.type === 'parallel-collapsed-ref'
+        || (ref.type === 'parallel-ref' && ref.refType === 'folder-image')) {
+        return ref[folderPreviewEntry]?.thumb || ref.thumb || ref.url || '';
     }
     const fullCandidates = [ref.url, ref.originalUrl, ref.fullImage].filter(Boolean);
     let safeThumb = isSafeCanvasThumbnailUrl(ref.thumb, fullCandidates);
     if (!safeThumb) {
         const fullUrl = ref.originalUrl || ref.fullImage || ref.url || '';
-        if (fullUrl && window.thumbnailCache && window.thumbnailCache.has(fullUrl)) {
-            const cached = window.thumbnailCache.get(fullUrl);
+        if (fullUrl) {
+            const cached = cachedCanvasThumbnail(fullUrl);
             if (cached) {
                 ref.thumb = cached;
                 safeThumb = cached;
@@ -1088,7 +994,7 @@ function scheduleReferenceCanvasThumbnailIfNeeded(ref) {
 }
 
 function buildRefPanelHtml(node) {
-    // 公用的参考图逻辑 (支持 ai 和 chat 模块)
+
     let refPanelHtml = '';
     if (node.type === 'ai' || node.type === 'chat') {
         const orderedRefs = typeof syncNodeOrderedReferenceImages === 'function'
@@ -1162,7 +1068,8 @@ async function loadFolderRefThumbForItem(item) {
     if (!item || item.dataset.thumbLoading === 'true') return;
     const nodeId = item.dataset.nodeid || '';
     const index = Number(item.dataset.index);
-    const node = state.nodes.find(n => n.id === nodeId);
+    const owner = CanvasDocument.active;
+    const node = owner?.findNode(nodeId);
     const ref = node && Array.isArray(node.orderedRefImages) ? node.orderedRefImages[index] : null;
     const isFolderImage = ref && (
         ref.type === 'folder-image' || 
@@ -1175,21 +1082,19 @@ async function loadFolderRefThumbForItem(item) {
     const identity = typeof getReferenceImageIdentity === 'function'
         ? getReferenceImageIdentity(ref)
         : `${ref.folderNodeId || ''}:${ref.relativePath || ref.path || ref.name || ''}`;
-    const loadingKey = `${nodeId}:${index}:${identity}`;
-    if (folderRefThumbLoading.has(loadingKey)) return;
-    folderRefThumbLoading.add(loadingKey);
     item.dataset.thumbLoading = 'true';
     item.classList.add('ref-img-loading');
     window.updateCanvasStatus?.();
 
     try {
         const thumb = await loadFolderReferenceThumbnail(ref, 180);
-        const currentNode = state.nodes.find(n => n.id === nodeId);
-        const currentRef = currentNode && Array.isArray(currentNode.orderedRefImages) ? currentNode.orderedRefImages[index] : null;
+        if (!thumb || !item.isConnected || !owner.isCurrent(node)) return;
+        const currentRef = node.orderedRefImages?.[index];
         const currentIdentity = currentRef && typeof getReferenceImageIdentity === 'function'
             ? getReferenceImageIdentity(currentRef)
             : identity;
-        if (!thumb || !item.isConnected || currentIdentity !== identity) return;
+        if (currentIdentity !== identity
+            || currentRef?.[folderPreviewEntry] !== ref[folderPreviewEntry]) return;
         const placeholder = item.querySelector('.folder-ref-thumb-pending');
         if (placeholder) {
             placeholder.outerHTML = `<img src="${escapeHtml(thumb)}" draggable="false" decoding="async" />`;
@@ -1197,7 +1102,6 @@ async function loadFolderRefThumbForItem(item) {
     } catch (e) {
         item.classList.add('ref-img-load-failed');
     } finally {
-        folderRefThumbLoading.delete(loadingKey);
         item.dataset.thumbLoading = 'false';
         item.classList.remove('ref-img-loading');
         window.updateCanvasStatus?.();
@@ -1206,7 +1110,7 @@ async function loadFolderRefThumbForItem(item) {
 
 function buildChatNodeContent(node, refPanelHtml) {
     const currentModel = getAllModels().find(m => m.id === node.model);
-    const currentModelName = currentModel ? getModelDisplayName(currentModel) : (node.model || '选择对话模型');
+    const currentModelName = localAgent.isLocal(node.model) ? localAgent.label(node.model) : currentModel ? getModelDisplayName(currentModel) : (node.model || '选择对话模型');
     const messages = Array.isArray(node.messages) ? node.messages : [];
     const hasMessages = messages.length > 0;
 
@@ -1291,7 +1195,7 @@ function buildChatNodeContent(node, refPanelHtml) {
                 ` : ''}
             </div>
             <div class="chat-composer">
-                <div class="node-ai-prompt chat-rich-input rich-ref-editor" id="chat-input-${node.id}" contenteditable="true" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" data-placeholder="输入消息，Enter 发送，Shift+Enter 换行">${renderPromptRichText(node.chatDraft || '', node.orderedRefImages || [])}</div>
+                <div class="node-ai-prompt chat-rich-input rich-ref-editor" id="chat-input-${node.id}" contenteditable="true" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" title="未发送的草稿会随工程保存，收件人可见" data-placeholder="输入消息，Enter 发送，Shift+Enter 换行">${renderPromptRichText(node.chatDraft || '')}</div>
                 <button class="chat-send-btn ${node.isGenerating ? 'is-loading' : ''}" type="button" ${node.isGenerating ? 'disabled' : ''} onclick="sendChatMessage('${node.id}')" title="发送 (Enter)" aria-label="发送消息">
                     ${node.isGenerating ? `
                         <svg class="chat-btn-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"></path></svg>
@@ -1315,7 +1219,7 @@ function renderAIGenerationBadgesHtml(stats, options = {}) {
 
     const badges = [];
 
-    // 成功 (绿色)
+
     if (success > 0 || options.showZero) {
         badges.push(`
             <span class="ai-stat-badge stat-success" title="成功 ${success} 张">
@@ -1325,7 +1229,7 @@ function renderAIGenerationBadgesHtml(stats, options = {}) {
         `);
     }
 
-    // 失败 (红色)
+
     if (failed > 0 || options.showZero) {
         badges.push(`
             <span class="ai-stat-badge stat-failed" title="失败 ${failed} 张">
@@ -1335,7 +1239,7 @@ function renderAIGenerationBadgesHtml(stats, options = {}) {
         `);
     }
 
-    // 生成中 (黄色)
+
     if (pending > 0 || options.showZero) {
         badges.push(`
             <span class="ai-stat-badge stat-pending" title="生成中 ${pending} 张">
@@ -1358,7 +1262,7 @@ function getAINodeGenerationStats(node) {
         targetNodes = (state.nodes || []).filter(n => targetIds.has(n.id) && n.type === 'preview');
     }
     
-    // 如果没有找到 targets，尝试通过 edges 查找所有下游预览节点
+
     if (targetNodes.length === 0 && Array.isArray(state.edges)) {
         const downstreamIds = new Set(state.edges.filter(e => e.source === node.id).map(e => e.target));
         targetNodes = (state.nodes || []).filter(n => downstreamIds.has(n.id) && n.type === 'preview');
@@ -1396,6 +1300,7 @@ function getAINodeGenerationStats(node) {
 }
 
 function updateAINodeBadgesInPlace(node) {
+    if (node && !state.nodes.includes(node)) return false;
     if (!node || node.type !== 'ai') return false;
     const nodeEl = document.getElementById(node.id);
     if (!nodeEl) return false;
@@ -1414,8 +1319,9 @@ function updateAINodeBadgesInPlace(node) {
 function buildAINodeContent(node, refPanelHtml) {
 
         const currentModel = getAllModels().find(m => m.id === node.model);
-        let currentModelName = currentModel ? getModelDisplayName(currentModel) : node.model;
-        const drawingParams = typeof getModelDrawingParams === 'function'
+        let currentModelName = localAgent.isLocal(node.model) ? localAgent.label(node.model, node) : currentModel ? getModelDisplayName(currentModel) : node.model;
+        const lovart = lovartDrawing.controls(node);
+        const drawingParams = lovart ? lovart.params : typeof getModelDrawingParams === 'function'
             ? getModelDrawingParams(node.model)
             : (window.DEFAULT_DRAWING_PARAMS || ['ratio', 'size', 'count']);
         const hasRatio = drawingParams.includes('ratio');
@@ -1438,9 +1344,9 @@ function buildAINodeContent(node, refPanelHtml) {
         const reversePromptFavoriteActive = typeof isReversePromptFavorite === 'function' && isReversePromptFavorite(reversePromptText);
         const reverseFavorites = typeof getNormalizedFavoriteReversePrompts === 'function' ? getNormalizedFavoriteReversePrompts() : [];
         const chatModels = getAllModels().filter(m => m.type === 'chat');
-        const reverseModelValue = node.reverseModel || (chatModels[0]?.id || aiConfig.defaultModel);
-        const reverseModelOptions = (chatModels.length ? chatModels : getAllModels()).map(model => `
-            <option value="${escapeHtml(model.id)}" ${reverseModelValue === model.id ? 'selected' : ''}>${escapeHtml(getModelDisplayName(model))}</option>
+        const reverseModelValue = node.reverseModel || (localAgent.isLocal(node.model) ? lovartDrawing.reverse(node.model) : chatModels[0]?.id || aiConfig.defaultModel);
+        const reverseModelOptions = localAgent.models(chatModels.length ? chatModels : getAllModels(), reverseModelValue, 'reverse').map(model => `
+            <option value="${escapeHtml(model.id)}" ${reverseModelValue === model.id ? 'selected' : ''}>${escapeHtml(localAgent.isLocal(model.id) ? localAgent.label(model.id) : getModelDisplayName(model))}</option>
         `).join('');
         const aiStartTime = typeof getLatestAINodeGenerationStartTime === 'function'
             ? getLatestAINodeGenerationStartTime(node)
@@ -1528,11 +1434,11 @@ function buildAINodeContent(node, refPanelHtml) {
         let paramItemsHtml = '';
         let totalParamCols = 0;
         if (hasRatio) {
-            paramItemsHtml += buildAIParamMenu('node-ai-ratio', '比例', node.aspectRatio || 'Auto', ratioOptions);
+            paramItemsHtml += buildAIParamMenu('node-ai-ratio', '比例', node.aspectRatio || 'Auto', lovart?.ratios || ratioOptions);
             totalParamCols++;
         }
         if (hasSize) {
-            paramItemsHtml += buildAIParamMenu('node-ai-size', '尺寸', node.imageSize || 'Auto', sizeOptions);
+            paramItemsHtml += buildAIParamMenu('node-ai-size', lovart ? '分辨率' : '尺寸', node.imageSize || 'Auto', lovart?.sizes || sizeOptions);
             totalParamCols++;
         }
         if (hasResolution) {
@@ -1548,7 +1454,7 @@ function buildAINodeContent(node, refPanelHtml) {
             totalParamCols++;
         }
         if (hasQuality) {
-            paramItemsHtml += buildAIParamMenu('node-ai-quality', '质量', node.imageQuality || 'auto', [
+            paramItemsHtml += buildAIParamMenu('node-ai-quality', '质量', node.imageQuality || 'auto', lovart?.qualities || [
                 { value: 'auto', label: 'Auto' },
                 { value: 'low', label: '低的' },
                 { value: 'medium', label: '中间' },
@@ -1565,7 +1471,7 @@ function buildAINodeContent(node, refPanelHtml) {
             totalParamCols++;
         }
         if (hasBackground) {
-            paramItemsHtml += buildAIParamMenu('node-ai-background', '背景', node.imageBackground || 'auto', [
+            paramItemsHtml += buildAIParamMenu('node-ai-background', '背景', node.imageBackground || 'auto', lovart?.backgrounds || [
                 { value: 'auto', label: '自动' },
                 { value: 'opaque', label: '不透明' },
                 { value: 'transparent', label: '透明' }
@@ -1596,7 +1502,7 @@ function buildAINodeContent(node, refPanelHtml) {
         }
 
         return `
-            <div class="node-ai-prompt rich-ref-editor" contenteditable="true" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" data-placeholder="描述想要生成的画面内容...">${renderPromptRichText(node.prompt, node.orderedRefImages || [])}</div>
+            <div class="node-ai-prompt rich-ref-editor" contenteditable="true" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" data-placeholder="描述想要生成的画面内容...">${renderPromptRichText(node.prompt)}</div>
             <div class="prompt-fav-toolbar">
                 <button class="prompt-fav-btn ${promptFavoriteActive ? 'active' : ''}" type="button">${promptFavoriteActive ? '已收藏提示词' : '收藏提示词'}</button>
                 ${buildPromptFavoriteMenu(favoritePrompts)}
@@ -1629,7 +1535,7 @@ function buildAINodeContent(node, refPanelHtml) {
                 <div class="ai-param-row ai-model-row">
                     <span class="ai-param-label">模型</span>
                     <div class="model-selector ai-model-selector" id="ms-${node.id}">
-                        <div class="ms-trigger" title="${escapeHtml(node.model || '')}"><span class="ms-trigger-text">${escapeHtml(currentModelName || '')}</span></div>
+                        <div class="ms-trigger" title="${escapeHtml(node.model || '')}"><span class="ms-trigger-text">${escapeHtml(currentModelName || '')}</span>${lovart ? '<span class="ms-source-badge">使用 Lovart 积分</span>' : ''}</div>
                         <div class="ms-dropdown">
                             <input type="text" class="ms-search" placeholder="搜索模型...">
                             <div class="ms-list"></div>
@@ -1806,8 +1712,7 @@ function buildPreviewGridImageCellHtml(node, item, extraClass = '', styleText = 
     const meta = getPreviewResultImageMeta(res, item.index, node);
     const outputUrl = getPreviewResultFullUrl(res) || res.url || res.thumb || '';
     const displayUrl = getPreviewResultDisplayUrl(res, node);
-    const thumbKey = `${node.id}:${item.index}:${outputUrl}`;
-    const isThumbPreparing = previewCanvasThumbLoading.has(thumbKey);
+    const isThumbPreparing = previewCanvasThumbLoading.get(res)?.url === outputUrl;
     const downloadProgress = node.downloadStatuses && (node.downloadStatuses[item.index] ?? node.downloadStatuses[Number(item.index)]);
     const isDownloading = !!downloadProgress;
     const isDownloadFailed = !!(res.downloadError || (!res.imageRef && !displayUrl && outputUrl && outputUrl.startsWith('http') && !isThumbPreparing && !isDownloading));
@@ -1847,12 +1752,23 @@ function buildPreviewGridImageCellHtml(node, item, extraClass = '', styleText = 
     const isSlotRegenerating = !!(node && node.regeneratingSlots && Number.isFinite(Number(node.regeneratingSlots[item.index])) && Number(node.regeneratingSlots[item.index]) > 0);
     const pendingStateClass = displayUrl ? '' : ' preview-pending-state';
 
+    let recovery = '';
+    if (!isSlotRegenerating && res.pendingTaskInfo?.taskId) {
+        recovery = `<button type="button" class="preview-recovery preview-fetch-by-taskid-btn preview-error-main-btn" data-index="${item.index}">取回新图</button>`;
+    } else if (!isSlotRegenerating && res.recoveryUnavailable) {
+        recovery = '<span class="preview-recovery" title="无任务编号，无法取回新图">无<span class="preview-recovery-detail">任务</span>编号<span class="preview-recovery-detail">，无法取回新图</span></span>';
+    } else if (!isSlotRegenerating && typeof res.lovartProject === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(res.lovartProject)) {
+        recovery = `<a class="preview-recovery" href="https://www.lovart.ai/canvas?projectId=${res.lovartProject}" target="_blank" rel="noopener noreferrer" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()">在 Lovart 中打开</a>`;
+    }
+    const cellAction = isSlotRegenerating ? buildPreviewCellStopButton(item.index) : buildPreviewCellRegenerateButton(node, item.index);
+    const controls = recovery ? `<div class="preview-recovery-actions">${recovery}${cellAction}</div>` : cellAction;
+
     return `
         <div class="preview-img-container ${extraClass}${pendingStateClass}" data-index="${item.index}" data-url="${escapeHtml(outputUrl)}" data-preview-name="${escapeHtml(meta.nameText)}" data-preview-res="${escapeHtml(meta.infoText)}" style="${styleText}">
             <div class="preview-img-frame">
                 ${imageBody}
             </div>
-            ${isSlotRegenerating ? buildPreviewCellStopButton(item.index) : buildPreviewCellRegenerateButton(node, item.index)}
+            ${controls}
             ${buildPreviewCellRegeneratingOverlay(node, item.index)}
         </div>`;
 }
@@ -1951,12 +1867,13 @@ function buildPreviewNodeContent(node) {
             || (typeof window.parseFriendlyErrorMessage === 'function' ? window.parseFriendlyErrorMessage(rawErr) : '生成请求失败');
         const tooltipText = rawErr ? `原始错误: ${rawErr}\n(完整日志请查看历史记录)` : '详细报错请查看历史记录';
         
-        const taskId = (node.pendingTaskInfo && node.pendingTaskInfo.taskId) || node.lastTaskId || '';
+        const taskId = generationRuntime.recoveryTask(node, resultIndex)?.taskId || '';
         const shortTaskId = taskId ? (taskId.length > 12 ? taskId.substring(0, 10) + '...' : taskId) : '';
         const actionBtnText = taskId ? `根据 ID (${shortTaskId}) 重新获取` : '输入 Task ID 重新获取';
         const actionBtnTitle = taskId ? `使用已保存的任务 ID [${taskId}] 重新向服务器拉取生成的图片` : '手动输入服务端的 Task ID 重新拉取图片，避免重复发起请求';
 
-        const actionBtnHtml = `
+        const lovart = generationRuntime.recoveryTask(node, resultIndex)?.lovart;
+        const actionBtnHtml = lovart ? `<button class="preview-error-main-btn preview-fetch-by-taskid-btn" type="button" data-index="${resultIndex}" title="只查询原任务，不会重新生成">取回 Lovart 原图</button>` : node.results?.[resultIndex]?.localAgent ? '' : `
             <button class="preview-error-main-btn preview-fetch-by-taskid-btn" type="button" data-index="${resultIndex}" title="${escapeHtml(actionBtnTitle)}">
                 <svg class="svg-icon" viewBox="0 0 24 24" style="width:14px;height:14px;margin-right:3px;"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
                 <span>${escapeHtml(actionBtnText)}</span>
@@ -2084,8 +2001,7 @@ function buildPreviewNodeContent(node) {
                         const meta = getPreviewImageMeta(item);
                         const rawThumbUrl = getPreviewResultDisplayUrl(item.res, node);
                         const rawFullUrl = getPreviewResultFullUrl(item.res) || item.res.url || '';
-                        const thumbKey = `${node.id}:${item.index}:${rawFullUrl}`;
-                        const isPreparing = previewCanvasThumbLoading.has(thumbKey);
+                        const isPreparing = previewCanvasThumbLoading.get(item.res)?.url === rawFullUrl;
                         const isDownloadErr = !!(item.res.downloadError || (!item.res.imageRef && !rawThumbUrl && rawFullUrl.startsWith('http') && !isPreparing));
 
                         if (!rawThumbUrl && rawFullUrl && !isDownloadErr) schedulePreviewResultCanvasThumbnail(node, item.index);
@@ -2135,52 +2051,12 @@ function buildPreviewNodeContent(node) {
     return innerContent;
 }
 
-function buildNodeInnerContent(node) {
-    if (node.type === 'group') {
-        return buildGroupNodeContent(node);
-    }
-    let innerContent = buildNodeTitleContent(node);
-    const refPanelHtml = buildRefPanelHtml(node);
-
-    // 1. 优先调用节点插件注册表 (实现节点完全解耦与开放扩展)
-    if (window.NodeRegistry && typeof window.NodeRegistry.safeRenderContent === 'function') {
-        const pluginHtml = window.NodeRegistry.safeRenderContent(node, { refPanelHtml });
-        if (pluginHtml !== null && pluginHtml !== undefined) {
-            return innerContent + pluginHtml;
+        function buildNodeInnerContent(node) {
+            if (node.type === 'group') return NodeRegistry.safeRenderContent(node) || '';
+            const title = buildNodeTitleContent(node);
+            const refPanelHtml = buildRefPanelHtml(node);
+            return title + (NodeRegistry.safeRenderContent(node, { refPanelHtml }) ?? '');
         }
-    }
-
-    // 2. 兜底回退到既有单体分支（向后兼容保障）
-    if (node.type === 'text') {
-        innerContent += buildTextNodeContent(node);
-    } else if (node.type === 'parallel') {
-        innerContent += buildParallelNodeContent(node);
-    } else if (node.type === 'folder') {
-        innerContent += buildFolderNodeContent(node);
-    } else if (node.type === 'image') {
-        innerContent += buildImageNodeContent(node);
-    } else if (node.type === 'sketch') {
-        innerContent += buildSketchNodeContent(node);
-    } else if (node.type === 'compare') {
-        innerContent += buildCompareNodeContent(node);
-    } else if (node.type === 'chat') {
-        innerContent += buildChatNodeContent(node, refPanelHtml);
-    } else if (node.type === 'ai') {
-        innerContent += buildAINodeContent(node, refPanelHtml);
-    } else if (node.type === 'preview') {
-        innerContent += buildPreviewNodeContent(node);
-    } else if (node.type === 'crop') {
-        innerContent += buildCropNodeContent(node);
-    } else if (node.type === 'imageProcessor') {
-        innerContent += buildImageProcessorNodeContent(node);
-    } else if (node.type === 'stitch') {
-        innerContent += buildStitchNodeContent(node);
-    } else if (node.type === 'camera') {
-        innerContent += typeof buildCameraNodeContent === 'function' ? buildCameraNodeContent(node) : '';
-    }
-
-    return innerContent;
-}
 
 function selectImageFilenameBase(input) {
     if (!input) return;
@@ -2256,7 +2132,7 @@ function bindImageFilenameRename(nameTag, targetResolver) {
 }
 
 function bindNodeEvents(el, node) {
-    // === 绑定事件 ===
+
     const textContent = el.querySelector('.node-content-text');
     if (textContent) {
         textContent.addEventListener('mousedown', e => e.stopPropagation());
@@ -2265,11 +2141,23 @@ function bindNodeEvents(el, node) {
             if (!raw && target.innerHTML !== '') {
                 target.innerHTML = '';
             }
-            node.content = target.innerText;
-            renderEdges();
+            if (node.type === 'text') window.updateCanvasTextEdit(textContent, node.id, 'content', target.innerText);
+            else node.content = target.innerText;
+            scheduleRenderEdgesThrottled();
         };
-        textContent.addEventListener('input', e => syncTextContent(e.target));
-        textContent.addEventListener('blur', e => syncTextContent(e.target));
+        textContent.addEventListener('compositionstart', () => { textContent._isComposing = true; });
+        textContent.addEventListener('compositionend', () => {
+            textContent._isComposing = false;
+            syncTextContent(textContent);
+        });
+        textContent.addEventListener('input', e => {
+            if (!textContent._isComposing && !e.isComposing) syncTextContent(textContent);
+        });
+        textContent.addEventListener('blur', () => {
+
+            if (!textContent._isComposing && textContent.isConnected && state.nodes.includes(node)) syncTextContent(textContent);
+            window.flushCanvasTextEdit(textContent);
+        });
     }
     const debugNodeActions = el.querySelectorAll('.debug-node-action');
     debugNodeActions.forEach(btn => {
@@ -2281,1041 +2169,7 @@ function bindNodeEvents(el, node) {
         });
     });
     
-    if (node.type === 'chat') {
-        const chatInput = el.querySelector(`#chat-input-${node.id}`);
-        const historyCountInput = el.querySelector('.chat-history-count');
-        const chatActionButtons = el.querySelectorAll('.chat-bubble-action');
-        const chatBubbleImages = el.querySelectorAll('.chat-bubble-image');
-        
-            if (chatInput) {
-                if (typeof cleanEditorEmptyArtifacts === 'function') {
-                    cleanEditorEmptyArtifacts(chatInput);
-                }
-                chatInput.addEventListener('mousedown', e => {
-                    focusNodeSelection(node.id);
-                    if (typeof ensureEditorCaretValid === 'function') {
-                        setTimeout(() => ensureEditorCaretValid(chatInput), 0);
-                    }
-                    e.stopPropagation();
-                });
-                chatInput.addEventListener('compositionstart', () => {
-                    chatInput._isComposing = true;
-                });
-                chatInput.addEventListener('compositionupdate', () => {
-                    chatInput._isComposing = true;
-                });
-                chatInput.addEventListener('compositionend', () => {
-                    chatInput._isComposing = false;
-                    node.chatDraft = serializePromptRichText(chatInput);
-                    if (typeof cleanEditorEmptyArtifacts === 'function') cleanEditorEmptyArtifacts(chatInput);
-                    savePromptSelection(chatInput);
-                });
-                chatInput.addEventListener('input', e => {
-                    if (chatInput._isComposing || e.isComposing) return;
-                    node.chatDraft = serializePromptRichText(e.target);
-                    if (typeof cleanEditorEmptyArtifacts === 'function') cleanEditorEmptyArtifacts(chatInput);
-                    savePromptSelection(chatInput);
-                });
-            chatInput.addEventListener('focus', () => {
-                if (typeof ensureEditorCaretValid === 'function') {
-                    ensureEditorCaretValid(chatInput);
-                }
-                savePromptSelection(chatInput);
-            });
-            chatInput.addEventListener('mouseup', () => savePromptSelection(chatInput));
-            chatInput.addEventListener('keyup', (e) => {
-                if (chatInput._isComposing || e.isComposing || e.keyCode === 229) return;
-                savePromptSelection(chatInput);
-            });
-            chatInput.addEventListener('click', (e) => {
-                const delBtn = e.target.closest ? e.target.closest('.prompt-ref-del') : null;
-                if (delBtn) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const token = delBtn.closest('.prompt-ref-token');
-                    if (token && chatInput.contains(token)) {
-                        const prev = token.previousSibling;
-                        const next = token.nextSibling;
-                        token.remove();
-                        if (next && next.nodeType === Node.TEXT_NODE && next.nodeValue.startsWith('\u200B')) {
-                            next.nodeValue = next.nodeValue.replace(/^\u200B+/, '');
-                        }
-                        const sel = window.getSelection();
-                        const range = document.createRange();
-                        if (prev && prev.nodeType === Node.TEXT_NODE) {
-                            range.setStart(prev, prev.nodeValue.length);
-                        } else if (next && next.nodeType === Node.TEXT_NODE) {
-                            range.setStart(next, 0);
-                        } else {
-                            range.selectNodeContents(chatInput);
-                            range.collapse(false);
-                        }
-                        range.collapse(true);
-                        if (sel) {
-                            sel.removeAllRanges();
-                            sel.addRange(range);
-                        }
-                        savePromptSelection(chatInput);
-                        if (typeof cleanEditorEmptyArtifacts === 'function') cleanEditorEmptyArtifacts(chatInput);
-                        chatInput.dispatchEvent(new Event('input', { bubbles: true }));
-                        recordHistory();
-                    }
-                }
-            });
-            chatInput.addEventListener('keydown', e => {
-                if (chatInput._isComposing || e.isComposing || e.keyCode === 229) {
-                    return;
-                }
-                if ((e.ctrlKey || e.altKey || e.metaKey) && /^[1-9]$/.test(e.key)) {
-                    const refIndex = parseInt(e.key, 10) - 1;
-                    if ((node.orderedRefImages || []).length > refIndex) {
-                        e.preventDefault();
-                        insertPromptRefAtCursor(node.id, refIndex);
-                    }
-                    return;
-                }
-                if (e.key === 'Backspace') {
-                    if (typeof handleRichEditorBackspace === 'function' && handleRichEditorBackspace(e, chatInput)) {
-                        return;
-                    }
-                }
-                if (e.key === 'Delete') {
-                    if (typeof handleRichEditorDelete === 'function' && handleRichEditorDelete(e, chatInput)) {
-                        return;
-                    }
-                }
-                if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    sendChatMessage(node.id);
-                    return;
-                }
-                if (e.key === 'Enter' && e.shiftKey) {
-                    e.preventDefault();
-                    document.execCommand('insertLineBreak');
-                }
-            });
-            chatInput.addEventListener('paste', (e) => handleRichEditorPaste(e, node.id));
-            chatInput.addEventListener('copy', (e) => {
-                if (typeof handleRichEditorCopy === 'function') handleRichEditorCopy(e, chatInput);
-            });
-            chatInput.addEventListener('cut', (e) => {
-                if (typeof handleRichEditorCut === 'function') handleRichEditorCut(e, chatInput);
-            });
-            chatInput.addEventListener('mouseover', (e) => {
-                const targetEl = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-                const token = targetEl && targetEl.closest ? targetEl.closest('.prompt-ref-token') : null;
-                if (!token || !chatInput.contains(token)) return;
-                if (token.dataset.refUrl) showPromptRefTooltip(token.dataset.refUrl, e.clientX, e.clientY);
-            });
-            chatInput.addEventListener('mousemove', (e) => {
-                const targetEl = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-                const token = targetEl && targetEl.closest ? targetEl.closest('.prompt-ref-token') : null;
-                if (token && chatInput.contains(token) && token.dataset.refUrl) {
-                    if (!promptRefTooltip.classList.contains('show')) showPromptRefTooltip(token.dataset.refUrl, e.clientX, e.clientY);
-                    else movePromptRefTooltip(e.clientX, e.clientY);
-                }
-            });
-            chatInput.addEventListener('mouseout', (e) => {
-                const targetEl = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-                const token = targetEl && targetEl.closest ? targetEl.closest('.prompt-ref-token') : null;
-                if (!token || !chatInput.contains(token)) return;
-                const nextToken = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('.prompt-ref-token') : null;
-                if (nextToken !== token) hidePromptRefTooltip();
-            });
-            chatInput.addEventListener('blur', () => hidePromptRefTooltip());
-        }
-        if (historyCountInput) {
-            historyCountInput.addEventListener('mousedown', e => e.stopPropagation());
-            historyCountInput.addEventListener('change', e => {
-                let val = parseInt(e.target.value, 10);
-                if (isNaN(val) || val < 1) val = 1;
-                if (val > 99) val = 99;
-                node.historyCount = val;
-                e.target.value = val;
-                recordHistory();
-            });
-        }
-        const clearBtn = el.querySelector('[data-action="clear-chat-history"]');
-        if (clearBtn) {
-            clearBtn.addEventListener('mousedown', e => { e.stopPropagation(); e.preventDefault(); });
-            clearBtn.addEventListener('click', e => {
-                e.stopPropagation();
-                if (!Array.isArray(node.messages) || node.messages.length === 0) return;
-                node.messages = [];
-                markNodeDirty(node.id);
-                renderNodes();
-                recordHistory();
-                showToast('已清空对话记录');
-            });
-        }
-        chatActionButtons.forEach(btn => {
-            btn.addEventListener('mousedown', e => { e.stopPropagation(); e.preventDefault(); });
-            btn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                const msgIndex = parseInt(btn.dataset.msgIndex, 10);
-                const msg = (node.messages || [])[msgIndex];
-                if (!msg) return;
-                if (btn.dataset.action === 'copy-chat-msg') {
-                    const text = getPromptDisplayText(normalizeLegacyPromptRefs(msg.content || ''));
-                    try {
-                        await navigator.clipboard.writeText(text);
-                        if (window.morphIcon) {
-                            window.morphIcon(btn, '<polyline points="20 6 9 17 4 12"/>', 'snappy');
-                            setTimeout(() => {
-                                window.morphIcon(btn, '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>', 'snappy');
-                            }, 1500);
-                        }
-                        showToast('已复制消息');
-                    } catch (err) {
-                        showToast('复制失败');
-                    }
-                } else if (btn.dataset.action === 'rewrite-chat-msg') {
-                    setChatDraft(node.id, msg.content || '', true);
-                } else if (btn.dataset.action === 'delete-chat-msg') {
-                    node.messages.splice(msgIndex, 1);
-                    markNodeDirty(node.id);
-                    renderNodes();
-                    recordHistory();
-                    showToast('已删除消息');
-                }
-            });
-        });
-        chatBubbleImages.forEach(img => {
-            img.addEventListener('mousedown', e => e.stopPropagation());
-            img.addEventListener('dblclick', (e) => {
-                e.stopPropagation();
-                openLightboxSingle(img.dataset.chatImageUrl || img.src, { name: '对话图片' });
-            });
-        });
-        setTimeout(() => {
-            const listEl = document.getElementById(`chat-list-${node.id}`);
-            if (listEl) listEl.scrollTop = listEl.scrollHeight;
-        }, 10);
-    }
-
-    if (node.type === 'ai' || node.type === 'chat') {
-        observeFolderReferenceThumbnails(el);
-        const refItems = el.querySelectorAll('.ref-img-item');
-        refItems.forEach(item => {
-            let previewTimer = null;
-            item.addEventListener('mouseenter', (e) => {
-                if (state.interaction.dragRefIndex !== null) return;
-                const idx = parseInt(item.dataset.index);
-                const nodeRefImages = node.orderedRefImages || [];
-                const refItem = nodeRefImages[idx];
-                if (!refItem) return;
-                
-                const imgSrc = getReferenceCanvasDisplayUrl(refItem);
-                const largeUrl = refItem.originalUrl || refItem.fullImage || refItem.url || imgSrc;
-                if (!largeUrl) return;
-
-                previewTimer = setTimeout(() => {
-                    if (typeof showThumbnailLargePreview === 'function') {
-                        showThumbnailLargePreview(largeUrl, e.clientX, e.clientY);
-                    }
-                }, 500);
-            });
-
-            item.addEventListener('mousemove', (e) => {
-                if (typeof moveThumbnailLargePreview === 'function') {
-                    moveThumbnailLargePreview(e.clientX, e.clientY);
-                }
-            });
-
-            const clearPreview = () => {
-                if (previewTimer) {
-                    clearTimeout(previewTimer);
-                    previewTimer = null;
-                }
-                if (typeof hideThumbnailLargePreview === 'function') {
-                    hideThumbnailLargePreview();
-                }
-            };
-            item.addEventListener('mouseleave', clearPreview);
-
-            item.addEventListener('mousedown', (e) => {
-                clearPreview();
-                e.preventDefault();
-                e.stopPropagation(); 
-                const idx = parseInt(item.dataset.index);
-                let currentIdx = idx;
-                let isDrag = false;
-                const startX = e.clientX; const startY = e.clientY;
-                
-                const mouseMoveHandler = (moveEvent) => {
-                    if (!isDrag && (Math.abs(moveEvent.clientX - startX) > 3 || Math.abs(moveEvent.clientY - startY) > 3)) {
-                        isDrag = true;
-                        state.interaction.dragRefIndex = idx;
-                        item.classList.add('ref-drag-ghost');
-                        
-                        let dragThumbnail = document.getElementById('drag-ref-thumbnail-preview');
-                        if (!dragThumbnail) {
-                            dragThumbnail = document.createElement('div');
-                            dragThumbnail.id = 'drag-ref-thumbnail-preview';
-                            dragThumbnail.style.position = 'fixed';
-                            dragThumbnail.style.pointerEvents = 'none';
-                            dragThumbnail.style.zIndex = '99999';
-                            dragThumbnail.style.width = '64px';
-                            dragThumbnail.style.height = '64px';
-                            dragThumbnail.style.borderRadius = 'var(--radius-sm, 8px)';
-                            dragThumbnail.style.border = '2px solid var(--accent, #3b82f6)';
-                            dragThumbnail.style.boxShadow = 'var(--shadow-card, 0 4px 12px rgba(0,0,0,0.15))';
-                            dragThumbnail.style.background = 'var(--surface, #ffffff)';
-                            dragThumbnail.style.backgroundSize = 'cover';
-                            dragThumbnail.style.backgroundPosition = 'center';
-                            dragThumbnail.style.backgroundRepeat = 'no-repeat';
-                            dragThumbnail.style.opacity = '0.8';
-                            dragThumbnail.style.transform = 'translate(12px, 12px)';
-                            document.body.appendChild(dragThumbnail);
-                        }
-                        
-                        const imgEl = item.querySelector('img');
-                        if (imgEl && imgEl.src) {
-                            dragThumbnail.style.backgroundImage = `url(${JSON.stringify(imgEl.src)})`;
-                            dragThumbnail.innerHTML = '';
-                            dragThumbnail.style.display = 'block';
-                        } else {
-                            dragThumbnail.style.backgroundImage = 'none';
-                            dragThumbnail.style.display = 'block';
-                            const badge = item.querySelector('.ref-img-badge');
-                            const badgeText = badge ? badge.textContent : '';
-                            dragThumbnail.innerHTML = `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--text-soft, #6b7280); font-weight:bold; background:var(--surface-soft, #f3f4f6); border-radius:var(--radius-sm, 8px);">${badgeText || 'Pic'}</div>`;
-                        }
-                    }
-                    
-                    if(isDrag) {
-                        const dragThumbnail = document.getElementById('drag-ref-thumbnail-preview');
-                        if (dragThumbnail) {
-                            dragThumbnail.style.left = `${moveEvent.clientX}px`;
-                            dragThumbnail.style.top = `${moveEvent.clientY}px`;
-                        }
-                        
-                        const dropTarget = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest('.ref-img-item');
-                        if (dropTarget && dropTarget.dataset.nodeid === node.id) {
-                            const dropIdx = parseInt(dropTarget.dataset.index, 10);
-                            if (dropIdx === currentIdx || Number.isNaN(dropIdx)) return;
-                            const arr = node.orderedRefImages;
-                            if (!Array.isArray(arr) || currentIdx < 0 || currentIdx >= arr.length || dropIdx < 0 || dropIdx >= arr.length) return;
-                            const moved = arr.splice(currentIdx, 1)[0];
-                            arr.splice(dropIdx, 0, moved);
-                            
-                            currentIdx = dropIdx;
-                            state.interaction.dragRefIndex = dropIdx; 
-                            markNodeDirty(node.id);
-                            renderNodes(); updateAlignPanelVisibility();
-                        }
-                    }
-                };
-                
-                const mouseUpHandler = () => {
-                    document.removeEventListener('mousemove', mouseMoveHandler);
-                    document.removeEventListener('mouseup', mouseUpHandler);
-                    window.removeEventListener('blur', mouseUpHandler);
-                    state.interaction.dragRefIndex = null;
-                    
-                    const dragThumbnail = document.getElementById('drag-ref-thumbnail-preview');
-                    if (dragThumbnail) {
-                        dragThumbnail.style.display = 'none';
-                        dragThumbnail.innerHTML = '';
-                    }
-                    
-                    if(!isDrag && (node.type === 'ai' || node.type === 'chat')) {
-                        insertPromptRefAtCursor(node.id, idx, { recordHistory: false });
-                        updateAlignPanelVisibility();
-                        return;
-                    }
-                    if (isDrag) {
-                        // 拖拽改变了参考图顺序后，同步更新输入框中可能引用的图片缩略图及状态
-                        const promptEditor = getRichRefEditor ? getRichRefEditor(node.id) : null;
-                        if (promptEditor && node.type === 'ai') {
-                            const serialized = serializePromptRichText(promptEditor);
-                            node.prompt = serialized;
-                            if (typeof setRichEditorContent === 'function') {
-                                setRichEditorContent(promptEditor, serialized, node.orderedRefImages || [], false);
-                            }
-                        } else if (node.type === 'chat') {
-                            const chatInput = document.getElementById(`chat-input-${node.id}`);
-                            if (chatInput && typeof setRichEditorContent === 'function') {
-                                const serialized = serializePromptRichText(chatInput);
-                                node.chatDraft = serialized;
-                                setRichEditorContent(chatInput, serialized, node.orderedRefImages || [], false);
-                            }
-                        }
-                    }
-                    recordHistory();
-                    markNodeDirty(node.id);
-                    renderNodes(); updateAlignPanelVisibility();
-                };
-                document.addEventListener('mousemove', mouseMoveHandler);
-                document.addEventListener('mouseup', mouseUpHandler);
-                window.addEventListener('blur', mouseUpHandler);
-            });
-        });
-
-
-        // 模型下拉列表公用逻辑
-        const msTrigger = el.querySelector('.ms-trigger');
-        const msDropdown = el.querySelector('.ms-dropdown');
-        const msSearch = el.querySelector('.ms-search');
-        const msList = el.querySelector('.ms-list');
-
-        if (msTrigger && msDropdown) {
-            msTrigger.addEventListener('mousedown', (e) => {
-                e.stopPropagation();
-                focusNodeSelection(node.id);
-                const isShowing = msDropdown.classList.contains('show');
-                document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
-                    dropdownEl.classList.remove('show');
-                    dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
-                });
-                if (!isShowing) {
-                    msDropdown.classList.add('show');
-                    el.classList.add('model-dropdown-open');
-                    renderDropdownList(msList, node.id, '');
-                    setTimeout(() => msSearch.focus(), 50);
-                } else {
-                    el.classList.remove('model-dropdown-open');
-                }
-            });
-            msDropdown.addEventListener('mousedown', e => e.stopPropagation());
-            msDropdown.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
-            if(msSearch) msSearch.addEventListener('input', (e) => renderDropdownList(msList, node.id, e.target.value));
-            msTrigger.addEventListener('wheel', (e) => {
-                if (!isSelectedAINodeControlTarget(e.target)) return;
-                if (!(window.appSettings && window.appSettings.aiParamWheelCycle)) return;
-                if (msDropdown.classList.contains('show')) return;
-                e.preventDefault();
-                e.stopPropagation();
-                cycleNodeModel(node.id, e.deltaY > 0 ? 1 : -1);
-            }, { passive: false });
-        }
-
-        // 仅 AI 画图专属的输入与生成绑定
-        if (node.type === 'ai') {
-            const aiPrompt = el.querySelector('.node-ai-prompt');
-            const aiRatio = el.querySelector('.node-ai-ratio');
-            const aiSize = el.querySelector('.node-ai-size');
-            const aiCount = el.querySelector('.node-ai-count');
-            const aiGenerationMode = el.querySelector('.node-ai-generation-mode');
-            const aiQuality = el.querySelector('.node-ai-quality');
-            const aiFormat = el.querySelector('.node-ai-format');
-            const aiBackground = el.querySelector('.node-ai-background');
-            const aiThinking = el.querySelector('.node-ai-thinking');
-            const aiGrounding = el.querySelector('.node-ai-grounding');
-            const aiBtn = el.querySelector('.node-ai-btn');
-            const aiStopBtn = el.querySelector('.node-ai-stop-btn');
-            const aiControlPanel = el.querySelector('.ai-control-panel');
-            const promptFavToolbar = el.querySelector('.prompt-fav-toolbar');
-            const promptFavBtn = el.querySelector('.prompt-fav-btn');
-            const promptFavMenu = el.querySelector('.prompt-fav-menu');
-            const paramFavBtn = el.querySelector('.ai-param-fav-toggle');
-            const paramFavChips = el.querySelectorAll('.ai-param-fav-chip');
-            const reverseRefPanel = el.querySelector('.reverse-ref-panel');
-            const reverseRefCheckbox = el.querySelector('.reverse-ref-checkbox');
-            const reverseModelSelect = el.querySelector('.reverse-model-select');
-            const reversePromptInput = el.querySelector('.reverse-prompt-input');
-            const reversePromptFavBtn = el.querySelector('.reverse-prompt-fav-btn');
-            const reversePromptMenu = el.querySelector('.reverse-prompt-menu');
-            const updateGPTSizesDropdown = () => {
-                const isGPTModel = typeof window.isGPTImageModel === 'function' && window.isGPTImageModel(node.model);
-                if (!isGPTModel) return;
-                if (!aiSize) return;
-                const ratio = node.aspectRatio || 'Auto';
-                const sizes = GPT_IMAGE_RATIO_SIZES[ratio] || GPT_IMAGE_RATIO_SIZES['Auto'];
-                
-                const currentValue = node.imageSize || 'Auto';
-                const activeOption = sizes.find(opt => opt.value === currentValue) || sizes[0] || { value: currentValue, label: currentValue };
-                
-                const optionHtml = sizes.map(option => `
-                    <button class="ai-param-option ${option.value === currentValue ? 'active' : ''}" type="button" data-value="${escapeHtml(option.value)}">
-                        ${escapeHtml(option.label)}
-                    </button>
-                `).join('');
-                
-                const optionsContainer = aiSize.querySelector('.ai-param-options');
-                if (optionsContainer) {
-                    optionsContainer.innerHTML = optionHtml;
-                    const options = optionsContainer.querySelectorAll('.ai-param-option');
-                    options.forEach(option => {
-                        option.addEventListener('click', e => {
-                            e.stopPropagation();
-                            updateAIParamValue(aiSize, 'imageSize', option.dataset.value);
-                            aiSize.classList.remove('open');
-                            el.classList.remove('param-dropdown-open');
-                        });
-                    });
-                }
-                
-                const triggerText = aiSize.querySelector('.ai-param-trigger span');
-                const trigger = aiSize.querySelector('.ai-param-trigger');
-                if (triggerText) triggerText.textContent = activeOption.label;
-                if (trigger) trigger.title = activeOption.label;
-                aiSize.dataset.value = activeOption.value;
-            };
-
-            const refreshParamFavoriteState = () => {
-                const activeFavoriteId = typeof getAIParamFavoriteId === 'function' ? getAIParamFavoriteId(node) : '';
-                const active = !!activeFavoriteId;
-                if (paramFavBtn) {
-                    paramFavBtn.classList.toggle('active', active);
-                    paramFavBtn.textContent = active ? '已收藏参数' : '收藏参数';
-                }
-                el.querySelectorAll('.ai-param-fav-chip').forEach(chip => {
-                    const isActive = chip.dataset.favoriteId === activeFavoriteId;
-                    chip.classList.toggle('active', isActive);
-                    chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-                });
-            };
-            if (!window.__aiParamMenuCloseBound) {
-                document.addEventListener('mousedown', e => {
-                    if (e.target.closest('.ai-param-menu')) return;
-                    document.querySelectorAll('.ai-param-menu.open').forEach(menu => {
-                        menu.classList.remove('open');
-                        menu.closest('.node')?.classList.remove('param-dropdown-open');
-                    });
-                });
-                window.__aiParamMenuCloseBound = true;
-            }
-            const closeAIParamMenus = (exceptMenu = null) => {
-                document.querySelectorAll('.ai-param-menu.open').forEach(menu => {
-                    if (menu === exceptMenu) return;
-                    menu.classList.remove('open');
-                    menu.closest('.node')?.classList.remove('param-dropdown-open');
-                });
-            };
-            const syncAIParamMenuValue = (menu, value) => {
-                if (!menu) return;
-                const nextValue = String(value);
-                menu.dataset.value = nextValue;
-                const options = Array.from(menu.querySelectorAll('.ai-param-option'));
-                options.forEach(option => option.classList.toggle('active', option.dataset.value === nextValue));
-                const activeOption = options.find(option => option.dataset.value === nextValue) || options[0];
-                const triggerText = menu.querySelector('.ai-param-trigger span');
-                const trigger = menu.querySelector('.ai-param-trigger');
-                if (activeOption && triggerText) triggerText.textContent = activeOption.textContent.trim();
-                if (activeOption && trigger) trigger.title = activeOption.textContent.trim();
-            };
-            const updateAIParamValue = (menu, propName, value) => {
-                const nextValue = String(value);
-                const isGPT2 = typeof window.isGPTImage2Model === 'function' && window.isGPTImage2Model(node.model);
-                
-                if (propName === 'imageSize' && isGPT2 && nextValue === '__custom__') {
-                    closeAIParamMenus();
-                    setTimeout(() => {
-                        const currentVal = node.imageSize && node.imageSize !== 'auto' ? node.imageSize : '1920x1080';
-                        const userInput = prompt('请输入自定义分辨率 (例如 1920x1080):', currentVal);
-                        if (userInput === null) return;
-                        const trimmed = String(userInput || '').trim();
-                        if (!trimmed) return;
-                        const normalized = typeof window.normalizeGPTImage2Resolution === 'function'
-                            ? window.normalizeGPTImage2Resolution(trimmed)
-                            : trimmed;
-                        if (normalized && normalized !== 'auto') {
-                            const cleanedInput = trimmed.replace(/[×*,\s]+/g, 'x').toLowerCase();
-                            if (normalized.toLowerCase() !== cleanedInput) {
-                                showToast(`已自动调整为最接近的支持分辨率: ${normalized}`, 'info');
-                            }
-                            node.imageSize = normalized;
-                            saveLastAIParams(node);
-                            refreshParamFavoriteState();
-                            markNodeDirty(node.id);
-                            renderNodes();
-                            recordHistory();
-                        } else {
-                            showToast('输入的分辨率格式无效', 'warning');
-                        }
-                    }, 50);
-                    return;
-                }
-                
-                const isGPTModel = typeof window.isGPTImageModel === 'function' && window.isGPTImageModel(node.model);
-                
-                if (propName === 'aspectRatio' && isGPTModel) {
-                    const oldRatio = String(node.aspectRatio || 'Auto');
-                    const oldSizes = GPT_IMAGE_RATIO_SIZES[oldRatio] || GPT_IMAGE_RATIO_SIZES['Auto'];
-                    const currentSize = String(node.imageSize || 'Auto');
-                    const oldIndex = oldSizes.findIndex(opt => opt.value.toLowerCase() === currentSize.toLowerCase());
-                    
-                    node.aspectRatio = nextValue;
-                    
-                    const newSizes = GPT_IMAGE_RATIO_SIZES[nextValue] || GPT_IMAGE_RATIO_SIZES['Auto'];
-                    const targetIndex = oldIndex >= 0 && oldIndex < newSizes.length ? oldIndex : 0;
-                    node.imageSize = newSizes[targetIndex].value;
-                    
-                    saveLastAIParams(node);
-                    refreshParamFavoriteState();
-                    syncAIParamMenuValue(menu, nextValue);
-                    updateGPTSizesDropdown();
-                    recordHistory();
-                    return;
-                }
-                
-                if (String(node[propName] || '') === nextValue) {
-                    syncAIParamMenuValue(menu, nextValue);
-                    return;
-                }
-                node[propName] = nextValue;
-                saveLastAIParams(node);
-                refreshParamFavoriteState();
-                syncAIParamMenuValue(menu, nextValue);
-                recordHistory();
-            };
-            const stepAIParamMenu = (menu, propName, step) => {
-                let options = Array.from(menu.querySelectorAll('.ai-param-option'));
-                options = options.filter(opt => opt.dataset.value !== '__custom__');
-                if (options.length <= 1) return;
-                const currentValue = String(node[propName] || menu.dataset.value || '');
-                const currentIndex = options.findIndex(option => option.dataset.value === currentValue);
-                const safeIndex = currentIndex >= 0 ? currentIndex : 0;
-                const nextOption = options[(safeIndex + step + options.length) % options.length];
-                if (nextOption) updateAIParamValue(menu, propName, nextOption.dataset.value);
-            };
-            const bindAIParamMenu = (menu, propName) => {
-                if (!menu) return;
-                const trigger = menu.querySelector('.ai-param-trigger');
-                const options = menu.querySelectorAll('.ai-param-option');
-                if (trigger) {
-                    trigger.addEventListener('mousedown', () => {
-                        focusNodeSelection(node.id);
-                    });
-                    trigger.addEventListener('click', e => {
-                        e.stopPropagation();
-                        document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
-                            dropdownEl.classList.remove('show');
-                            dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
-                        });
-                        const shouldOpen = !menu.classList.contains('open');
-                        closeAIParamMenus(menu);
-                        menu.classList.toggle('open', shouldOpen);
-                        el.classList.toggle('param-dropdown-open', shouldOpen);
-                    });
-                }
-                options.forEach(option => {
-                    option.addEventListener('click', e => {
-                        e.stopPropagation();
-                        updateAIParamValue(menu, propName, option.dataset.value);
-                        menu.classList.remove('open');
-                        el.classList.remove('param-dropdown-open');
-                    });
-                });
-                menu.addEventListener('wheel', e => {
-                    if (!isSelectedAINodeControlTarget(e.target)) return;
-                    if (!(window.appSettings && window.appSettings.aiParamWheelCycle)) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    stepAIParamMenu(menu, propName, e.deltaY > 0 ? 1 : -1);
-                }, { passive: false });
-            };
-            const bindFavoriteMenu = (menu, onSelect, options = {}) => {
-                if (!menu) return;
-                const preserveEditor = options && options.preserveEditorFocus;
-                const trigger = menu.querySelector('.ai-param-trigger');
-                const optionButtons = menu.querySelectorAll('.ai-param-option');
-                if (trigger) {
-                    trigger.addEventListener('mousedown', e => {
-                        if (preserveEditor) {
-                            if (typeof savePromptSelection === 'function') savePromptSelection(preserveEditor);
-                            e.preventDefault();
-                        }
-                        focusNodeSelection(node.id);
-                    });
-                    trigger.addEventListener('click', e => {
-                        e.stopPropagation();
-                        if (trigger.disabled) return;
-                        document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
-                            dropdownEl.classList.remove('show');
-                            dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
-                        });
-                        const shouldOpen = !menu.classList.contains('open');
-                        closeAIParamMenus(menu);
-                        menu.classList.toggle('open', shouldOpen);
-                        el.classList.toggle('param-dropdown-open', shouldOpen);
-                    });
-                }
-                optionButtons.forEach(option => {
-                    option.addEventListener('mousedown', e => {
-                        if (preserveEditor) {
-                            if (typeof savePromptSelection === 'function') savePromptSelection(preserveEditor);
-                            e.preventDefault();
-                        }
-                    });
-                    option.addEventListener('click', e => {
-                        e.stopPropagation();
-                        if (typeof onSelect === 'function') onSelect(option.dataset.favoriteId);
-                        menu.classList.remove('open');
-                        el.classList.remove('param-dropdown-open');
-                    });
-                });
-            };
-
-            if (aiPrompt) {
-                if (typeof cleanEditorEmptyArtifacts === 'function') {
-                    cleanEditorEmptyArtifacts(aiPrompt);
-                }
-                aiPrompt.addEventListener('mousedown', e => {
-                    focusNodeSelection(node.id);
-                    if (typeof ensureEditorCaretValid === 'function') {
-                        setTimeout(() => ensureEditorCaretValid(aiPrompt), 0);
-                    }
-                    e.stopPropagation();
-                });
-                aiPrompt.addEventListener('compositionstart', () => {
-                    aiPrompt._isComposing = true;
-                    if (typeof hideRichEditorEnterHint === 'function') hideRichEditorEnterHint(aiPrompt);
-                });
-                aiPrompt.addEventListener('compositionupdate', () => {
-                    aiPrompt._isComposing = true;
-                });
-                aiPrompt.addEventListener('compositionend', () => {
-                    aiPrompt._isComposing = false;
-                    node.prompt = serializePromptRichText(aiPrompt);
-                    if (typeof cleanEditorEmptyArtifacts === 'function') cleanEditorEmptyArtifacts(aiPrompt);
-                    savePromptSelection(aiPrompt);
-                    window.scheduleAiPromptAutoGrow?.(node.id, el);
-                    requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                });
-                aiPrompt.addEventListener('input', e => {
-                    if (aiPrompt._isComposing || e.isComposing) return;
-                    node.prompt = serializePromptRichText(e.target);
-                    if (typeof cleanEditorEmptyArtifacts === 'function') cleanEditorEmptyArtifacts(aiPrompt);
-                    savePromptSelection(aiPrompt);
-                    window.scheduleAiPromptAutoGrow?.(node.id, el);
-                    requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                });
-                aiPrompt.addEventListener('focus', () => {
-                    if (typeof ensureEditorCaretValid === 'function') {
-                        ensureEditorCaretValid(aiPrompt);
-                    }
-                    savePromptSelection(aiPrompt);
-                    requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                });
-                aiPrompt.addEventListener('mouseup', () => {
-                    savePromptSelection(aiPrompt);
-                    requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                });
-                aiPrompt.addEventListener('keyup', (e) => {
-                    if (aiPrompt._isComposing || e.isComposing || e.keyCode === 229) return;
-                    savePromptSelection(aiPrompt);
-                    requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                });
-                aiPrompt.addEventListener('click', (e) => {
-                    const delBtn = e.target.closest ? e.target.closest('.prompt-ref-del') : null;
-                    if (delBtn) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const token = delBtn.closest('.prompt-ref-token');
-                        if (token && aiPrompt.contains(token)) {
-                            const prev = token.previousSibling;
-                            const next = token.nextSibling;
-                            token.remove();
-                            if (next && next.nodeType === Node.TEXT_NODE && next.nodeValue.startsWith('\u200B')) {
-                                next.nodeValue = next.nodeValue.replace(/^\u200B+/, '');
-                            }
-                            const sel = window.getSelection();
-                            const range = document.createRange();
-                            if (prev && prev.nodeType === Node.TEXT_NODE) {
-                                range.setStart(prev, prev.nodeValue.length);
-                            } else if (next && next.nodeType === Node.TEXT_NODE) {
-                                range.setStart(next, 0);
-                            } else {
-                                range.selectNodeContents(aiPrompt);
-                                range.collapse(false);
-                            }
-                            range.collapse(true);
-                            if (sel) {
-                                sel.removeAllRanges();
-                                sel.addRange(range);
-                            }
-                            savePromptSelection(aiPrompt);
-                            if (typeof cleanEditorEmptyArtifacts === 'function') cleanEditorEmptyArtifacts(aiPrompt);
-                            aiPrompt.dispatchEvent(new Event('input', { bubbles: true }));
-                            recordHistory();
-                            requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                        }
-                    }
-                });
-                aiPrompt.addEventListener('keydown', (e) => {
-                    if (aiPrompt._isComposing || e.isComposing || e.keyCode === 229) {
-                        return;
-                    }
-                    if ((e.ctrlKey || e.altKey || e.metaKey) && /^[1-9]$/.test(e.key)) {
-                        const refIndex = parseInt(e.key, 10) - 1;
-                        if ((node.orderedRefImages || []).length > refIndex) {
-                            e.preventDefault();
-                            insertPromptRefAtCursor(node.id, refIndex);
-                        }
-                        return;
-                    }
-                    if (e.key === 'Backspace') {
-                        if (typeof handleRichEditorBackspace === 'function' && handleRichEditorBackspace(e, aiPrompt)) {
-                            requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                            return;
-                        }
-                    }
-                    if (e.key === 'Delete') {
-                        if (typeof handleRichEditorDelete === 'function' && handleRichEditorDelete(e, aiPrompt)) {
-                            requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                            return;
-                        }
-                    }
-                    if (e.key === 'Enter') {
-                        e.preventDefault();
-                        hideRichEditorEnterHint(aiPrompt);
-                        if (e.shiftKey) {
-                            document.execCommand('insertLineBreak');
-                            requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                            return;
-                        }
-                        if (e.ctrlKey || (typeof shouldGenerateFromBlankLine === 'function' && shouldGenerateFromBlankLine(aiPrompt))) {
-                            generateAIImage(node.id);
-                            return;
-                        }
-                        document.execCommand('insertLineBreak');
-                        requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                    }
-                });
-                aiPrompt.addEventListener('paste', (e) => {
-                    handleRichEditorPaste(e, node.id);
-                    requestAnimationFrame(() => {
-                        updateRichEditorEnterHint(aiPrompt);
-                        window.scheduleAiPromptAutoGrow?.(node.id, el);
-                    });
-                });
-                aiPrompt.addEventListener('copy', (e) => {
-                    if (typeof handleRichEditorCopy === 'function') handleRichEditorCopy(e, aiPrompt);
-                });
-                aiPrompt.addEventListener('cut', (e) => {
-                    if (typeof handleRichEditorCut === 'function') handleRichEditorCut(e, aiPrompt);
-                    requestAnimationFrame(() => updateRichEditorEnterHint(aiPrompt));
-                });
-                aiPrompt.addEventListener('mouseover', (e) => {
-                    const targetEl = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-                    const token = targetEl && targetEl.closest ? targetEl.closest('.prompt-ref-token') : null;
-                    if (!token || !aiPrompt.contains(token)) return;
-                    if (token.dataset.refUrl) showPromptRefTooltip(token.dataset.refUrl, e.clientX, e.clientY);
-                });
-                aiPrompt.addEventListener('mousemove', (e) => {
-                    const targetEl = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-                    const token = targetEl && targetEl.closest ? targetEl.closest('.prompt-ref-token') : null;
-                    if (token && aiPrompt.contains(token) && token.dataset.refUrl) {
-                        if (!promptRefTooltip.classList.contains('show')) showPromptRefTooltip(token.dataset.refUrl, e.clientX, e.clientY);
-                        else movePromptRefTooltip(e.clientX, e.clientY);
-                    }
-                });
-                aiPrompt.addEventListener('mouseout', (e) => {
-                    const targetEl = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-                    const token = targetEl && targetEl.closest ? targetEl.closest('.prompt-ref-token') : null;
-                    if (!token || !aiPrompt.contains(token)) return;
-                    const nextToken = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('.prompt-ref-token') : null;
-                    if (nextToken !== token) hidePromptRefTooltip();
-                });
-                aiPrompt.addEventListener('blur', () => { hidePromptRefTooltip(); hideRichEditorEnterHint(aiPrompt); recordHistory(); });
-            }
-            // 局部刷新提示词收藏 UI 状态和菜单
-            const refreshPromptFavoriteUI = () => {
-                const active = typeof isPromptFavorite === 'function' && isPromptFavorite(node.prompt || '');
-                if (promptFavBtn) {
-                    promptFavBtn.classList.toggle('active', active);
-                    promptFavBtn.textContent = active ? '已收藏提示词' : '收藏提示词';
-                }
-                const favoritePrompts = typeof getNormalizedFavoritePrompts === 'function' ? getNormalizedFavoritePrompts() : [];
-                const menuContainer = el.querySelector('.prompt-fav-toolbar');
-                if (menuContainer) {
-                    const oldMenu = menuContainer.querySelector('.prompt-fav-menu');
-                    if (oldMenu && typeof buildPromptFavoriteMenu === 'function') {
-                        const tempDiv = document.createElement('div');
-                        tempDiv.innerHTML = buildPromptFavoriteMenu(favoritePrompts);
-                        const newMenu = tempDiv.firstElementChild;
-                        if (newMenu) {
-                            oldMenu.replaceWith(newMenu);
-                            bindFavoriteMenu(newMenu, applyPromptFavorite, { preserveEditorFocus: aiPrompt });
-                        }
-                    }
-                }
-            };
-
-            const applyPromptFavorite = favoriteId => {
-                if (!favoriteId) return;
-                const favorite = getNormalizedFavoritePrompts().find(item => item.id === favoriteId);
-                if (!favorite) return;
-                if (aiPrompt && typeof insertPlainTextIntoRichEditor === 'function') {
-                    insertPlainTextIntoRichEditor(aiPrompt, favorite.text);
-                    node.prompt = serializePromptRichText(aiPrompt);
-                } else {
-                    node.prompt = `${node.prompt || ''}${favorite.text}`;
-                    if (aiPrompt) setRichEditorContent(aiPrompt, node.prompt, node.orderedRefImages || [], true);
-                    recordHistory();
-                }
-                refreshPromptFavoriteUI();
-                showToast('已插入常用提示词');
-            };
-
-            if (promptFavBtn) {
-                promptFavBtn.addEventListener('click', e => {
-                    e.stopPropagation();
-                    if (aiPrompt) node.prompt = serializePromptRichText(aiPrompt);
-                    toggleFavoritePrompt(node.prompt || '');
-                    refreshPromptFavoriteUI();
-                });
-            }
-            bindFavoriteMenu(promptFavMenu, applyPromptFavorite, { preserveEditorFocus: aiPrompt });
-
-            if (reverseRefCheckbox) {
-                reverseRefCheckbox.addEventListener('change', e => {
-                    e.stopPropagation();
-                    delete node.userManualSize;
-                    const checked = !!reverseRefCheckbox.checked;
-                    node.reverseRefEnabled = checked;
-                    if (!node.reversePrompt) node.reversePrompt = window.DEFAULT_REVERSE_REF_PROMPT || '';
-                    saveLastAIParams(node);
-                    
-                    const panel = reverseRefCheckbox.closest('.reverse-ref-panel');
-                    if (panel) {
-                        panel.classList.toggle('show-settings', checked);
-                        panel.classList.toggle('open', checked || !!node.compressRefEnabled);
-                    }
-                    refreshParamFavoriteState();
-                    if (typeof renderEdges === 'function') renderEdges();
-                    recordHistory();
-                });
-            }
-            const compressRefCheckbox = el.querySelector('.compress-ref-checkbox');
-            if (compressRefCheckbox) {
-                compressRefCheckbox.addEventListener('change', e => {
-                    e.stopPropagation();
-                    delete node.userManualSize;
-                    const checked = !!compressRefCheckbox.checked;
-                    node.compressRefEnabled = checked;
-                    saveLastAIParams(node);
-                    
-                    const panel = compressRefCheckbox.closest('.reverse-ref-panel');
-                    if (panel) {
-                        panel.classList.toggle('open', !!node.reverseRefEnabled || checked);
-                    }
-                    refreshParamFavoriteState();
-                    if (typeof renderEdges === 'function') renderEdges();
-                    recordHistory();
-                });
-            }
-            if (reverseModelSelect) {
-                reverseModelSelect.addEventListener('change', e => {
-                    e.stopPropagation();
-                    node.reverseModel = reverseModelSelect.value;
-                    saveLastAIParams(node);
-                    refreshParamFavoriteState();
-                    recordHistory();
-                });
-            }
-            if (reversePromptInput) {
-                reversePromptInput.addEventListener('input', e => {
-                    node.reversePrompt = e.target.value;
-                    saveLastAIParams(node);
-                });
-                reversePromptInput.addEventListener('blur', () => recordHistory());
-            }
-
-            // 局部刷新反推提示词收藏 UI 状态和菜单
-            const refreshReversePromptFavoriteUI = () => {
-                const reversePromptText = node.reversePrompt || window.DEFAULT_REVERSE_REF_PROMPT || '';
-                const active = typeof isReversePromptFavorite === 'function' && isReversePromptFavorite(reversePromptText);
-                if (reversePromptFavBtn) {
-                    reversePromptFavBtn.classList.toggle('active', active);
-                    reversePromptFavBtn.textContent = active ? '已收藏反推' : '收藏反推';
-                }
-                const reverseFavorites = typeof getNormalizedFavoriteReversePrompts === 'function' ? getNormalizedFavoriteReversePrompts() : [];
-                const menuContainer = el.querySelector('.reverse-ref-settings');
-                if (menuContainer) {
-                    const oldMenu = menuContainer.querySelector('.reverse-prompt-menu');
-                    if (oldMenu && typeof buildReversePromptMenu === 'function') {
-                        const tempDiv = document.createElement('div');
-                        tempDiv.innerHTML = buildReversePromptMenu(reverseFavorites);
-                        const newMenu = tempDiv.firstElementChild;
-                        if (newMenu) {
-                            oldMenu.replaceWith(newMenu);
-                            bindFavoriteMenu(newMenu, applyReversePromptFavorite);
-                        }
-                    }
-                }
-            };
-
-            const applyReversePromptFavorite = favoriteId => {
-                if (!favoriteId) return;
-                const favorite = getNormalizedFavoriteReversePrompts().find(item => item.id === favoriteId);
-                if (!favorite) return;
-                node.reversePrompt = favorite.text;
-                if (reversePromptInput) reversePromptInput.value = node.reversePrompt;
-                refreshReversePromptFavoriteUI();
-                recordHistory();
-                showToast('已套用反推提示词');
-            };
-
-            if (reversePromptFavBtn) {
-                reversePromptFavBtn.addEventListener('click', e => {
-                    e.stopPropagation();
-                    if (reversePromptInput) node.reversePrompt = reversePromptInput.value;
-                    toggleFavoriteReversePrompt(node.reversePrompt || window.DEFAULT_REVERSE_REF_PROMPT || '');
-                    refreshReversePromptFavoriteUI();
-                });
-            }
-            bindFavoriteMenu(reversePromptMenu, applyReversePromptFavorite);
-
-            // 局部刷新参数收藏 UI 状态和快捷芯片
-            const refreshParamFavoriteUI = () => {
-                const activeFavoriteId = typeof getAIParamFavoriteId === 'function' ? getAIParamFavoriteId(node) : '';
-                const active = !!activeFavoriteId;
-                if (paramFavBtn) {
-                    paramFavBtn.classList.toggle('active', active);
-                    paramFavBtn.textContent = active ? '已收藏参数' : '收藏参数';
-                }
-                
-                const favListEl = el.querySelector('.ai-param-fav-list');
-                if (favListEl) {
-                    favListEl.innerHTML = buildAIParamFavoriteChipsHtml(activeFavoriteId);
-                    bindAIParamFavListEvents(favListEl, node);
-                }
-            };
-
-            if (paramFavBtn) {
-                paramFavBtn.addEventListener('click', e => {
-                    e.stopPropagation();
-                    if (toggleFavoriteAIParams(node)) {
-                        refreshParamFavoriteUI();
-                    }
-                });
-                paramFavBtn.addEventListener('contextmenu', e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    openAIParamFavoritesManagerModal();
-                });
-            }
-            const favListEl = el.querySelector('.ai-param-fav-list');
-            if (favListEl) {
-                bindAIParamFavListEvents(favListEl, node);
-            }
-            bindAIParamMenu(aiRatio, 'aspectRatio');
-            bindAIParamMenu(aiSize, 'imageSize');
-            bindAIParamMenu(aiCount, 'imageCount');
-            bindAIParamMenu(aiGenerationMode, 'generationMode');
-            if (aiQuality) bindAIParamMenu(aiQuality, 'imageQuality');
-            if (aiFormat) bindAIParamMenu(aiFormat, 'imageFormat');
-            if (aiBackground) bindAIParamMenu(aiBackground, 'imageBackground');
-            if (aiThinking) bindAIParamMenu(aiThinking, 'thinking');
-            if (aiGrounding) bindAIParamMenu(aiGrounding, 'grounding');
-            if (aiStopBtn) {
-                aiStopBtn.addEventListener('mousedown', e => e.stopPropagation());
-                aiStopBtn.addEventListener('click', e => {
-                    e.stopPropagation();
-                    if (typeof cancelAIImageGeneration === 'function') cancelAIImageGeneration(node.id);
-                });
-            }
-            if (aiBtn) {
-                aiBtn.addEventListener('mousedown', e => e.stopPropagation());
-                aiBtn.addEventListener('click', () => generateAIImage(node.id, {
-                    forceNewPreviews: aiBtn.classList.contains('ai-regenerate-btn')
-                }));
-            }
-        }
-    }
+    if (node.type === 'ai' || node.type === 'chat') bindGenerationEditor(el, node);
 
     function bindSinglePreviewContainer(container, node, el, setPreviewHoverMeta, isPreviewActionHotkeyAllowed) {
         if (!container || !node) return;
@@ -3361,7 +2215,6 @@ function bindNodeEvents(el, node) {
                 const resultIndex = Number.isInteger(buttonIndex)
                     ? buttonIndex
                     : parseInt(container.dataset.index, 10);
-                if (Number.isInteger(resultIndex)) node.activePreviewIndex = resultIndex;
                 if (typeof regeneratePreviewNode === 'function') regeneratePreviewNode(node.id, {
                     forceSingleImage: true,
                     replaceResultIndex: Number.isInteger(resultIndex) ? resultIndex : undefined
@@ -3503,8 +2356,13 @@ function bindNodeEvents(el, node) {
             e.stopPropagation();
             if (e.detail > 1) return;
             const isFocusHotkeyOk = typeof isFocusHotkeyPressed === 'function' ? isFocusHotkeyPressed(e) : true;
+            const owner = CanvasDocument.active;
+            const view = owner.viewToken;
+            const index = Number(container.dataset.index);
+            const clicked = node.results?.[index];
             clickTimer = setTimeout(() => {
                 clickTimer = null;
+                if (!owner.isCurrent(node) || owner.viewToken !== view || !container.isConnected || node.results?.[index] !== clicked) return;
                 const elLightbox = document.getElementById('lightbox');
                 if (elLightbox && elLightbox.classList.contains('show')) return;
                 if (Date.now() - (window.lastLightboxCloseAt || 0) < 350) return;
@@ -3515,9 +2373,8 @@ function bindNodeEvents(el, node) {
                     fitPreviewNodeToContent(node);
                 } else if (imageCount > 1) {
                     if (!isFocusHotkeyOk) return;
-                    node.previewMode = 'focus';
-                    node.activePreviewIndex = parseInt(container.dataset.index);
-                    fitPreviewNodeToContent(node);
+                    selectPreviewOutputs([{ node, index }]);
+                    return;
                 } else {
                     return;
                 }
@@ -3555,7 +2412,6 @@ function bindNodeEvents(el, node) {
                 const resultIndex = Number.isInteger(buttonIndex)
                     ? buttonIndex
                     : (container ? parseInt(container.dataset.index, 10) : null);
-                if (Number.isInteger(resultIndex)) node.activePreviewIndex = resultIndex;
                 if (typeof regeneratePreviewNode === 'function') regeneratePreviewNode(node.id, {
                     forceSingleImage: true,
                     replaceResultIndex: Number.isInteger(resultIndex) ? resultIndex : undefined
@@ -3704,11 +2560,7 @@ function bindNodeEvents(el, node) {
             thumb.addEventListener('mousedown', e => e.stopPropagation());
             thumb.addEventListener('click', (e) => {
                 e.stopPropagation();
-                node.previewMode = 'focus';
-                node.activePreviewIndex = parseInt(thumb.dataset.index);
-                fitPreviewNodeToContent(node);
-                markNodeDirty(node.id);
-                renderNodes(); renderEdges();
+                selectPreviewOutputs([{ node, index: Number(thumb.dataset.index) }]);
             });
             thumb.addEventListener('dblclick', (e) => {
                 e.stopPropagation();
@@ -3732,11 +2584,7 @@ function bindNodeEvents(el, node) {
                 e.stopPropagation();
                 const isFocusHotkeyOk = typeof isFocusHotkeyPressed === 'function' ? isFocusHotkeyPressed(e) : true;
                 if (!isFocusHotkeyOk) return;
-                node.previewMode = 'focus';
-                node.activePreviewIndex = parseInt(errThumb.dataset.index);
-                fitPreviewNodeToContent(node);
-                markNodeDirty(node.id);
-                renderNodes(); renderEdges();
+                selectPreviewOutputs([{ node, index: Number(errThumb.dataset.index) }]);
             });
             errThumb.addEventListener('contextmenu', (e) => {
                 e.preventDefault(); e.stopPropagation();
@@ -3768,7 +2616,7 @@ function bindNodeEvents(el, node) {
         el.addEventListener('mouseleave', clearPreviewHoverMeta);
     }
 
-    // 优先调用节点插件注册表 (实现节点事件完全沙箱隔离与解耦)
+
     let pluginHandled = false;
     if (window.NodeRegistry && typeof window.NodeRegistry.safeBindEvents === 'function') {
         pluginHandled = window.NodeRegistry.safeBindEvents(el, node);
@@ -3850,7 +2698,7 @@ function bindNodeEvents(el, node) {
         }
     }
 
-    // 节点 Resize 手柄逻辑
+
     const resizeHandles = el.querySelectorAll('.node-resize-handle');
     resizeHandles.forEach(resizeHandle => {
         resizeHandle.addEventListener('mousedown', (e) => {
@@ -4033,25 +2881,20 @@ function getMountedNodeElements() {
     return Array.from(viewport.children).filter(el => el.classList && el.classList.contains('node'));
 }
 
+
+function unmountCanvasNode(el, node = el?.__nodeRef) {
+    if (el?.classList.contains('node')) {
+        window.disconnectNodeAutoSize?.(el, el.id);
+        el.__nodeRef = null;
+        el.remove();
+    }
+    if (node) window.NodeRegistry?.safeDestroy?.(node);
+}
+
 function removeDeletedMountedNodeElements(nodeIds) {
-    if (!viewport) return;
-    getMountedNodeElements().forEach(el => {
-        if (!nodeIds.has(el.id)) {
-            if (typeof window.disconnectNodeAutoSize === 'function') {
-                window.disconnectNodeAutoSize(el, el.id);
-            }
-            // 调用节点插件销毁生命周期钩子 (释放资源/定时器)
-            if (window.NodeRegistry && typeof window.NodeRegistry.safeDestroy === 'function') {
-                const deletedNode = el.__nodeRef
-                    || ((window.state && Array.isArray(window.state.nodes))
-                        ? window.state.nodes.find(n => n.id === el.id)
-                        : null);
-                if (deletedNode) window.NodeRegistry.safeDestroy(deletedNode);
-            }
-            el.__nodeRef = null;
-            el.remove();
-        }
-    });
+    for (const el of getMountedNodeElements()) {
+        if (!nodeIds.has(el.id)) unmountCanvasNode(el);
+    }
 }
 
 function getSelectionOffsets(editableEl) {
@@ -4110,14 +2953,14 @@ function restoreSelectionOffsets(editableEl, offsets) {
             sel.addRange(newRange);
         }
     } catch (e) {
-        // 静默处理选区还原
+
     }
 }
 
 function preserveNodeFocusAndSelection(existingEl) {
     if (!existingEl) return null;
 
-    // 1. 捕捉焦点元素与选区/光标
+
     const activeEl = document.activeElement;
     const isFocusInside = activeEl && existingEl.contains(activeEl);
 
@@ -4142,7 +2985,7 @@ function preserveNodeFocusAndSelection(existingEl) {
         focusInfo = { selector, isContentEditable, start, end, offsets, scrollTop, scrollLeft };
     }
 
-    // 2. 捕捉下拉菜单与参数选择 UI 状态
+
     const openMsDropdown = existingEl.querySelector('.ms-dropdown.show');
     const isModelDropdownOpen = !!openMsDropdown || existingEl.classList.contains('model-dropdown-open');
     const msSearchInput = openMsDropdown ? openMsDropdown.querySelector('.ms-search') : null;
@@ -4159,7 +3002,7 @@ function preserveNodeFocusAndSelection(existingEl) {
     return function restoreFocusAndState(nextEl) {
         if (!nextEl) return;
         try {
-            // 还原下拉/菜单展开状态
+
             if (isModelDropdownOpen) {
                 nextEl.classList.add('model-dropdown-open');
                 const nextMsDropdown = nextEl.querySelector('.ms-dropdown');
@@ -4171,6 +3014,8 @@ function preserveNodeFocusAndSelection(existingEl) {
                         nextMsSearch.value = msSearchValue;
                         const nodeId = nextEl.id;
                         if (typeof window.renderDropdownList === 'function' && nextMsList) {
+                            nextMsList.dataset.page = openMsDropdown?.querySelector('.ms-list')?.dataset.page || '';
+                            nextMsSearch.placeholder = msSearchInput?.placeholder || '搜索模型...';
                             window.renderDropdownList(nextMsList, nodeId, msSearchValue);
                         }
                     }
@@ -4193,7 +3038,7 @@ function preserveNodeFocusAndSelection(existingEl) {
                 }
             });
 
-            // 还原焦点与光标/选区
+
             if (focusInfo) {
                 const targetEl = (focusInfo.selector ? nextEl.querySelector(focusInfo.selector) : null) || nextEl.querySelector('textarea, input, [contenteditable="true"]');
                 if (targetEl && typeof targetEl.focus === 'function') {
@@ -4208,7 +3053,7 @@ function preserveNodeFocusAndSelection(existingEl) {
                 }
             }
         } catch (e) {
-            // 静默处理焦点与状态恢复
+
         }
     };
 }
@@ -4279,6 +3124,7 @@ function bindAINodeGenerateActionButtons(scopeEl, node) {
 }
 
 function updateAINodeGenerationUIInPlace(node) {
+    if (node && !state.nodes.includes(node)) return false;
     if (!node || node.type !== 'ai') return false;
     const nodeEl = document.getElementById(node.id);
     if (!nodeEl) return false;
@@ -4336,6 +3182,7 @@ function updateAINodeGenerationUIInPlace(node) {
 }
 
 function updateAINodeGenerationPhaseInPlace(node) {
+    if (node && !state.nodes.includes(node)) return false;
     if (!node || node.type !== 'ai') return false;
     const nodeEl = document.getElementById(node.id);
     if (!nodeEl) return false;
@@ -4357,6 +3204,7 @@ function updateAINodeGenerationPhaseInPlace(node) {
 }
 
 function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
+    if (node && !state.nodes.includes(node)) return false;
     if (!node || node.type !== 'preview') return false;
     const nodeEl = document.getElementById(node.id);
     if (!nodeEl) return false;
@@ -4365,13 +3213,13 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
     const currentPhase = node.generationPhase || 'generating';
     const downloadProgress = node.downloadStatuses;
 
-    // 1. 更新所有加载器容器的激活阶段与进度
+
     const loaders = nodeEl.querySelectorAll('.kaguya-preview-loader');
     loaders.forEach(loader => {
         const slotIndex = loader.dataset.slotIndex;
         let itemStage = 'generating';
         let pct = 0;
-        // 关键防护：若 loader 显式归属于特定 slotIndex，则严格只获取该 slot 自身的下载进度，绝不回退借用其他 slot 的进度！
+
         const slotProg = (slotIndex != null && downloadProgress)
             ? (downloadProgress[slotIndex] ?? downloadProgress[Number(slotIndex)])
             : null;
@@ -4403,7 +3251,7 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
         }
     });
 
-    // 2. 更新空状态文字
+
     const emptySpan = nodeEl.querySelector('.preview-empty-label-span');
     if (emptySpan) {
         let pendingText = '正在生成...';
@@ -4424,7 +3272,7 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
         }
     }
 
-    // 3. 更新 Pending 单元格文字
+
     const pendingCells = nodeEl.querySelectorAll('.preview-pending-container');
     pendingCells.forEach(cell => {
         const index = cell.dataset.index;
@@ -4445,7 +3293,7 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
         }
     });
 
-    // 4. 更新单图再生成悬浮胶囊状态
+
     const overlaySpans = nodeEl.querySelectorAll('.preview-regenerating-label-span');
     overlaySpans.forEach(span => {
         const slotIndex = span.closest('[data-index]')?.dataset.index;
@@ -4594,6 +3442,7 @@ function ensurePreviewHoverOverlayInPlace(node, nodeEl, item) {
 }
 
 function updatePreviewNodeSlotInPlace(node, slotIndex, earlyItem) {
+    if (node && !state.nodes.includes(node)) return false;
     if (!node || node.type !== 'preview' || slotIndex == null) return false;
     const nodeEl = document.getElementById(node.id);
     if (!nodeEl || !nodeEl.isConnected) return false;
@@ -4661,18 +3510,18 @@ function renderDirtyNodesOnly(dirtySet, options = {}) {
     const dirtyIds = Array.from(dirtySet);
     if (dirtyIds.length === 0 || dirtyIds.length > 64) return false;
 
-    // 1. 挂载节点与数据源一致性检查：
-    // 如果 DOM 中挂载了多余节点（已被删除），必须退回完整 renderNodes 以清理 DOM
+
+
     const mountedEls = getMountedNodeElements();
-    const currentNodeIds = new Set(state.nodes.map(node => node.id));
-    if (mountedEls.some(el => !currentNodeIds.has(el.id))) {
+    const currentNodes = indexCanvasNodes(state.nodes);
+    if (mountedEls.some(el => !currentNodes.has(el.id))) {
         return false;
     }
 
-    // 2. 脏标记中若有已被删除的节点 ID，将其清理出 dirtySet 并退回完整渲染
+
     let hasDeletedDirtyNode = false;
     dirtyIds.forEach(id => {
-        if (!currentNodeIds.has(id)) {
+        if (!currentNodes.has(id)) {
             dirtySet.delete(id);
             hasDeletedDirtyNode = true;
         }
@@ -4680,7 +3529,7 @@ function renderDirtyNodesOnly(dirtySet, options = {}) {
     if (hasDeletedDirtyNode) return false;
 
     const dirtyItems = dirtyIds.map(id => {
-        const node = state.nodes.find(item => item.id === id);
+        const node = currentNodes.get(id);
         const existingEl = node ? document.getElementById(id) : null;
         return { id, node, existingEl };
     });
@@ -4768,7 +3617,7 @@ function renderNodes(options = {}) {
         }
 
         if (!existingEl) {
-            // 新节点：创建并加入 fragment
+
             fragment.appendChild(safeCreateRenderedNodeElement(node));
             dirtySet.delete(node.id);
             return;
@@ -4789,9 +3638,9 @@ function renderNodes(options = {}) {
             return;
         }
 
-        // 只有脏节点或 forceAll 才重建 DOM
+
         if (!forceAll && !dirtySet.has(node.id)) {
-            // 非脏节点：只同步布局和选中状态，避免图片/复杂节点反复重建
+
             applyNodeElementLayout(existingEl, node);
             const shouldBeSelected = state.selectedNodes.has(node.id);
             if (existingEl.classList.contains('selected') !== shouldBeSelected) {
@@ -4800,12 +3649,12 @@ function renderNodes(options = {}) {
             return;
         }
 
-        // 脏节点：重建 DOM，但复用图片元素避免重新解码
+
         const restoreFocus = preserveNodeFocusAndSelection(existingEl);
         const oldImages = collectNodeImages(existingEl);
-        // 旧元素即将脱离文档，先断开其 ResizeObserver / MutationObserver 与自适应监听，
-        // 否则长时间反复重渲染会持续堆积观察者，白耗 CPU 并阻止旧 DOM 被回收。
-        // 必须在创建新元素之前执行，避免误清掉新元素刚登记的自适应任务
+
+
+
         if (typeof window.disconnectNodeAutoSize === 'function') {
             window.disconnectNodeAutoSize(existingEl, node.id);
         }
@@ -4829,7 +3678,7 @@ function renderNodes(options = {}) {
         }
     });
 
-    // 清除已处理的脏标记（清理不存在于 state.nodes 中的残留脏标记，以及视口内已更新的脏节点）
+
     dirtySet.forEach(id => {
         if (!currentNodeIds.has(id) || visibleNodeIds.has(id)) dirtySet.delete(id);
     });
@@ -4840,7 +3689,7 @@ function renderNodes(options = {}) {
     if (typeof syncEdgeHoverNodeClasses === 'function') syncEdgeHoverNodeClasses();
 }
 
-// 收集节点内所有图片元素的 src 映射，用于复用
+
 function collectNodeImages(el) {
     const imgs = el.querySelectorAll('img');
     const map = [];
@@ -4852,12 +3701,12 @@ function collectNodeImages(el) {
     return map;
 }
 
-// 在新节点 DOM 中，将 src 相同的 img 替换为旧图像的无监听器克隆，复用浏览器图片缓存但不带回旧事件闭包。
+
 function reuseMatchingImages(newEl, oldImages) {
     if (!oldImages.length) return;
     const oldMap = new Map();
     oldImages.forEach(item => {
-        // 同一 src 可能有多个（如缩略图），用数组存储
+
         if (!oldMap.has(item.src)) oldMap.set(item.src, []);
         oldMap.get(item.src).push(item.el);
     });
@@ -4865,7 +3714,7 @@ function reuseMatchingImages(newEl, oldImages) {
     newImgs.forEach(newImg => {
         const src = newImg.getAttribute('src');
         if (!src) return;
-        // 需要完整 URL 匹配
+
         const fullSrc = newImg.src;
         const candidates = oldMap.get(fullSrc) || oldMap.get(src);
         if (candidates && candidates.length > 0) {
@@ -4926,6 +3775,9 @@ window.renderNodes = renderNodes;
 window.startEditingGroupTitle = function(event, nodeId) {
     event.stopPropagation();
     const span = event.currentTarget;
+    const owner = CanvasDocument.active;
+    const node = owner?.findNode(nodeId);
+    if (!node) return;
     const currentTitle = span.textContent;
     const input = document.createElement('input');
     input.type = 'text';
@@ -4935,13 +3787,16 @@ window.startEditingGroupTitle = function(event, nodeId) {
     input.focus();
     input.select();
 
+    const titleValue = () => input.value.trim() || '新建分组';
+    const update = () => {
+        if (owner.isCurrent(node)) window.updateCanvasTextEdit(input, nodeId, 'title', titleValue());
+    };
+    input.addEventListener('input', update);
     const finishEditing = () => {
-        const newTitle = input.value.trim() || '新建分组';
-        const node = state.nodes.find(n => n.id === nodeId);
-        if (node && node.title !== newTitle) {
-            node.title = newTitle;
-            if (typeof recordHistory === 'function') recordHistory();
-        }
+        if (!owner.isCurrent(node)) return;
+        update();
+        window.flushCanvasTextEdit(input);
+        const newTitle = titleValue();
         const newSpan = document.createElement('span');
         newSpan.className = 'group-title-text';
         newSpan.textContent = newTitle;
@@ -4962,9 +3817,8 @@ window.startEditingGroupTitle = function(event, nodeId) {
 };
 
 window.updateNodeDownloadProgressDOM = function(nodeId, slotIndex, progressText, nodeObj) {
-    if (nodeObj && nodeObj.downloadStatuses) {
-        nodeObj.downloadStatuses[slotIndex] = progressText;
-    }
+    if (nodeObj && !state.nodes.includes(nodeObj)) return false;
+
     const nodeEl = document.getElementById(nodeId);
     if (!nodeEl) return;
     const emptySpan = nodeEl.querySelector('.preview-empty-label-span');

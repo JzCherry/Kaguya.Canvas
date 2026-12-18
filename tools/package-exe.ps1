@@ -12,7 +12,11 @@ param(
 
     [string]$AppName = '',
 
-    [switch]$Run
+    [switch]$Run,
+
+    [switch]$RequireGoogleLogin,
+
+    [switch]$OfficialUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -160,7 +164,7 @@ function Get-GoogleOAuthConfig {
                 }
             }
         } catch {
-            Write-Warning "Failed to parse Google OAuth file $($file.Name): $($_.Exception.Message)"
+            Write-Warning 'Unable to parse a Google OAuth configuration file.'
         }
     }
 
@@ -299,7 +303,7 @@ if ($FrameworkDependent) {
 $IsLiteEdition = $Edition -eq 'Lite'
 $ModeLabel = if ($IsLiteEdition) { 'Lite: framework-dependent single-file exe' } else { 'Full: self-contained compressed single-file exe' }
 $TargetRequirement = if ($IsLiteEdition) {
-    'Target PC must already have .NET 8 Desktop Runtime and Microsoft Edge WebView2 Runtime installed.'
+    'Requires .NET 10 Desktop Runtime for the target architecture and Microsoft Edge WebView2 Runtime. If unsure, choose Full.'
 } else {
     'Includes .NET runtime; target PC only needs Microsoft Edge WebView2 Runtime, which is present on most Windows 10/11 PCs.'
 }
@@ -337,9 +341,25 @@ $PublishDir = Join-Path $PublishRoot $HostEditionKey
 $DotNetVersion = Get-DotNetVersion -Version $CanvasVersion
 
 Write-Step "Checking prerequisites"
-if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-    throw ".NET SDK was not found. Install .NET 8 SDK, then run build-exe.cmd again."
+$googleOAuthConfig = Get-GoogleOAuthConfig -Root $ProjectRoot
+$isReleaseBuild = $RequireGoogleLogin -or ($env:GITHUB_WORKFLOW_REF -match '/\.github/workflows/release\.yml@')
+if ($isReleaseBuild -and (!$googleOAuthConfig.Configured -or
+    $googleOAuthConfig.ClientId -like 'YOUR_GOOGLE_CLIENT_*' -or
+    $googleOAuthConfig.ClientSecret -like 'YOUR_GOOGLE_CLIENT_*')) {
+    throw 'User builds require Google desktop OAuth configuration.'
 }
+
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    throw ".NET SDK was not found. Install the .NET 10 SDK specified in global.json."
+}
+
+Push-Location -LiteralPath $ProjectRoot
+try {
+    $sdkVersion = dotnet --version
+    if ($LASTEXITCODE -ne 0 -or $sdkVersion -notmatch '^10\.0\.\d+$') {
+        throw "Install the .NET 10 SDK specified in global.json. No output has been replaced."
+    }
+} finally { Pop-Location }
 
 foreach ($required in @('index.html', 'css', 'js')) {
     $path = Join-Path $ProjectRoot $required
@@ -401,7 +421,8 @@ $projectFileContent = @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AlwaysIncludeCoreFrameworkInRuntimeConfig Condition="'$(SelfContained)' != 'true'">false</AlwaysIncludeCoreFrameworkInRuntimeConfig>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -457,7 +478,6 @@ $singleInstanceMutexNameLiteral = ConvertTo-CSharpStringContent -Value $SingleIn
 $singleInstancePipeNameLiteral = ConvertTo-CSharpStringContent -Value $SingleInstancePipeName
 $appDataSubdirectoryNameLiteral = ConvertTo-CSharpStringContent -Value $AppDataSubdirectoryName
 $googleTokenFileNameLiteral = ConvertTo-CSharpStringContent -Value $GoogleTokenFileName
-$googleOAuthConfig = Get-GoogleOAuthConfig -Root $ProjectRoot
 if ($googleOAuthConfig.Configured) {
     Write-Host "Loaded Google OAuth credentials from $($googleOAuthConfig.Source)" -ForegroundColor Green
 } else {
@@ -488,12 +508,14 @@ namespace KaguyaCanvasHost;
 
 internal static class Program
 {
-    private const string SingleInstanceMutexName = "__SINGLE_INSTANCE_MUTEX_NAME__";
-    private const string SingleInstancePipeName = "__SINGLE_INSTANCE_PIPE_NAME__";
+    private const string SingleInstanceMutexName = BuildConfig.SingleInstanceMutexName;
+    private const string SingleInstancePipeName = BuildConfig.SingleInstancePipeName;
 
     [STAThread]
     private static void Main(string[] args)
     {
+        using var session = DesktopLaunch.Enter();
+        if (session.Blocked) return;
         string[] cleanedArgs = args
             .Select(arg => arg?.Trim().Trim('"') ?? string.Empty)
             .Where(arg => !string.IsNullOrWhiteSpace(arg))
@@ -509,6 +531,7 @@ internal static class Program
         if (!isFirstInstance)
         {
             TryForwardLaunchArguments(initialPath, initialImagePaths);
+            if (DesktopLaunch.Trial) Environment.ExitCode = 42;
             return;
         }
 
@@ -516,8 +539,16 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, _) => { };
         AppDomain.CurrentDomain.UnhandledException += (_, _) => { };
-        CanvasForm.CleanupLegacyDirectories();
-        Application.Run(new CanvasForm(initialPath, initialImagePaths, isFirstInstance ? SingleInstancePipeName : string.Empty));
+        CanvasForm.ImportLegacySettings();
+        CanvasForm.ApplyPendingMainDirectory();
+        using var form = new CanvasForm(initialPath, initialImagePaths, SingleInstancePipeName);
+        Application.Run(form);
+        string target = form.FinishDesktopUpdate();
+        if (target.Length != 0)
+        {
+            singleInstanceMutex.Dispose();
+            session.Switch(target);
+        }
     }
 
     private static bool TryForwardLaunchArguments(string canvasPath, List<string> imagePaths)
@@ -559,13 +590,13 @@ internal static class Program
     }
 }
 
-internal sealed class CanvasForm : Form
+internal sealed partial class CanvasForm : Form
 {
     private static readonly HttpClient HttpClient = new(new HttpClientHandler { UseProxy = true, DefaultProxyCredentials = CredentialCache.DefaultCredentials }) { Timeout = Timeout.InfiniteTimeSpan };
     private const string AppHostName = "localhost";
     private const int GoogleOAuthLoopbackPort = 38438;
-    private const string GoogleClientId = "__GOOGLE_CLIENT_ID__";
-    private const string GoogleClientSecret = "__GOOGLE_CLIENT_SECRET__";
+    private const string GoogleClientId = BuildConfig.GoogleClientId;
+    private const string GoogleClientSecret = BuildConfig.GoogleClientSecret;
     private const string GoogleScope = "openid email profile https://www.googleapis.com/auth/drive.file";
     private const string GoogleConfigFileName = "kaguyav-canvas-config-v2.json";
     private const string GoogleRedirectUri = "http://127.0.0.1:38438/oauth/google/callback";
@@ -578,15 +609,6 @@ internal sealed class CanvasForm : Form
     private HttpListener? _httpServer;
     private int _httpServerPort;
     private string _httpServerToken = string.Empty;
-    private HttpListener? _mcpServer;
-    private int _mcpPort = 38439;
-    private int _mcpRequestedPort = 38439;
-    private bool _mcpEnabled = false;
-    private string _mcpStatus = "stopped";
-    private string _mcpStatusMessage = string.Empty;
-    private string _mcpAuthToken = string.Empty;
-    private readonly object _mcpLifecycleLock = new();
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _pendingMcpRequests = new(StringComparer.Ordinal);
     private readonly WebView2 webView = new();
     private readonly NotifyIcon notifyIcon = new();
     private readonly ContextMenuStrip trayContextMenu = new();
@@ -600,8 +622,13 @@ internal sealed class CanvasForm : Form
     private readonly object binaryWriteSessionsLock = new();
     private readonly Dictionary<string, BinaryWriteSession> binaryWriteSessions = new(StringComparer.Ordinal);
     private readonly object photoshopImportLock = new();
-    private string? activePhotoshopImportSessionId;
-    private string? activePhotoshopImportAbortPath;
+    private sealed class PhotoshopImportSession
+    {
+        public string Id { get; init; } = "";
+        public string? AbortPath { get; set; }
+        public bool Cancelled { get; set; }
+    }
+    private readonly List<PhotoshopImportSession> photoshopImports = new();
     private readonly object pngCompressorLock = new();
     private IntPtr pngCompressorLibraryHandle = IntPtr.Zero;
     private PngQuantDelegate? pngQuantDelegate;
@@ -613,11 +640,11 @@ internal sealed class CanvasForm : Form
     private int lastNormalX = -1;
     private int lastNormalY = -1;
     private bool googleOAuthInProgress;
+    private bool googleDriveDisconnecting;
     private string lastGoogleLoginError = string.Empty;
     private bool closeConfirmed;
-    private bool closeCheckInProgress;
+    private string closeAttempt = "";
     private bool nativeDialogOpen;
-    private DateTime lastCloseAttemptTime = DateTime.MinValue;
     private bool initialCanvasLoaded;
     private string appRootUriPrefix = string.Empty;
     private string appFilesDirectory = string.Empty;
@@ -650,6 +677,7 @@ internal sealed class CanvasForm : Form
         public string path { get; set; } = string.Empty;
         public string layerName { get; set; } = string.Empty;
         public string documentName { get; set; } = string.Empty;
+        public int retryDocumentId { get; set; }
     }
 
     private sealed class BinaryWriteSession : IDisposable
@@ -657,7 +685,9 @@ internal sealed class CanvasForm : Form
         public string Id { get; init; } = string.Empty;
         public string Path { get; init; } = string.Empty;
         public string FinalPath { get; init; } = string.Empty;
+        public string CacheKind { get; init; } = string.Empty;
         public bool ReplaceOnEnd { get; init; }
+        public string ExpectedVersion { get; init; } = "missing";
         public FileStream Stream { get; init; } = null!;
         public long BytesWritten { get; set; }
 
@@ -679,7 +709,7 @@ internal sealed class CanvasForm : Form
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         singleInstancePipeName = pipeName ?? string.Empty;
-        Text = "__WINDOW_TITLE__";
+        Text = BuildConfig.WindowTitle;
         Width = 1440;
         Height = 900;
         MinimumSize = new Size(960, 640);
@@ -699,7 +729,7 @@ internal sealed class CanvasForm : Form
         showMenuItem.Font = new Font(showMenuItem.Font, FontStyle.Bold);
         ToolStripSeparator traySep = new();
         ToolStripMenuItem exitMenuItem = new("\u9000\u51FA", null, (_, _) => {
-            closeConfirmed = true;
+            RestoreAppWindowFromNotification();
             Close();
         });
         trayContextMenu.Items.Add(showMenuItem);
@@ -779,7 +809,7 @@ internal sealed class CanvasForm : Form
         Width = targetWidth;
         Height = targetHeight;
 
-        // Position Restoration and Multi-monitor validation
+
         if (settings.windowX != null && settings.windowY != null)
         {
             int savedX = settings.windowX.Value;
@@ -788,7 +818,7 @@ internal sealed class CanvasForm : Form
             bool isVisible = false;
             foreach (Screen screen in Screen.AllScreens)
             {
-                // Multi-screen boundary overlap checks
+
                 if (savedX >= screen.WorkingArea.Left - targetWidth + 100 && 
                     savedX <= screen.WorkingArea.Right - 100 &&
                     savedY >= screen.WorkingArea.Top && 
@@ -909,16 +939,17 @@ internal sealed class CanvasForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        base.OnFormClosing(e);
         if (!e.Cancel)
         {
             StopMcpServer();
             SaveWindowSettings();
         }
-        base.OnFormClosing(e);
     }
 
     private void SaveWindowSettings()
     {
+        if (factorySettingsRestored) return;
         try
         {
             HostSettings settings = LoadHostSettings();
@@ -1028,15 +1059,15 @@ internal sealed class CanvasForm : Form
             appRootUriPrefix = virtualHostRoot;
             Directory.CreateDirectory(mainDataDirectory);
             Directory.CreateDirectory(tempDirectory);
-            googleTokenFile = Path.Combine(mainDataDirectory, "__GOOGLE_TOKEN_FILE_NAME__");
+            googleTokenFile = Path.Combine(mainDataDirectory, BuildConfig.GoogleTokenFileName);
             LoadGoogleTokenState();
             string userDataFolder = DetermineUserDataFolder();
 
             CoreWebView2EnvironmentOptions environmentOptions = new CoreWebView2EnvironmentOptions();
             string diskCacheFolder = Path.Combine(tempDirectory, "WebView2Cache");
             Directory.CreateDirectory(diskCacheFolder);
-            // Use Skia Ganesh GPU hardware rasterization (analytic AA for superellipse corners)
-            // instead of Skia Graphite 4x MSAA, keeping full GPU acceleration and 160 FPS.
+
+
             environmentOptions.AdditionalBrowserArguments = $"--disk-cache-dir=\"{diskCacheFolder}\" --enable-features=CalculateNativeWinOcclusion --disable-features=SkiaGraphite --enable-gpu-rasterization --ignore-gpu-blocklist --enable-accelerated-2d-canvas --enable-zero-copy";
 
             CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(
@@ -1045,14 +1076,13 @@ internal sealed class CanvasForm : Form
                 options: environmentOptions);
 
             await webView.EnsureCoreWebView2Async(environment);
-            RegisterKagyvFileAssociation();
 
-            // 启动本地 HTTP 服务器
+
             StartLocalHttpServer();
 
-            // 注入端口、安全 Token 与临时目录到前端页面（在页面所有的 DOM 加载前注入）
+
             await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                $"window.__KAGUYA_HTTP_PORT__ = {_httpServerPort}; window.__KAGUYA_HTTP_TOKEN__ = \"{_httpServerToken}\"; window.__KAGUYA_TEMP_DIR__ = \"{EscapeJsxLiteral(GetConfiguredTempDirectory())}\";"
+                $"window.__KAGUYA_HTTP_PORT__ = {_httpServerPort}; window.__KAGUYA_HTTP_TOKEN__ = \"{_httpServerToken}\"; window.__KAGUYA_TEMP_DIR__ = \"{EscapeJsxLiteral(tempDirectory)}\"; window.__KAGUYA_MAIN_DIR__ = \"{EscapeJsxLiteral(mainDataDirectory)}\";"
             );
 
             webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -1067,17 +1097,18 @@ internal sealed class CanvasForm : Form
                 "http://localhost/local-file/*",
                 Microsoft.Web.WebView2.Core.CoreWebView2WebResourceContext.All);
             webView.CoreWebView2.WebResourceRequested += HandleWebResourceRequested;
+            webView.CoreWebView2.NavigationStarting += (_, _) => localAgentJobs.CancelAll();
             webView.CoreWebView2.WebMessageReceived += HandleWebMessageReceived;
             webView.CoreWebView2.PermissionRequested += (_, args) =>
             {
-                // 自动授权文件系统访问权限，抑制 "http://localhost 将能够编辑 .kagyv" 提示
+
                 args.State = CoreWebView2PermissionState.Allow;
             };
-            webView.CoreWebView2.NavigationCompleted += (_, _) => LoadInitialCanvasFile();
+            webView.CoreWebView2.NavigationCompleted += async (_, nav) => await OnDesktopLoaded(nav.IsSuccess);
             webView.CoreWebView2.DownloadStarting += (sender, args) =>
             {
                 args.Handled = true;
-                string downloadsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                string downloadsPath = DownloadsDirectory();
                 try
                 {
                     Directory.CreateDirectory(downloadsPath);
@@ -1099,21 +1130,24 @@ internal sealed class CanvasForm : Form
                 }
                 catch
                 {
-                    // Ignore external navigation failures.
+
                 }
             };
 
+            if (DesktopLaunch.Enabled) webView.Enabled = false;
             webView.Source = new Uri($"{virtualHostRoot}index.html");
         }
         catch (Exception ex)
         {
+            if (DesktopLaunch.Trial) { closeConfirmed = true; Close(); return; }
             MessageBox.Show(
-                "Failed to start the app window.\n\n" +
-                "Please make sure Microsoft Edge WebView2 Runtime is installed.\n\n" +
-                ex.Message,
+                (ex is IOException or UnauthorizedAccessException
+                    ? "画布无法读写启动文件，请检查本地存储空间和目录权限。\n\n"
+                    : "画布窗口启动失败，请检查 WebView2 运行环境。\n\n") + ex.Message,
                 "Kaguya.Canvas",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+            closeConfirmed = true;
             Close();
         }
     }
@@ -1121,7 +1155,7 @@ internal sealed class CanvasForm : Form
     private string DetermineUserDataFolder()
     {
         string primaryUdf = Path.Combine(mainDataDirectory, "WebView2Data");
-        TryMigrateAndCleanupLegacyWebView2Data(mainDataDirectory, primaryUdf);
+
 
         Directory.CreateDirectory(primaryUdf);
         string lockPath = Path.Combine(primaryUdf, ".kaguya_process_lock");
@@ -1133,7 +1167,9 @@ internal sealed class CanvasForm : Form
         }
         catch
         {
-            // 主数据目录正被另一个版本或实例占用，自动使用该实例专属隔离目录，确保多版本同时并发打开无阻碍、无报错弹窗
+
+
+            _secondaryProfile = new System.Threading.Mutex(false, SecondaryProfileName);
             string fallbackUdf = Path.Combine(mainDataDirectory, "WebView2Data_" + Environment.ProcessId);
             try
             {
@@ -1149,106 +1185,22 @@ internal sealed class CanvasForm : Form
         }
     }
 
-    private static void TryMigrateAndCleanupLegacyWebView2Data(string mainDataDir, string targetUdfFolder)
+    private System.Threading.Mutex? _secondaryProfile;
+    private bool _imageCleanupPending;
+    private string SecondaryProfileName => @"Local\KaguyaCanvasSecondary_" + Convert.ToHexString(
+        SHA256.HashData(Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(mainDataDirectory)).ToUpperInvariant())));
+
+    private bool HasExclusiveProfile()
     {
-        try
-        {
-            if (!Directory.Exists(mainDataDir)) return;
-
-            string[] rawDirs = Directory.GetDirectories(mainDataDir, "WebView2*");
-            List<DirectoryInfo> legacyDirs = new List<DirectoryInfo>();
-            foreach (string d in rawDirs)
-            {
-                if (!string.Equals(d, targetUdfFolder, StringComparison.OrdinalIgnoreCase))
-                {
-                    legacyDirs.Add(new DirectoryInfo(d));
-                }
-            }
-
-            if (legacyDirs.Count == 0) return;
-
-            if (!Directory.Exists(targetUdfFolder))
-            {
-                string? sourceDir = FindBestLegacyUserDataFolder(legacyDirs);
-                if (!string.IsNullOrWhiteSpace(sourceDir) && Directory.Exists(sourceDir))
-                {
-                    CopyDirectoryDirectory(sourceDir, targetUdfFolder);
-                }
-            }
-
-            foreach (DirectoryInfo legacyDir in legacyDirs)
-            {
-                try
-                {
-                    Directory.Delete(legacyDir.FullName, recursive: true);
-                }
-                catch { }
-            }
-        }
-        catch { }
+        if (_instanceLockStream?.CanRead != true) return false;
+        if (!System.Threading.Mutex.TryOpenExisting(SecondaryProfileName, out var other)) return true;
+        other.Dispose();
+        return false;
     }
 
-    private static string? FindBestLegacyUserDataFolder(List<DirectoryInfo> legacyDirs)
+    private void RegisterDesktopEntry()
     {
-        DirectoryInfo? bestDir = null;
-        long maxDataSize = -1;
-
-        foreach (DirectoryInfo dir in legacyDirs)
-        {
-            try
-            {
-                string storagePath = Path.Combine(dir.FullName, "EBWebView", "Default", "Local Storage");
-                if (Directory.Exists(storagePath))
-                {
-                    long size = Directory.EnumerateFiles(storagePath, "*", SearchOption.AllDirectories)
-                        .Sum(f => new FileInfo(f).Length);
-                    if (size > maxDataSize)
-                    {
-                        maxDataSize = size;
-                        bestDir = dir;
-                    }
-                }
-            }
-            catch { }
-        }
-
-        if (bestDir != null && maxDataSize > 0)
-        {
-            return bestDir.FullName;
-        }
-
-        if (legacyDirs.Count > 0)
-        {
-            legacyDirs.Sort((x, y) => y.LastWriteTime.CompareTo(x.LastWriteTime));
-            return legacyDirs[0].FullName;
-        }
-
-        return null;
-    }
-
-    private static void CopyDirectoryDirectory(string sourceDir, string destDir)
-    {
-        System.IO.Directory.CreateDirectory(destDir);
-
-        foreach (string file in System.IO.Directory.GetFiles(sourceDir))
-        {
-            try
-            {
-                string destFile = System.IO.Path.Combine(destDir, System.IO.Path.GetFileName(file));
-                System.IO.File.Copy(file, destFile, true);
-            }
-            catch { }
-        }
-
-        foreach (string subDir in System.IO.Directory.GetDirectories(sourceDir))
-        {
-            try
-            {
-                string destSubDir = System.IO.Path.Combine(destDir, System.IO.Path.GetFileName(subDir));
-                CopyDirectoryDirectory(subDir, destSubDir);
-            }
-            catch { }
-        }
+        RegisterKagyvFileAssociation();
     }
 
     private void RegisterKagyvFileAssociation()
@@ -1257,6 +1209,14 @@ internal sealed class CanvasForm : Form
         {
             string exePath = Application.ExecutablePath;
             string iconPath = Path.Combine(appFilesDirectory, "assets", "icon_kagyv.ico");
+            using (var owner = Registry.CurrentUser.OpenSubKey(@"Software\Classes\.kagyv"))
+            using (var current = Registry.CurrentUser.OpenSubKey(@"Software\Classes\KaguyaCanvas.kagyv\shell\open\command"))
+            {
+                string association = Convert.ToString(owner?.GetValue("")) ?? "";
+                string command = Convert.ToString(current?.GetValue("")) ?? "";
+                if (association != "" && association != "KaguyaCanvas.kagyv") return;
+                if (command != "" && command != "\"" + exePath + "\" \"%1\"") return;
+            }
             using RegistryKey extKey = Registry.CurrentUser.CreateSubKey(@"Software\Classes\.kagyv");
             extKey.SetValue("", "KaguyaCanvas.kagyv");
             extKey.SetValue("Content Type", "application/octet-stream");
@@ -1277,7 +1237,7 @@ internal sealed class CanvasForm : Form
         }
         catch
         {
-            // File association is best-effort and should not block app startup.
+
         }
     }
 
@@ -1362,7 +1322,7 @@ internal sealed class CanvasForm : Form
         }
         catch
         {
-            // Image push failures should not interrupt the app.
+
         }
     }
 
@@ -1474,7 +1434,7 @@ internal sealed class CanvasForm : Form
             }
             catch
             {
-                // Ignore client errors
+
             }
         }
     }
@@ -1513,72 +1473,50 @@ internal sealed class CanvasForm : Form
 
     private async void HandleFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (closeConfirmed || webView.CoreWebView2 == null || IsDisposed || Disposing)
-        {
-            return;
-        }
-
+        if (confirmingStartup && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
+        if (closeConfirmed || webView.CoreWebView2 == null || IsDisposed || Disposing ||
+            (DesktopLaunch.Enabled && !webView.Enabled)) return;
         e.Cancel = true;
-        
-        // 容错双重保险：若 check 卡死（超过 2 秒未清），强制重置，防止永久无法关闭
-        if (closeCheckInProgress && (DateTime.Now - lastCloseAttemptTime).TotalSeconds > 2)
+        if (closeAttempt != "") return;
+        if (nativeDialogOpen) { CancelDesktopClose(); return; }
+        bool update = switchRequested && desktopUpdates?.Ready == true && e.CloseReason == CloseReason.UserClosing;
+        if (update && !CanSwitchVersion())
         {
-            closeCheckInProgress = false;
-        }
-        
-        lastCloseAttemptTime = DateTime.Now;
-
-        if (closeCheckInProgress)
-        {
+            desktopUpdates?.Defer();
+            CancelDesktopClose();
             return;
         }
-
-        closeCheckInProgress = true;
+        updateClose = update;
+        string attempt = closeAttempt = Guid.NewGuid().ToString("N");
         try
         {
-            string? dirtyJson = await webView.CoreWebView2.ExecuteScriptAsync("Boolean(window.canvasDirty)");
-            bool isDirty = string.Equals(dirtyJson, "true", StringComparison.OrdinalIgnoreCase);
-            if (!isDirty)
-            {
-                closeConfirmed = true;
-                if (!IsDisposed && !Disposing)
-                {
-                    BeginInvoke(new Action(Close));
-                }
-                return;
-            }
+            string script = $"Boolean(window.beginNativeCloseConfirm?.('{attempt}', {(update ? "true" : "false")}))";
+            string started = await webView.CoreWebView2.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(10));
+            if (started == "true") return;
+        }
+        catch {   }
 
-            string? startedJson = await webView.CoreWebView2.ExecuteScriptAsync("Boolean(window.beginNativeCloseConfirm ? window.beginNativeCloseConfirm() : false)");
-            if (!string.Equals(startedJson, "true", StringComparison.OrdinalIgnoreCase))
-            {
-                closeCheckInProgress = false;
-            }
-        }
-        catch
-        {
-            closeConfirmed = true;
-            if (!IsDisposed && !Disposing)
-            {
-                BeginInvoke(new Action(Close));
-            }
-        }
+        if (!closeConfirmed && closeAttempt == attempt) CancelDesktopClose();
     }
 
-    private void HandleNativeCloseConfirmResult(string action)
+    private void CancelDesktopClose()
     {
-        if (string.Equals(action, "save", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(action, "discard", StringComparison.OrdinalIgnoreCase))
+        closeAttempt = "";
+        switchRequested = updateClose = false;
+    }
+
+    private void HandleNativeCloseConfirmResult(string action, string attempt)
+    {
+        if (closeConfirmed || closeAttempt == "" || attempt != closeAttempt || IsDisposed || Disposing) return;
+        if (action is not ("save" or "discard")) { CancelDesktopClose(); return; }
+        if (updateClose && !CanSwitchVersion())
         {
-            closeConfirmed = true;
-            closeCheckInProgress = false;
-            if (!IsDisposed && !Disposing)
-            {
-                BeginInvoke(new Action(Close));
-            }
+            desktopUpdates?.Defer();
+            CancelDesktopClose();
             return;
         }
-
-        closeCheckInProgress = false;
+        closeConfirmed = true;
+        BeginInvoke(new Action(Close));
     }
 
     private async void HandleWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -1592,8 +1530,8 @@ internal sealed class CanvasForm : Form
             }
 
             string rawMessageJson = args.WebMessageAsJson;
-            // Fast-path large httpRequest messages onto a ThreadPool worker BEFORE JsonDocument.Parse
-            // so huge Base64 JSON payloads never block the WinForms UI thread or freeze WebView2 animations.
+
+
             if (rawMessageJson.Length > 4096 &&
                 rawMessageJson.AsSpan(0, Math.Min(192, rawMessageJson.Length)).IndexOf("\"type\":\"httpRequest\"", StringComparison.Ordinal) >= 0)
             {
@@ -1620,9 +1558,33 @@ internal sealed class CanvasForm : Form
             requestId = ReadJsonString(root, "requestId");
             string type = ReadJsonString(root, "type");
 
+            if (type == "localAgent")
+            {
+                await RunLocalAgentAsync(requestId, root);
+                return;
+            }
+
+            if (type == "requestCanvasClose")
+            {
+                if (closeAttempt == "" && !closeConfirmed) BeginInvoke(new Action(Close));
+                return;
+            }
+
             if (type == "nativeCloseConfirmResult")
             {
-                HandleNativeCloseConfirmResult(ReadJsonString(root, "action"));
+                HandleNativeCloseConfirmResult(ReadJsonString(root, "action"), ReadJsonString(root, "attempt"));
+                return;
+            }
+
+            if (type == "cleanProgramCache")
+            {
+                await CleanProgramCacheAsync(requestId);
+                return;
+            }
+
+            if (type == "desktopUpdate")
+            {
+                HandleDesktopUpdate(requestId, ReadJsonString(root, "action"), root);
                 return;
             }
 
@@ -1645,7 +1607,7 @@ internal sealed class CanvasForm : Form
                 string filename = ReadJsonString(root, "filename");
                 string currentPath = ReadJsonString(root, "currentPath");
                 string title = ReadJsonString(root, "title");
-                DispatchNativeDialog(requestId, () => ChooseSavePath(requestId, filename, currentPath, title));
+                DispatchNativeDialogAsync(requestId, () => ChooseSavePathAsync(requestId, filename, currentPath, title));
                 return;
             }
 
@@ -1663,23 +1625,12 @@ internal sealed class CanvasForm : Form
 
             if (type == "getAppDirectories")
             {
-                SendNativeSuccess(requestId, GetAppDirectoriesPayload(root));
+                SendNativeSuccess(requestId, await Task.Run(() => GetAppDirectoriesPayload(root)));
                 return;
             }
 
-            if (type == "setMainDataDirectory")
-            {
-                SaveConfiguredMainDataDirectory(ReadJsonString(root, "path"));
-                SendNativeSuccess(requestId, new { restartRequired = true });
-                return;
-            }
-
-            if (type == "setTempDirectory")
-            {
-                SaveConfiguredTempDirectory(ReadJsonString(root, "path"));
-                SendNativeSuccess(requestId, new { ok = true });
-                return;
-            }
+            if (type is "setMainDataDirectory" or "setTempDirectory")
+                throw new InvalidOperationException("请在存储设置中确认更换目录。");
 
             if (type == "migrateAppDirectory")
             {
@@ -1693,15 +1644,15 @@ internal sealed class CanvasForm : Form
                 return;
             }
 
-            if (type == "clearDirectory")
+            if (type == "resetLocalData")
             {
-                ClearDirectory(requestId, root);
+                await ResetLocalDataAsync(requestId, root);
                 return;
             }
 
-            if (type == "cleanExpiredFiles")
+            if (type == "cleanManagedImageCache")
             {
-                CleanExpiredFiles(requestId, root);
+                await CleanManagedImageCache(requestId, root);
                 return;
             }
 
@@ -1748,6 +1699,14 @@ internal sealed class CanvasForm : Form
             if (type == "readWorkspaceFileSlice")
             {
                 ReadWorkspaceFileSlice(requestId, root);
+                return;
+            }
+
+            if (type == "exportConfigBackup")
+            {
+                string json = ReadJsonString(root, "configJson");
+                string name = await Task.Run(() => ExportConfigBackup(json));
+                SendNativeSuccess(requestId, new { name });
                 return;
             }
 
@@ -1803,12 +1762,6 @@ internal sealed class CanvasForm : Form
             if (type == "stageLocalImageFile")
             {
                 StageLocalImageFile(requestId, root);
-                return;
-            }
-
-            if (type == "cleanStagedFiles")
-            {
-                CleanStagedFiles(requestId, root);
                 return;
             }
 
@@ -1876,37 +1829,9 @@ internal sealed class CanvasForm : Form
                 return;
             }
 
-            if (type == "importToPhotoshop")
+            if (type == "importToPhotoshop" || type == "importToPhotoshopDocument")
             {
-                JsonElement rootClone = root.Clone();
-                _ = Task.Run(() =>
-                {
-                    try
-                    {
-                        ImportToPhotoshop(requestId, rootClone);
-                    }
-                    catch (Exception ex)
-                    {
-                        SendNativeError(requestId, ex.Message);
-                    }
-                });
-                return;
-            }
-
-            if (type == "importToPhotoshopDocument")
-            {
-                JsonElement rootClone = root.Clone();
-                _ = Task.Run(() =>
-                {
-                    try
-                    {
-                        ImportToPhotoshopDocument(requestId, rootClone);
-                    }
-                    catch (Exception ex)
-                    {
-                        SendNativeError(requestId, ex.Message);
-                    }
-                });
+                QueuePhotoshopImport(requestId, root, type == "importToPhotoshopDocument");
                 return;
             }
 
@@ -1935,6 +1860,7 @@ internal sealed class CanvasForm : Form
 
             if (type == "googleDriveStatus")
             {
+                if (ReadJsonBool(root, "resolveAccount", false)) await ResolveGoogleBackupAccountAsync();
                 SendNativeSuccess(requestId, GetGoogleDriveStatusPayload());
                 return;
             }
@@ -1953,7 +1879,7 @@ internal sealed class CanvasForm : Form
 
             if (type == "googleDriveUploadConfig")
             {
-                SendNativeSuccess(requestId, await UploadGoogleConfigAsync(ReadJsonString(root, "configJson")));
+                SendNativeSuccess(requestId, await RunGoogleBackupAsync(ReadJsonString(root, "configJson")));
                 return;
             }
 
@@ -1986,7 +1912,8 @@ internal sealed class CanvasForm : Form
                 string json = ReadJsonString(root, "configJson");
                 string dateStr = ReadJsonString(root, "dateStr");
                 int maxDays = ReadJsonInt(root, "maxDays", 15);
-                SendNativeSuccess(requestId, await GoogleDriveAutoBackupAsync(json, dateStr, maxDays));
+                string account = ReadJsonString(root, "autoBackupAccount");
+                SendNativeSuccess(requestId, await RunGoogleBackupAsync(json, dateStr, maxDays, account));
                 return;
             }
 
@@ -2515,7 +2442,7 @@ internal sealed class CanvasForm : Form
         SendNativeSuccess(requestId, new { path = dialog.FileName });
     }
 
-    private void ChooseSavePath(string requestId, string filename, string currentPath, string title = "")
+    private async Task ChooseSavePathAsync(string requestId, string filename, string currentPath, string title = "")
     {
         filename = SanitizeFileName(Path.GetFileName(filename));
         if (string.IsNullOrWhiteSpace(filename))
@@ -2565,7 +2492,9 @@ internal sealed class CanvasForm : Form
             return;
         }
 
-        SendNativeSuccess(requestId, new { path = dialog.FileName });
+        string chosenPath = dialog.FileName;
+        string fileVersion = await Task.Run(() => WorkspaceFileCommit.Version(chosenPath));
+        SendNativeSuccess(requestId, new { path = chosenPath, fileVersion });
     }
 
     private void CheckFilesExist(string requestId, JsonElement root)
@@ -2719,7 +2648,7 @@ internal sealed class CanvasForm : Form
     {
         return Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "__APPDATA_SUBDIRECTORY_NAME__",
+            BuildConfig.AppDataSubdirectoryName,
             "host-settings.json");
     }
 
@@ -2727,274 +2656,10 @@ internal sealed class CanvasForm : Form
     {
         return Path.Combine(
             Path.GetTempPath(),
-            "__APPDATA_SUBDIRECTORY_NAME__",
+            BuildConfig.AppDataSubdirectoryName,
             "temp-host-settings.json");
     }
 
-    private class HostSettings
-    {
-        public string? mainDataDirectory { get; set; }
-        public string? tempDirectory { get; set; }
-        public int? windowWidth { get; set; }
-        public int? windowHeight { get; set; }
-        public int? windowX { get; set; }
-        public int? windowY { get; set; }
-        public string? windowState { get; set; }
-    }
-
-    private static HostSettings LoadHostSettings()
-    {
-        try
-        {
-            string settingsPath = GetHostSettingsFilePath();
-            if (File.Exists(settingsPath))
-            {
-                string json = File.ReadAllText(settingsPath, Encoding.UTF8);
-                HostSettings? settings = JsonSerializer.Deserialize<HostSettings>(json);
-                if (settings != null) return settings;
-            }
-        }
-        catch { }
-
-        try
-        {
-            string tempPath = GetTempHostSettingsFilePath();
-            if (File.Exists(tempPath))
-            {
-                string json = File.ReadAllText(tempPath, Encoding.UTF8);
-                HostSettings? settings = JsonSerializer.Deserialize<HostSettings>(json);
-                if (settings != null) return settings;
-            }
-        }
-        catch { }
-
-        return new HostSettings();
-    }
-
-    private static void SaveHostSettings(HostSettings settings)
-    {
-        try
-        {
-            string settingsPath = GetHostSettingsFilePath();
-            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
-            string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(settingsPath, json, Encoding.UTF8);
-
-            try
-            {
-                string tempSettingsPath = GetTempHostSettingsFilePath();
-                Directory.CreateDirectory(Path.GetDirectoryName(tempSettingsPath)!);
-                File.WriteAllText(tempSettingsPath, json, Encoding.UTF8);
-            }
-            catch { }
-
-            if (!string.IsNullOrWhiteSpace(settings.mainDataDirectory) && Directory.Exists(settings.mainDataDirectory))
-            {
-                try
-                {
-                    string mirrorPath = Path.Combine(settings.mainDataDirectory, "main-data-config.json");
-                    File.WriteAllText(mirrorPath, json, Encoding.UTF8);
-                }
-                catch { }
-            }
-        }
-        catch { }
-    }
-
-    private static string GetConfiguredMainDataDirectory()
-    {
-        try
-        {
-            HostSettings settings = LoadHostSettings();
-            if (!string.IsNullOrWhiteSpace(settings.mainDataDirectory))
-            {
-                return ResolveAppDirectory(settings.mainDataDirectory, "mainDataDirectory");
-            }
-        }
-        catch { }
-
-        try
-        {
-            string tempPath = GetTempHostSettingsFilePath();
-            if (File.Exists(tempPath))
-            {
-                string tempJson = File.ReadAllText(tempPath, Encoding.UTF8);
-                HostSettings tempSettings = JsonSerializer.Deserialize<HostSettings>(tempJson) ?? new HostSettings();
-                if (!string.IsNullOrWhiteSpace(tempSettings.mainDataDirectory))
-                {
-                    string resolved = ResolveAppDirectory(tempSettings.mainDataDirectory, "mainDataDirectory");
-                    SaveConfiguredMainDataDirectory(resolved);
-                    return resolved;
-                }
-            }
-        }
-        catch { }
-
-        try
-        {
-            string defaultDir = GetDefaultMainDataDirectory();
-            string mirrorPath = Path.Combine(defaultDir, "main-data-config.json");
-            if (File.Exists(mirrorPath))
-            {
-                string mirrorJson = File.ReadAllText(mirrorPath, Encoding.UTF8);
-                HostSettings mirrorSettings = JsonSerializer.Deserialize<HostSettings>(mirrorJson) ?? new HostSettings();
-                if (!string.IsNullOrWhiteSpace(mirrorSettings.mainDataDirectory))
-                {
-                    string resolved = ResolveAppDirectory(mirrorSettings.mainDataDirectory, "mainDataDirectory");
-                    SaveConfiguredMainDataDirectory(resolved);
-                    return resolved;
-                }
-            }
-        }
-        catch { }
-
-        return GetDefaultMainDataDirectory();
-    }
-
-    private static void SaveConfiguredMainDataDirectory(string configuredDirectory)
-    {
-        string directory = ResolveAppDirectory(configuredDirectory, "mainDataDirectory");
-        Directory.CreateDirectory(directory);
-        HostSettings settings = LoadHostSettings();
-        settings.mainDataDirectory = directory;
-        SaveHostSettings(settings);
-    }
-
-    internal static void CleanupLegacyDirectories()
-    {
-        try
-        {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string targetHostSettings = GetHostSettingsFilePath();
-
-            string[] legacySubdirs = new[] { "KaguyaCanvas", "KaguyaCanvas.Full", "KaguyaCanvas.Lite" };
-            foreach (string subdir in legacySubdirs)
-            {
-                string oldDir = Path.Combine(appData, subdir);
-                if (Directory.Exists(oldDir) && !string.Equals(oldDir, Path.GetDirectoryName(targetHostSettings), StringComparison.OrdinalIgnoreCase))
-                {
-                    string oldSettings = Path.Combine(oldDir, "host-settings.json");
-                    if (File.Exists(oldSettings) && !File.Exists(targetHostSettings))
-                    {
-                        try
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(targetHostSettings)!);
-                            File.Copy(oldSettings, targetHostSettings, overwrite: true);
-                        }
-                        catch { }
-                    }
-                    try { Directory.Delete(oldDir, recursive: true); } catch { }
-                }
-            }
-
-            string oldLocalDir = Path.Combine(localAppData, "KaguyaCanvas");
-            if (Directory.Exists(oldLocalDir))
-            {
-                try { Directory.Delete(oldLocalDir, recursive: true); } catch { }
-            }
-        }
-        catch { }
-    }
-
-    internal static string GetConfiguredTempDirectory()
-    {
-        try
-        {
-            HostSettings settings = LoadHostSettings();
-            if (!string.IsNullOrWhiteSpace(settings.tempDirectory))
-            {
-                return ResolveAppDirectory(settings.tempDirectory, "tempDirectory");
-            }
-        }
-        catch { }
-        return GetDefaultTempDirectory();
-    }
-
-    private static void SaveConfiguredTempDirectory(string configuredDirectory)
-    {
-        string directory = ResolveAppDirectory(configuredDirectory, "tempDirectory");
-        Directory.CreateDirectory(directory);
-        HostSettings settings = LoadHostSettings();
-        settings.tempDirectory = directory;
-        SaveHostSettings(settings);
-    }
-
-    private void MigrateAppDirectory(string requestId, JsonElement root)
-    {
-        string kind = ReadJsonString(root, "kind");
-        string requestedTargetPath = ReadJsonString(root, "targetPath").Trim();
-        string currentPath = ResolveAppDirectory(string.Equals(kind, "mainDataDirectory", StringComparison.OrdinalIgnoreCase) ? mainDataDirectory : tempDirectory, kind);
-        string targetPath = ResolveAppDirectory(requestedTargetPath, kind);
-
-        if (string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("Target directory is identical to the current directory.");
-        }
-
-        string currentFull = Path.GetFullPath(currentPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        string targetFull = Path.GetFullPath(targetPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-        if (targetFull.StartsWith(currentFull, StringComparison.OrdinalIgnoreCase) || currentFull.StartsWith(targetFull, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("Cannot migrate directory into its own subfolder or parent folder.");
-        }
-
-        int movedCount = MoveOrCopyDirectoryContents(currentPath, targetPath);
-
-        if (string.Equals(kind, "mainDataDirectory", StringComparison.OrdinalIgnoreCase))
-        {
-            mainDataDirectory = targetPath;
-            SaveConfiguredMainDataDirectory(targetPath);
-        }
-        else
-        {
-            tempDirectory = targetPath;
-            SaveConfiguredTempDirectory(targetPath);
-        }
-
-        SendNativeSuccess(requestId, new
-        {
-            ok = true,
-            kind,
-            path = targetPath,
-            sourcePath = currentPath,
-            movedFiles = movedCount,
-            restartRequired = string.Equals(kind, "mainDataDirectory", StringComparison.OrdinalIgnoreCase)
-        });
-    }
-
-    private static int MoveOrCopyDirectoryContents(string sourceDir, string targetDir)
-    {
-        if (!Directory.Exists(sourceDir)) return 0;
-        Directory.CreateDirectory(targetDir);
-        int fileCount = 0;
-
-        foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
-        {
-            try
-            {
-                string relativePath = Path.GetRelativePath(sourceDir, file);
-                string destFile = Path.Combine(targetDir, relativePath);
-                string? destSubDir = Path.GetDirectoryName(destFile);
-                if (!string.IsNullOrWhiteSpace(destSubDir))
-                {
-                    Directory.CreateDirectory(destSubDir);
-                }
-
-                File.Copy(file, destFile, overwrite: true);
-                fileCount++;
-
-                try
-                {
-                    File.Delete(file);
-                }
-                catch { }
-            }
-            catch { }
-        }
-        return fileCount;
-    }
 
     private static string GetDefaultMainDataDirectory()
     {
@@ -3061,7 +2726,7 @@ internal sealed class CanvasForm : Form
                 }
                 foreach (string child in Directory.EnumerateDirectories(current))
                 {
-                    if (IsSystemRuntimeCacheDirectory(child)) continue;
+                    if (IsSystemRuntimeCacheDirectory(child) || (File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) continue;
                     pending.Push(child);
                 }
             }
@@ -3070,7 +2735,7 @@ internal sealed class CanvasForm : Form
         return total;
     }
 
-    private static object CreateDirectoryInfoPayload(string configuredDirectory, string kind, bool ensureExists)
+    private static object CreateDirectoryInfoPayload(string configuredDirectory, string kind, bool ensureExists, long? measured = null)
     {
         string directory = ResolveAppDirectory(configuredDirectory, kind);
         if (ensureExists) Directory.CreateDirectory(directory);
@@ -3078,7 +2743,7 @@ internal sealed class CanvasForm : Form
         {
             path = directory,
             exists = Directory.Exists(directory),
-            sizeBytes = CalculateDirectorySize(directory)
+            sizeBytes = measured ?? CalculateDirectorySize(directory)
         };
     }
 
@@ -3092,16 +2757,22 @@ internal sealed class CanvasForm : Form
 
         long stagingSize = Directory.Exists(stagingDir) ? CalculateDirectorySize(stagingDir) : 0;
         long totalTempSize = Directory.Exists(resolvedTemp) ? CalculateDirectorySize(resolvedTemp) : 0;
-        long historyImageSize = Math.Max(0, totalTempSize - stagingSize);
+        string resources = Path.Combine(resolvedTemp, "AppFiles");
+        long localAssets = Directory.Exists(resources) && (File.GetAttributes(resources) & FileAttributes.ReparsePoint) == 0
+            ? CalculateDirectorySize(resources) : 0;
+        var cache = ProgramCache.Sweep(resolvedTemp,false);
+        long historyImageSize = Math.Max(0, totalTempSize - stagingSize - localAssets);
 
         return new
         {
             mainDataDirectory = CreateDirectoryInfoPayload(resolvedMain, "mainDataDirectory", true),
-            tempDirectory = CreateDirectoryInfoPayload(resolvedTemp, "tempDirectory", true),
+            tempDirectory = CreateDirectoryInfoPayload(resolvedTemp, "tempDirectory", true, totalTempSize),
             breakdown = new
             {
                 stagingSizeBytes = stagingSize,
                 historySizeBytes = historyImageSize,
+                programSizeBytes = localAssets + cache.Outside,
+                programAvailableBytes = cache.Available,
                 tempSizeBytes = totalTempSize
             }
         };
@@ -3117,82 +2788,37 @@ internal sealed class CanvasForm : Form
         SendNativeSuccess(requestId, new { path = directory });
     }
 
-    private void ClearDirectory(string requestId, JsonElement root)
+
+    private async Task CleanManagedImageCache(string requestId, JsonElement root)
     {
         string kind = ReadJsonString(root, "kind");
-        string requestedPath = ReadJsonString(root, "path");
-        string directory = ResolveAppDirectory(string.IsNullOrWhiteSpace(requestedPath) && string.Equals(kind, "mainDataDirectory", StringComparison.OrdinalIgnoreCase) ? mainDataDirectory : requestedPath, kind);
-        if (Directory.Exists(directory))
-        {
-            foreach (string file in Directory.EnumerateFiles(directory))
-            {
-                try { File.Delete(file); } catch { }
-            }
-            foreach (string subDir in Directory.EnumerateDirectories(directory))
-            {
-                if (IsSystemRuntimeCacheDirectory(subDir)) continue;
-                try { Directory.Delete(subDir, true); } catch { }
-            }
-        }
-        SendNativeSuccess(requestId, new { path = directory });
-    }
+        string temp = GetConfiguredTempDirectory();
+        string requested = ReadJsonString(root, "path");
+        if (kind is not ("history" or "staging" or "all") || string.IsNullOrWhiteSpace(requested) ||
+            !string.Equals(Path.TrimEndingDirectorySeparator(ResolveAppDirectory(requested, "tempDirectory")),
+                Path.TrimEndingDirectorySeparator(temp), StringComparison.OrdinalIgnoreCase) ||
+            !root.TryGetProperty("protectPaths", out JsonElement paths) || paths.ValueKind != JsonValueKind.Array ||
+            !root.TryGetProperty("maxAgeDays", out JsonElement age) || !age.TryGetInt32(out int days) || days is not (0 or 1 or 7 or 30))
+            throw new InvalidOperationException("Invalid image cache cleanup request.");
 
-    private void CleanExpiredFiles(string requestId, JsonElement root)
-    {
-        string kind = ReadJsonString(root, "kind");
-        string requestedPath = ReadJsonString(root, "path");
-        string directory = ResolveAppDirectory(string.IsNullOrWhiteSpace(requestedPath) && string.Equals(kind, "mainDataDirectory", StringComparison.OrdinalIgnoreCase) ? mainDataDirectory : requestedPath, string.IsNullOrWhiteSpace(kind) ? "tempDirectory" : kind);
-        int maxAgeDays = root.TryGetProperty("maxAgeDays", out JsonElement daysProp) && daysProp.TryGetInt32(out int d) ? d : 7;
-        HashSet<string> protectedPaths = new(StringComparer.OrdinalIgnoreCase);
-        if (root.TryGetProperty("protectPaths", out JsonElement protectProp) && protectProp.ValueKind == JsonValueKind.Array)
+        HashSet<string> keep = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in paths.EnumerateArray())
         {
-            foreach (JsonElement elem in protectProp.EnumerateArray())
-            {
-                string p = NormalizeFilePath(elem.GetString() ?? string.Empty);
-                if (!string.IsNullOrWhiteSpace(p)) protectedPaths.Add(p);
-            }
+            string value = item.GetString() ?? "";
+            if (!string.IsNullOrWhiteSpace(value)) keep.Add(Path.IsPathFullyQualified(value) ? Path.GetFullPath(value) : value);
         }
 
-        int deletedCount = 0;
-        long freedBytes = 0;
-        DateTime cutoffUtc = DateTime.UtcNow.AddDays(-maxAgeDays);
-
-        if (Directory.Exists(directory))
+        var cutoff = days == 0 ? DateTime.UtcNow.AddMinutes(-1) : DateTime.UtcNow.AddDays(-days);
+        string data = mainDataDirectory;
+        if (_imageCleanupPending || !HasExclusiveProfile())
+            throw new IOException("正在清理或有其他画布实例使用该目录，已暂停清理。");
+        _imageCleanupPending = true;
+        try
         {
-            Stack<string> pendingDirs = new();
-            pendingDirs.Push(directory);
-            while (pendingDirs.Count > 0)
-            {
-                string currentDir = pendingDirs.Pop();
-                try
-                {
-                    foreach (string file in Directory.EnumerateFiles(currentDir))
-                    {
-                        try
-                        {
-                            string norm = NormalizeFilePath(file);
-                            if (protectedPaths.Contains(norm)) continue;
-                            FileInfo fi = new(file);
-                            if (maxAgeDays <= 0 || fi.LastWriteTimeUtc < cutoffUtc)
-                            {
-                                long len = fi.Length;
-                                fi.Delete();
-                                deletedCount++;
-                                freedBytes += len;
-                            }
-                        }
-                        catch { }
-                    }
-                    foreach (string subDir in Directory.EnumerateDirectories(currentDir))
-                    {
-                        if (IsSystemRuntimeCacheDirectory(subDir)) continue;
-                        pendingDirs.Push(subDir);
-                    }
-                }
-                catch { }
-            }
+            var result = await Task.Run(() => ManagedImageCache.Clean(data, temp, kind, cutoff, keep, HasExclusiveProfile));
+            SendNativeSuccess(requestId, new { ok = true, deletedCount = result.Deleted, freedBytes = result.Bytes, failedCount = result.Failed });
         }
-        SendNativeSuccess(requestId, new { ok = true, deletedCount, freedBytes, directory });
+        finally { _imageCleanupPending = false; }
     }
 
     private void OpenWorkspaceFile(string requestId)
@@ -3273,7 +2899,7 @@ internal sealed class CanvasForm : Form
                 throw new FileNotFoundException("Canvas file does not exist.", path);
             }
 
-            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             long fileLength = fs.Length;
             if (fileLength < 10)
             {
@@ -3349,6 +2975,7 @@ internal sealed class CanvasForm : Form
                 name = Path.GetFileName(path),
                 path,
                 size = fileLength,
+                fileVersion = WorkspaceFileCommit.Version(path),
                 metaJson,
                 images
             };
@@ -3436,7 +3063,7 @@ internal sealed class CanvasForm : Form
 
         try
         {
-            // 提取 query 中的 path 参数
+
             string? path = null;
             int pathIdx = uri.IndexOf("path=", StringComparison.OrdinalIgnoreCase);
             if (pathIdx >= 0)
@@ -3497,7 +3124,7 @@ internal sealed class CanvasForm : Form
             }
             catch {}
 
-            // 提取 query 中的 offset 与 length 参数作为显式切片双保险
+
             long? queryOffset = null;
             long? queryLength = null;
             int offIdx = uri.IndexOf("offset=", StringComparison.OrdinalIgnoreCase);
@@ -3598,7 +3225,7 @@ internal sealed class CanvasForm : Form
 
                 long sliceLength = fileLength > 0 ? (end - start + 1) : 0;
 
-                FileStream fs = new(targetPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                FileStream fs = WorkspaceFileCommit.OpenRead(targetPath, WorkspaceFileCommit.QueryVersion(uri));
                 Stream sliceStream = (sliceLength == fileLength && start == 0) ? (Stream)fs : new BoundedStream(fs, sliceLength, start);
 
                 int statusCode = isPartial ? 206 : 200;
@@ -3628,7 +3255,7 @@ internal sealed class CanvasForm : Form
             }
             else
             {
-                FileStream fs = new(targetPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                FileStream fs = WorkspaceFileCommit.OpenRead(targetPath, WorkspaceFileCommit.QueryVersion(uri));
                 args.Response = webView.CoreWebView2.Environment.CreateWebResourceResponse(
                     fs,
                     200,
@@ -3904,500 +3531,6 @@ internal sealed class CanvasForm : Form
         catch {}
     }
 
-    private object GetMcpStatusPayload()
-    {
-        lock (_mcpLifecycleLock)
-        {
-            bool running = _mcpServer != null && _mcpServer.IsListening;
-            return new
-            {
-                enabled = _mcpEnabled,
-                running,
-                requestedPort = _mcpRequestedPort,
-                actualPort = running ? _mcpPort : _mcpRequestedPort,
-                status = _mcpStatus,
-                message = _mcpStatusMessage,
-                authConfigured = !string.IsNullOrWhiteSpace(_mcpAuthToken),
-                endpointUrl = running ? $"http://127.0.0.1:{_mcpPort}/mcp" : string.Empty
-            };
-        }
-    }
-
-    private void StopMcpServer()
-    {
-        lock (_mcpLifecycleLock)
-        {
-            try
-            {
-                _mcpServer?.Stop();
-                _mcpServer?.Close();
-            }
-            catch { }
-            finally
-            {
-                _mcpServer = null;
-            }
-            _mcpStatus = "stopped";
-            _mcpStatusMessage = "MCP service stopped";
-        }
-        foreach (var kvp in _pendingMcpRequests)
-        {
-            if (_pendingMcpRequests.TryRemove(kvp.Key, out var tcs))
-            {
-                tcs.TrySetCanceled();
-            }
-        }
-    }
-
-    private object ConfigureMcpServer(bool enabled, int requestedPort, string authToken)
-    {
-        int clampedPort = Math.Clamp(requestedPort, 1024, 65535);
-        lock (_mcpLifecycleLock)
-        {
-            if (!string.IsNullOrWhiteSpace(authToken))
-            {
-                _mcpAuthToken = authToken.Trim();
-            }
-            else if (string.IsNullOrWhiteSpace(_mcpAuthToken))
-            {
-                _mcpAuthToken = Guid.NewGuid().ToString("N");
-            }
-            try
-            {
-                _mcpServer?.Stop();
-                _mcpServer?.Close();
-            }
-            catch { }
-            finally
-            {
-                _mcpServer = null;
-            }
-
-            _mcpEnabled = enabled;
-            _mcpRequestedPort = clampedPort;
-
-            if (!enabled)
-            {
-                _mcpPort = clampedPort;
-                _mcpStatus = "stopped";
-                _mcpStatusMessage = "MCP service disabled";
-                return GetMcpStatusPayload();
-            }
-
-            string lastError = string.Empty;
-            for (int offset = 0; offset <= 20; offset++)
-            {
-                int candidatePort = clampedPort + offset;
-                if (candidatePort > 65535) break;
-                HttpListener? listener = null;
-                try
-                {
-                    listener = new HttpListener();
-                    listener.Prefixes.Add($"http://127.0.0.1:{candidatePort}/");
-                    listener.Start();
-                    _mcpServer = listener;
-                    _mcpPort = candidatePort;
-                    if (offset == 0)
-                    {
-                        _mcpStatus = "running";
-                        _mcpStatusMessage = $"MCP listening on 127.0.0.1:{candidatePort}";
-                    }
-                    else
-                    {
-                        _mcpStatus = "fallback";
-                        _mcpStatusMessage = $"Port {clampedPort} in use, auto-shifted to {candidatePort}";
-                    }
-                    _mcpServer.BeginGetContext(new AsyncCallback(OnMcpHttpRequestReceived), listener);
-                    return GetMcpStatusPayload();
-                }
-                catch (Exception ex)
-                {
-                    lastError = ex.Message;
-                    try { listener?.Close(); } catch { }
-                }
-            }
-
-            _mcpStatus = "error";
-            _mcpStatusMessage = $"Failed to bind MCP port {clampedPort}..{Math.Min(65535, clampedPort + 20)}: {lastError}";
-            return GetMcpStatusPayload();
-        }
-    }
-
-    private static bool IsAllowedMcpHost(string? hostHeader)
-    {
-        if (string.IsNullOrWhiteSpace(hostHeader)) return false;
-        string hostOnly = hostHeader.Trim();
-        int colonIdx = hostOnly.LastIndexOf(':');
-        if (colonIdx > 0 && !hostOnly.EndsWith("]", StringComparison.Ordinal))
-        {
-            hostOnly = hostOnly[..colonIdx];
-        }
-        return hostOnly.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || hostOnly.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-            || hostOnly.Equals("[::1]", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsAllowedMcpOrigin(string? originHeader)
-    {
-        // Reject any browser cross-origin request (including Origin: null from sandboxed iframes).
-        // Native MCP clients do not send an Origin header.
-        return string.IsNullOrWhiteSpace(originHeader);
-    }
-
-    private bool IsValidMcpBearerToken(string? authHeader)
-    {
-        string expectedToken;
-        lock (_mcpLifecycleLock)
-        {
-            expectedToken = _mcpAuthToken;
-        }
-        if (string.IsNullOrWhiteSpace(expectedToken) || string.IsNullOrWhiteSpace(authHeader))
-        {
-            return false;
-        }
-        string trimmed = authHeader.Trim();
-        const string prefix = "Bearer ";
-        if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        string providedToken = trimmed[prefix.Length..].Trim();
-        if (string.IsNullOrEmpty(providedToken))
-        {
-            return false;
-        }
-        byte[] providedBytes = Encoding.UTF8.GetBytes(providedToken);
-        byte[] expectedBytes = Encoding.UTF8.GetBytes(expectedToken);
-        return CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
-    }
-
-    private async void OnMcpHttpRequestReceived(IAsyncResult result)
-    {
-        HttpListener? listener = result.AsyncState as HttpListener;
-        if (listener == null || !listener.IsListening) return;
-
-        HttpListenerContext context;
-        try
-        {
-            context = listener.EndGetContext(result);
-        }
-        catch
-        {
-            return;
-        }
-
-        try
-        {
-            if (listener.IsListening)
-            {
-                listener.BeginGetContext(new AsyncCallback(OnMcpHttpRequestReceived), listener);
-            }
-        }
-        catch { }
-
-        HttpListenerRequest request = context.Request;
-        HttpListenerResponse response = context.Response;
-
-        try
-        {
-            string? origin = request.Headers["Origin"];
-            string? host = request.Headers["Host"];
-            if (!IsAllowedMcpHost(host) || !IsAllowedMcpOrigin(origin))
-            {
-                await WriteMcpJsonResponseAsync(response, 403, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32000,\"message\":\"Forbidden origin or host\"}}");
-                return;
-            }
-
-            string path = request.Url?.AbsolutePath ?? "/";
-            if (request.HttpMethod == "GET" && path.Equals("/health", StringComparison.OrdinalIgnoreCase))
-            {
-                await WriteMcpJsonResponseAsync(response, 200, JsonSerializer.Serialize(new
-                {
-                    ok = true,
-                    service = "kaguya-canvas-mcp",
-                    port = _mcpPort,
-                    status = _mcpStatus
-                }));
-                return;
-            }
-
-            if (path.Equals("/mcp", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!IsValidMcpBearerToken(request.Headers["Authorization"]))
-                {
-                    response.Headers["WWW-Authenticate"] = "Bearer realm=\"kaguya-canvas-mcp\"";
-                    await WriteMcpJsonResponseAsync(response, 401, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Unauthorized: invalid or missing Bearer token\"}}");
-                    return;
-                }
-
-                if (request.HttpMethod == "DELETE")
-                {
-                    response.StatusCode = 200;
-                    response.Close();
-                    return;
-                }
-
-                if (request.HttpMethod == "GET")
-                {
-                    response.StatusCode = 405;
-                    response.Close();
-                    return;
-                }
-
-                if (request.HttpMethod == "POST")
-                {
-                    string contentType = request.ContentType ?? string.Empty;
-                    if (!contentType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
-                    {
-                        await WriteMcpJsonResponseAsync(response, 415, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Unsupported Media Type: expected application/json\"}}");
-                        return;
-                    }
-                    string bodyText;
-                using (var reader = new StreamReader(request.InputStream, request.ContentEncoding ?? Encoding.UTF8))
-                {
-                    bodyText = await reader.ReadToEndAsync();
-                }
-
-                if (string.IsNullOrWhiteSpace(bodyText))
-                {
-                    await WriteMcpJsonResponseAsync(response, 400, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Empty request body\"}}");
-                    return;
-                }
-
-                using JsonDocument rpcDoc = JsonDocument.Parse(bodyText);
-                JsonElement root = rpcDoc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object)
-                {
-                    await WriteMcpJsonResponseAsync(response, 400, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request: expected JSON object\"}}");
-                    return;
-                }
-
-                bool hasId = root.TryGetProperty("id", out JsonElement idElem);
-                string idJson = hasId ? idElem.GetRawText() : "null";
-                string method = ReadJsonString(root, "method");
-
-                if (!hasId)
-                {
-                    // JSON-RPC notification (e.g. notifications/initialized)
-                    response.StatusCode = 202;
-                    response.Close();
-                    return;
-                }
-
-                if (method == "initialize")
-                {
-                    string initResult = JsonSerializer.Serialize(new
-                    {
-                        protocolVersion = "2024-11-05",
-                        capabilities = new
-                        {
-                            tools = new { listChanged = false }
-                        },
-                        serverInfo = new
-                        {
-                            name = "kaguya-canvas",
-                            version = "__CANVAS_VERSION_SUFFIX__"
-                        }
-                    });
-                    await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"result\":{initResult}}}");
-                    return;
-                }
-
-                if (method == "ping")
-                {
-                    await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"result\":{{}}}}");
-                    return;
-                }
-
-                if (method == "tools/list")
-                {
-                    string bridgeResult = await SendMcpBridgeRequestAsync("tools_list", "{}", 15000);
-                    await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"result\":{bridgeResult}}}");
-                    return;
-                }
-
-                if (method == "tools/call")
-                {
-                    if (!root.TryGetProperty("params", out JsonElement paramsElem) || paramsElem.ValueKind != JsonValueKind.Object)
-                    {
-                        await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"error\":{{\"code\":-32602,\"message\":\"Invalid or missing params\"}}}}");
-                        return;
-                    }
-                    string toolName = ReadJsonString(paramsElem, "name");
-                    string argsJson = (paramsElem.TryGetProperty("arguments", out JsonElement argsElem) && argsElem.ValueKind == JsonValueKind.Object)
-                        ? argsElem.GetRawText()
-                        : "{}";
-
-                    if (toolName == "capture_canvas_screenshot")
-                    {
-                        string screenshotResultJson = await CaptureMcpScreenshotResultAsync();
-                        // Record in frontend MCP operation log asynchronously (swallow errors safely)
-                        _ = SendMcpBridgeRequestAsync("record_external_log", JsonSerializer.Serialize(new
-                        {
-                            toolName = "capture_canvas_screenshot",
-                            summary = "Capture canvas WebView2 screenshot",
-                            status = "success"
-                        }), 5000).ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
-                        await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"result\":{screenshotResultJson}}}");
-                        return;
-                    }
-
-                    string callPayloadJson;
-                    using (JsonDocument argsDoc = JsonDocument.Parse(argsJson))
-                    {
-                        callPayloadJson = JsonSerializer.Serialize(new
-                        {
-                            name = toolName,
-                            arguments = argsDoc.RootElement
-                        });
-                    }
-                    string toolResultJson = await SendMcpBridgeRequestAsync("tools_call", callPayloadJson, 120000);
-                    await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"result\":{toolResultJson}}}");
-                    return;
-                }
-
-                    string errMsg = JsonSerializer.Serialize($"Method not found: {method}");
-                    await WriteMcpJsonResponseAsync(response, 200, $"{{\"jsonrpc\":\"2.0\",\"id\":{idJson},\"error\":{{\"code\":-32601,\"message\":{errMsg}}}}}");
-                    return;
-                }
-            }
-
-            response.StatusCode = 404;
-            response.Close();
-        }
-        catch (Exception ex)
-        {
-            try
-            {
-                string errMsg = JsonSerializer.Serialize(ex.Message);
-                await WriteMcpJsonResponseAsync(response, 500, $"{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":-32603,\"message\":{errMsg}}}}}");
-            }
-            catch
-            {
-                try { response.Close(); } catch { }
-            }
-        }
-    }
-
-    private static async Task WriteMcpJsonResponseAsync(HttpListenerResponse response, int statusCode, string json)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(json);
-        response.StatusCode = statusCode;
-        response.ContentType = "application/json; charset=utf-8";
-        response.ContentLength64 = bytes.Length;
-        await response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
-        response.Close();
-    }
-
-    private async Task<string> SendMcpBridgeRequestAsync(string kind, string payloadJson, int timeoutMs)
-    {
-        string callId = "mcp_" + Guid.NewGuid().ToString("N");
-        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingMcpRequests[callId] = tcs;
-
-        try
-        {
-            using var doc = JsonDocument.Parse(payloadJson);
-            JsonElement cloned = doc.RootElement.Clone();
-            if (IsDisposed || Disposing || !IsHandleCreated)
-            {
-                throw new InvalidOperationException("Canvas window is not ready.");
-            }
-
-            BeginInvoke(new Action(() =>
-            {
-                if (IsDisposed || Disposing || webView.CoreWebView2 == null)
-                {
-                    tcs.TrySetException(new InvalidOperationException("Canvas WebView2 is not ready."));
-                    return;
-                }
-                SendNativeEvent("mcpBridgeRequest", new
-                {
-                    callId,
-                    kind,
-                    payload = cloned
-                });
-            }));
-
-            using var cts = new CancellationTokenSource(timeoutMs);
-            using (cts.Token.Register(() => tcs.TrySetException(new TimeoutException($"MCP bridge timeout ({timeoutMs}ms)"))))
-            {
-                return await tcs.Task;
-            }
-        }
-        finally
-        {
-            _pendingMcpRequests.TryRemove(callId, out _);
-        }
-    }
-
-    private async Task<string> CaptureMcpScreenshotResultAsync()
-    {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-        {
-            return JsonSerializer.Serialize(new
-            {
-                isError = true,
-                content = new object[] { new { type = "text", text = "Canvas window is not available." } }
-            });
-        }
-
-        string callId = "mcp_shot_" + Guid.NewGuid().ToString("N");
-        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pendingMcpRequests[callId] = tcs;
-        try
-        {
-            BeginInvoke(new Action(async () =>
-            {
-                try
-                {
-                    if (IsDisposed || Disposing || webView.IsDisposed || webView.CoreWebView2 == null)
-                    {
-                        tcs.TrySetResult(JsonSerializer.Serialize(new
-                        {
-                            isError = true,
-                            content = new object[] { new { type = "text", text = "WebView2 is not initialized." } }
-                        }));
-                        return;
-                    }
-                    using var ms = new MemoryStream();
-                    await webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
-                    string base64 = Convert.ToBase64String(ms.ToArray());
-                    tcs.TrySetResult(JsonSerializer.Serialize(new
-                    {
-                        content = new object[]
-                        {
-                            new { type = "image", data = base64, mimeType = "image/png" },
-                            new { type = "text", text = $"Captured canvas screenshot ({webView.Width}x{webView.Height})" }
-                        }
-                    }));
-                }
-                catch (Exception ex)
-                {
-                    tcs.TrySetResult(JsonSerializer.Serialize(new
-                    {
-                        isError = true,
-                        content = new object[] { new { type = "text", text = $"Screenshot failed: {ex.Message}" } }
-                    }));
-                }
-            }));
-
-            using var cts = new CancellationTokenSource(15000);
-            using (cts.Token.Register(() => tcs.TrySetResult(JsonSerializer.Serialize(new
-            {
-                isError = true,
-                content = new object[] { new { type = "text", text = "Screenshot capture timed out (15000ms)." } }
-            }))))
-            {
-                return await tcs.Task;
-            }
-        }
-        finally
-        {
-            _pendingMcpRequests.TryRemove(callId, out _);
-        }
-    }
-
     private void HandleHttpFileRead(HttpListenerRequest request, HttpListenerResponse response, Uri uri)
     {
         string? path = null;
@@ -4458,7 +3591,7 @@ internal sealed class CanvasForm : Form
         
         string? rangeHeader = request.Headers["Range"];
 
-        // 提取 query 中的 offset 与 length 参数作为显式切片双保险
+
         long? queryOffset = null;
         long? queryLength = null;
         int offIdx = uri.Query.IndexOf("offset=", StringComparison.OrdinalIgnoreCase);
@@ -4481,7 +3614,7 @@ internal sealed class CanvasForm : Form
         bool hasRangeHeader = !string.IsNullOrWhiteSpace(rangeHeader) && rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase);
         bool hasQuerySlice = queryOffset.HasValue && queryLength.HasValue && queryLength.Value > 0;
 
-        using (FileStream fs = new(targetPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (FileStream fs = WorkspaceFileCommit.OpenRead(targetPath, WorkspaceFileCommit.QueryVersion(uri.Query)))
         {
             long fileLength = fs.Length;
             if (hasRangeHeader || hasQuerySlice)
@@ -4649,7 +3782,15 @@ internal sealed class CanvasForm : Form
                 fs.Flush(true);
             }
 
-            SafeReplaceFile(tempWritePath, targetPath);
+            string cacheKind = request.QueryString["cacheKind"] ?? "";
+            if (ManagedImageCache.IsCacheKind(cacheKind))
+            {
+                File.Move(tempWritePath, targetPath);
+                ManagedImageCache.Record(mainDataDirectory, GetConfiguredTempDirectory(), targetPath, cacheKind);
+            }
+
+            else if (targetExt is ".kagyv" or ".kagy") WorkspaceFileCommit.Replace(tempWritePath, targetPath, "missing");
+            else SafeReplaceFile(tempWritePath, targetPath);
 
             response.StatusCode = 200;
             response.ContentType = "application/json";
@@ -4742,7 +3883,7 @@ internal sealed class CanvasForm : Form
         int bytesToRead = (int)Math.Min(requestedLength, totalLength - offset);
         byte[] buffer = new byte[bytesToRead];
         int readBytes = 0;
-        using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (FileStream stream = WorkspaceFileCommit.OpenRead(path, ReadJsonString(root, "archiveVersion")))
         {
             stream.Seek(offset, SeekOrigin.Begin);
             while (readBytes < bytesToRead)
@@ -4763,6 +3904,54 @@ internal sealed class CanvasForm : Form
             hasMore = offset + readBytes < totalLength,
             base64 = Convert.ToBase64String(buffer, 0, readBytes)
         });
+    }
+
+    private static string DownloadsDirectory() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+    private static string ExportConfigBackup(string json)
+    {
+        using var parsed = JsonDocument.Parse(json);
+        if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid settings backup.");
+
+        string directory = DownloadsDirectory();
+        Directory.CreateDirectory(directory);
+        string pending = Path.Combine(directory, $".canvas_ai_config_{Guid.NewGuid():N}.tmp");
+        bool created = false;
+        try
+        {
+            using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                stream.Write(Encoding.UTF8.GetBytes(json));
+                stream.Flush(true);
+            }
+            if (File.ReadAllText(pending, Encoding.UTF8) != json)
+                throw new IOException("Settings backup verification failed.");
+
+
+            for (int suffix = 0; ; suffix++)
+            {
+                string name = suffix == 0 ? "canvas_ai_config.json" : $"canvas_ai_config_{suffix}.json";
+                string path = Path.Combine(directory, name);
+                if (File.Exists(path) || Directory.Exists(path)) continue;
+                try
+                {
+                    File.Move(pending, path, overwrite: false);
+                    created = false;
+                    return name;
+                }
+                catch (IOException) when (File.Exists(path) || Directory.Exists(path)) { }
+            }
+        }
+        finally
+        {
+            if (created)
+            {
+                try { File.Delete(pending); } catch { }
+            }
+        }
     }
 
     private void SaveFile(string requestId, JsonElement root)
@@ -4795,7 +3984,10 @@ internal sealed class CanvasForm : Form
         byte[] bytes = Convert.FromBase64String(dataBase64);
 
         string outputPath = GetUniqueFilePath(Path.Combine(fullDirectory, filename));
-        File.WriteAllBytes(outputPath, bytes);
+        using (var stream = new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write)) stream.Write(bytes);
+        string cacheKind = ReadJsonString(root, "cacheKind");
+        if (ManagedImageCache.IsCacheKind(cacheKind))
+            ManagedImageCache.Record(mainDataDirectory, GetConfiguredTempDirectory(), outputPath, cacheKind);
         SendNativeSuccess(requestId, new { path = outputPath });
     }
 
@@ -4942,6 +4134,7 @@ internal sealed class CanvasForm : Form
         {
             Id = sessionId,
             Path = outputPath,
+            CacheKind = ReadJsonString(root, "cacheKind"),
             Stream = stream
         };
         lock (binaryWriteSessionsLock)
@@ -4978,51 +4171,10 @@ internal sealed class CanvasForm : Form
         SendNativeSuccess(requestId, new { sessionId = session.Id, session.BytesWritten });
     }
 
+
     private static void SafeReplaceFile(string sourcePath, string targetPath)
     {
-        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        Exception? lastEx = null;
-        for (int attempt = 1; attempt <= 6; attempt++)
-        {
-            try
-            {
-                if (File.Exists(targetPath))
-                {
-                    File.Copy(sourcePath, targetPath, true);
-                    try { File.Delete(sourcePath); } catch { }
-                }
-                else
-                {
-                    File.Move(sourcePath, targetPath);
-                }
-                return;
-            }
-            catch (Exception ex)
-            {
-                lastEx = ex;
-                if (File.Exists(targetPath))
-                {
-                    try
-                    {
-                        string backupPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".bak";
-                        File.Move(targetPath, backupPath);
-                        File.Move(sourcePath, targetPath);
-                        try { File.Delete(backupPath); } catch { }
-                        return;
-                    }
-                    catch (Exception ex2)
-                    {
-                        lastEx = ex2;
-                    }
-                }
-            }
-            System.Threading.Thread.Sleep(200);
-        }
-        throw lastEx ?? new IOException("Failed to replace file after multiple retries.");
+        WorkspaceFileCommit.Replace(sourcePath, targetPath);
     }
 
     private void EndBinaryFileWrite(string requestId, JsonElement root)
@@ -5042,13 +4194,15 @@ internal sealed class CanvasForm : Form
             {
                 Directory.CreateDirectory(finalDirectory);
             }
-            SafeReplaceFile(path, finalPath);
+            WorkspaceFileCommit.Replace(path, finalPath, session.ExpectedVersion);
             path = finalPath;
         }
         lock (binaryWriteSessionsLock)
         {
             binaryWriteSessions.Remove(sessionId);
         }
+        if (ManagedImageCache.IsCacheKind(session.CacheKind))
+            ManagedImageCache.Record(mainDataDirectory, GetConfiguredTempDirectory(), path, session.CacheKind);
         SendNativeSuccess(requestId, new { path, name = Path.GetFileName(path), bytesWritten });
     }
 
@@ -5082,6 +4236,7 @@ internal sealed class CanvasForm : Form
     private void BeginWorkspaceFileWrite(string requestId, JsonElement root)
     {
         string targetPath = Environment.ExpandEnvironmentVariables(ReadJsonString(root, "path").Trim());
+        string expectedVersion = ReadJsonString(root, "expectedVersion");
         string filename = SanitizeFileName(Path.GetFileName(ReadJsonString(root, "filename")));
         if (string.IsNullOrWhiteSpace(filename))
         {
@@ -5101,7 +4256,7 @@ internal sealed class CanvasForm : Form
                 FileName = filename,
                 AddExtension = true,
                 DefaultExt = "kagyv",
-                OverwritePrompt = false
+                OverwritePrompt = true
             };
 
             if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -5110,12 +4265,14 @@ internal sealed class CanvasForm : Form
                 return;
             }
             targetPath = dialog.FileName;
+            expectedVersion = WorkspaceFileCommit.Version(targetPath);
         }
+        if (string.IsNullOrEmpty(expectedVersion) || ReadJsonBool(root, "copyOnly", false)) expectedVersion = "missing";
 
         string fullPath = Path.GetFullPath(targetPath);
         if (!string.Equals(Path.GetExtension(fullPath), ".kagyv", StringComparison.OrdinalIgnoreCase))
         {
-            fullPath = Path.ChangeExtension(fullPath, ".kagyv");
+            throw new IOException("请另存为扩展名为 .kagyv 的新文件。");
         }
         string? directory = Path.GetDirectoryName(fullPath);
         if (string.IsNullOrWhiteSpace(directory))
@@ -5133,6 +4290,7 @@ internal sealed class CanvasForm : Form
             Path = tempPath,
             FinalPath = fullPath,
             ReplaceOnEnd = true,
+            ExpectedVersion = expectedVersion,
             Stream = stream
         };
         lock (binaryWriteSessionsLock)
@@ -5145,6 +4303,7 @@ internal sealed class CanvasForm : Form
     private void SaveWorkspaceFile(string requestId, JsonElement root)
     {
         string targetPath = Environment.ExpandEnvironmentVariables(ReadJsonString(root, "path").Trim());
+        string expectedVersion = ReadJsonString(root, "expectedVersion");
         string filename = SanitizeFileName(Path.GetFileName(ReadJsonString(root, "filename")));
         if (string.IsNullOrWhiteSpace(filename))
         {
@@ -5164,7 +4323,7 @@ internal sealed class CanvasForm : Form
                 FileName = filename,
                 AddExtension = true,
                 DefaultExt = "kagyv",
-                OverwritePrompt = false
+                OverwritePrompt = true
             };
 
             if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -5173,12 +4332,14 @@ internal sealed class CanvasForm : Form
                 return;
             }
             targetPath = dialog.FileName;
+            expectedVersion = WorkspaceFileCommit.Version(targetPath);
         }
+        if (string.IsNullOrEmpty(expectedVersion) || ReadJsonBool(root, "copyOnly", false)) expectedVersion = "missing";
 
         string fullPath = Path.GetFullPath(targetPath);
         if (!string.Equals(Path.GetExtension(fullPath), ".kagyv", StringComparison.OrdinalIgnoreCase))
         {
-            fullPath = Path.ChangeExtension(fullPath, ".kagyv");
+            throw new IOException("请另存为扩展名为 .kagyv 的新文件。");
         }
         string? directory = Path.GetDirectoryName(fullPath);
         if (string.IsNullOrWhiteSpace(directory))
@@ -5198,7 +4359,7 @@ internal sealed class CanvasForm : Form
         try
         {
             File.WriteAllBytes(tempPath, bytes);
-            SafeReplaceFile(tempPath, fullPath);
+            WorkspaceFileCommit.Replace(tempPath, fullPath, expectedVersion);
         }
         catch
         {
@@ -5232,7 +4393,9 @@ internal sealed class CanvasForm : Form
         string uniqueName = Path.GetFileNameWithoutExtension(hintFilename) + "_" + Guid.NewGuid().ToString("N")[..8] + ext;
         string targetPath = Path.Combine(stagingDir, uniqueName);
 
-        File.Copy(sourcePath, targetPath, true);
+        File.Copy(sourcePath, targetPath, false);
+        File.SetLastWriteTimeUtc(targetPath, DateTime.UtcNow);
+        ManagedImageCache.Record(mainDataDirectory, GetConfiguredTempDirectory(), targetPath, "staging");
 
         FileInfo info = new(targetPath);
         string mime = ext.ToLowerInvariant() switch
@@ -5256,26 +4419,22 @@ internal sealed class CanvasForm : Form
         });
     }
 
-    private void CleanStagedFiles(string requestId, JsonElement root)
+    private static string CopyToAvailablePath(string source, string target, bool overwrite)
     {
-        int deletedCount = 0;
-        if (root.TryGetProperty("paths", out JsonElement pathsProp) && pathsProp.ValueKind == JsonValueKind.Array)
+
+        for (int attempt = 0; ; attempt++)
         {
-            foreach (JsonElement pathElement in pathsProp.EnumerateArray())
+            string path = overwrite ? target : GetUniqueFilePath(target);
+            try
             {
-                try
-                {
-                    string p = NormalizeFilePath(pathElement.GetString() ?? string.Empty);
-                    if (!string.IsNullOrWhiteSpace(p) && File.Exists(p))
-                    {
-                        File.Delete(p);
-                        deletedCount++;
-                    }
-                }
-                catch {}
+                File.Copy(source, path, overwrite);
+                return path;
+            }
+            catch (IOException ex) when (!overwrite && attempt < 8 && (ex.HResult & 0xffff) is 80 or 183)
+            {
+
             }
         }
-        SendNativeSuccess(requestId, new { ok = true, deletedCount });
     }
 
     private void CopyLocalFile(string requestId, JsonElement root)
@@ -5316,12 +4475,7 @@ internal sealed class CanvasForm : Form
             throw new InvalidOperationException("Please specify targetDirectory or targetPath.");
         }
 
-        if (!overwrite && File.Exists(finalDestination))
-        {
-            finalDestination = GetUniqueFilePath(finalDestination);
-        }
-
-        File.Copy(sourcePath, finalDestination, overwrite: true);
+        finalDestination = CopyToAvailablePath(sourcePath, finalDestination, overwrite);
         FileInfo info = new(finalDestination);
         SendNativeSuccess(requestId, new
         {
@@ -5387,12 +4541,7 @@ internal sealed class CanvasForm : Form
                         continue;
                     }
 
-                    if (!overwrite && File.Exists(finalDestination))
-                    {
-                        finalDestination = GetUniqueFilePath(finalDestination);
-                    }
-
-                    File.Copy(sourcePath, finalDestination, overwrite: true);
+                    finalDestination = CopyToAvailablePath(sourcePath, finalDestination, overwrite);
                     FileInfo info = new(finalDestination);
                     results.Add(new
                     {
@@ -5541,20 +4690,9 @@ internal sealed class CanvasForm : Form
         }
     }
 
-    private sealed class NativeArchiveResourceItem
-    {
-        public string Id { get; set; } = string.Empty;
-        public string Mime { get; set; } = string.Empty;
-        public string SourceType { get; set; } = string.Empty;
-        public string SourcePath { get; set; } = string.Empty;
-        public long Offset { get; set; }
-        public long Length { get; set; }
-        public string DataBase64 { get; set; } = string.Empty;
-    }
 
-    private async Task SaveWorkspaceNativeAsync(string requestId, JsonElement root)
+    private string ChooseWorkspaceArchiveTarget(string requestId, JsonElement root)
     {
-        string targetPath = Environment.ExpandEnvironmentVariables(ReadJsonString(root, "path").Trim());
         string filename = SanitizeFileName(Path.GetFileName(ReadJsonString(root, "filename")));
         if (string.IsNullOrWhiteSpace(filename))
         {
@@ -5565,297 +4703,22 @@ internal sealed class CanvasForm : Form
             filename = Path.ChangeExtension(filename, ".kagyv");
         }
 
-        if (string.IsNullOrWhiteSpace(targetPath))
+        using SaveFileDialog dialog = new()
         {
-            using SaveFileDialog dialog = new()
-            {
-                Title = "\u4fdd\u5b58\u753b\u5e03",
-                Filter = "Kagyv Canvas (*.kagyv;*.kagy)|*.kagyv;*.kagy|All Files (*.*)|*.*",
-                FileName = filename,
-                AddExtension = true,
-                DefaultExt = "kagyv",
-                OverwritePrompt = false
-            };
+            Title = "\u4fdd\u5b58\u753b\u5e03",
+            Filter = "Kagyv Canvas (*.kagyv;*.kagy)|*.kagyv;*.kagy|All Files (*.*)|*.*",
+            FileName = filename,
+            AddExtension = true,
+            DefaultExt = "kagyv",
+            OverwritePrompt = true
+        };
 
-            if (dialog.ShowDialog(this) != DialogResult.OK)
-            {
-                SendNativeError(requestId, "cancelled");
-                return;
-            }
-            targetPath = dialog.FileName;
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            SendNativeError(requestId, "cancelled");
+            return string.Empty;
         }
-
-        string fullPath = Path.GetFullPath(targetPath);
-        if (!string.Equals(Path.GetExtension(fullPath), ".kagyv", StringComparison.OrdinalIgnoreCase))
-        {
-            fullPath = Path.ChangeExtension(fullPath, ".kagyv");
-        }
-        string? directory = Path.GetDirectoryName(fullPath);
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            throw new InvalidOperationException("Invalid save path.");
-        }
-        Directory.CreateDirectory(directory);
-
-        string metaJsonText = "{}";
-        if (root.TryGetProperty("metaJson", out JsonElement metaProp))
-        {
-            metaJsonText = metaProp.ValueKind == JsonValueKind.String ? (metaProp.GetString() ?? "{}") : metaProp.GetRawText();
-        }
-
-        List<NativeArchiveResourceItem> resources = new();
-        if (root.TryGetProperty("resources", out JsonElement resourcesElement) && resourcesElement.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement item in resourcesElement.EnumerateArray())
-            {
-                resources.Add(new NativeArchiveResourceItem
-                {
-                    Id = ReadJsonString(item, "id"),
-                    Mime = ReadJsonString(item, "mime"),
-                    SourceType = ReadJsonString(item, "sourceType").ToLowerInvariant(),
-                    SourcePath = ReadJsonString(item, "sourcePath"),
-                    Offset = ReadJsonLong(item, "offset", 0),
-                    Length = ReadJsonLong(item, "length", 0),
-                    DataBase64 = ReadJsonString(item, "dataBase64")
-                });
-            }
-        }
-
-        if (resources.Count > 0xffff)
-        {
-            throw new InvalidOperationException("Too many images for .kagyv archive format (max 65535).");
-        }
-
-        await Task.Run(() =>
-        {
-            string tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            List<object> savedResourceIndices = new();
-            try
-            {
-                byte[] metaBytes = System.Text.Encoding.UTF8.GetBytes(metaJsonText);
-                if (metaBytes.Length == 0) throw new InvalidOperationException("Invalid workspace metadata.");
-
-                using (FileStream fs = new(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, FileOptions.SequentialScan))
-                using (BinaryWriter writer = new(fs, System.Text.Encoding.UTF8, leaveOpen: true))
-                {
-                    // 1. Magic Header: KGYV (4 Bytes)
-                    writer.Write((byte)0x4B);
-                    writer.Write((byte)0x47);
-                    writer.Write((byte)0x59);
-                    writer.Write((byte)0x56);
-
-                    // 2. Version: uint16 LE (1)
-                    writer.Write((ushort)1);
-
-                    // 3. metaLength: uint32 LE
-                    writer.Write((uint)metaBytes.Length);
-
-                    // 4. metaBytes
-                    writer.Write(metaBytes);
-
-                    // 5. imageCount: uint16 LE
-                    writer.Write((ushort)resources.Count);
-
-                    // 6. Resources 流式直写（支持句柄复用与 1MB 高吞吐传输）
-                    byte[] copyBuffer = new byte[1024 * 1024];
-                    Dictionary<string, FileStream> openSourceStreams = new(StringComparer.OrdinalIgnoreCase);
-                    long lastProgressReportTick = Environment.TickCount64;
-
-                    try
-                    {
-                        for (int i = 0; i < resources.Count; i++)
-                        {
-                            NativeArchiveResourceItem resItem = resources[i];
-                            string id = resItem.Id;
-                            string mime = string.IsNullOrWhiteSpace(resItem.Mime) ? "image/png" : resItem.Mime;
-
-                            byte[] idBytes = System.Text.Encoding.UTF8.GetBytes(id);
-                            byte[] mimeBytes = System.Text.Encoding.UTF8.GetBytes(mime);
-                            if (idBytes.Length > 255) throw new InvalidOperationException($"Image resource ID is too long: {id}");
-                            if (mimeBytes.Length > 255) throw new InvalidOperationException($"Image resource MIME is too long: {mime}");
-
-                            uint payloadLength = 0;
-                            byte[]? inlineBytes = null;
-
-                            if (resItem.SourceType == "slice")
-                            {
-                                if (string.IsNullOrWhiteSpace(resItem.SourcePath))
-                                {
-                                    throw new InvalidOperationException($"Archive slice sourcePath is empty for image: {id}");
-                                }
-                                string normSlicePath = NormalizeFilePath(resItem.SourcePath);
-                                if (string.IsNullOrWhiteSpace(normSlicePath) || !File.Exists(normSlicePath))
-                                {
-                                    throw new FileNotFoundException($"Archive slice source file not found: {resItem.SourcePath}", resItem.SourcePath);
-                                }
-                                if (resItem.Length < 0 || resItem.Length > 0xffffffff) throw new InvalidOperationException($"Invalid slice length for {id}");
-                                payloadLength = (uint)resItem.Length;
-                            }
-                            else if (resItem.SourceType == "file")
-                            {
-                                if (string.IsNullOrWhiteSpace(resItem.SourcePath))
-                                {
-                                    throw new InvalidOperationException($"File sourcePath is empty for image: {id}");
-                                }
-                                string normPath = NormalizeFilePath(resItem.SourcePath);
-                                if (string.IsNullOrWhiteSpace(normPath))
-                                {
-                                    throw new InvalidOperationException($"Normalized file path is empty for image: {id}");
-                                }
-                                FileInfo fi = new(normPath);
-                                if (!fi.Exists) throw new FileNotFoundException($"Resource file not found: {resItem.SourcePath}", resItem.SourcePath);
-                                if (fi.Length > 0xffffffff) throw new InvalidOperationException($"Resource file exceeds .kagyv 4GB limit: {resItem.SourcePath}");
-                                payloadLength = (uint)fi.Length;
-                            }
-                            else if (resItem.SourceType == "base64" || !string.IsNullOrWhiteSpace(resItem.DataBase64))
-                            {
-                                string rawBase64 = resItem.DataBase64;
-                                int commaIdx = rawBase64.IndexOf(',');
-                                if (commaIdx >= 0) rawBase64 = rawBase64[(commaIdx + 1)..];
-                                inlineBytes = Convert.FromBase64String(rawBase64);
-                                payloadLength = (uint)inlineBytes.Length;
-                            }
-
-                            // 写入资源头: idLen (1B), idBytes, mimeLen (1B), mimeBytes, payloadLength (4B)
-                            writer.Write((byte)idBytes.Length);
-                            writer.Write(idBytes);
-                            writer.Write((byte)mimeBytes.Length);
-                            writer.Write(mimeBytes);
-                            writer.Write(payloadLength);
-                            writer.Flush();
-
-                            long dataOffset = fs.Position;
-                            savedResourceIndices.Add(new
-                            {
-                                id,
-                                offset = dataOffset,
-                                length = (long)payloadLength,
-                                archivePath = fullPath
-                            });
-
-                            // 流式追加资源体
-                            if (payloadLength > 0)
-                            {
-                                if (resItem.SourceType == "slice")
-                                {
-                                    string normSlicePath = NormalizeFilePath(resItem.SourcePath);
-                                    if (!openSourceStreams.TryGetValue(normSlicePath, out FileStream? srcFs))
-                                    {
-                                        srcFs = new FileStream(normSlicePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1024 * 1024, FileOptions.SequentialScan);
-                                        openSourceStreams[normSlicePath] = srcFs;
-                                    }
-                                    srcFs.Seek(resItem.Offset, SeekOrigin.Begin);
-                                    long remaining = resItem.Length;
-                                    while (remaining > 0)
-                                    {
-                                        int readBytes = (int)Math.Min(copyBuffer.Length, remaining);
-                                        int read = srcFs.Read(copyBuffer, 0, readBytes);
-                                        if (read <= 0) break;
-                                        fs.Write(copyBuffer, 0, read);
-                                        remaining -= read;
-                                    }
-                                    if (remaining != 0)
-                                    {
-                                        throw new EndOfStreamException($"Archive slice truncated for resource {id}: {remaining} bytes remaining.");
-                                    }
-                                }
-                                else if (resItem.SourceType == "file")
-                                {
-                                    string normFilePath = NormalizeFilePath(resItem.SourcePath);
-                                    if (!openSourceStreams.TryGetValue(normFilePath, out FileStream? srcFs))
-                                    {
-                                        srcFs = new FileStream(normFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1024 * 1024, FileOptions.SequentialScan);
-                                        openSourceStreams[normFilePath] = srcFs;
-                                    }
-                                    srcFs.Seek(0, SeekOrigin.Begin);
-                                    long remaining = payloadLength;
-                                    while (remaining > 0)
-                                    {
-                                        int readBytes = (int)Math.Min(copyBuffer.Length, remaining);
-                                        int read = srcFs.Read(copyBuffer, 0, readBytes);
-                                        if (read <= 0) break;
-                                        fs.Write(copyBuffer, 0, read);
-                                        remaining -= read;
-                                    }
-                                    if (remaining != 0)
-                                    {
-                                        throw new EndOfStreamException($"Source file truncated for resource {id}: {remaining} bytes remaining.");
-                                    }
-                                }
-                                else if (inlineBytes != null && inlineBytes.Length > 0)
-                                {
-                                    fs.Write(inlineBytes, 0, inlineBytes.Length);
-                                }
-                            }
-
-                            // 进度通知
-                            long nowTick = Environment.TickCount64;
-                            if (nowTick - lastProgressReportTick > 60 || i == resources.Count - 1)
-                            {
-                                lastProgressReportTick = nowTick;
-                                SendNativeEvent("saveProgress", new
-                                {
-                                    index = i + 1,
-                                    total = resources.Count,
-                                    bytesWritten = fs.Position,
-                                    currentId = id
-                                });
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        foreach (FileStream s in openSourceStreams.Values)
-                        {
-                            try { s.Dispose(); } catch {}
-                        }
-                        openSourceStreams.Clear();
-                    }
-
-                    fs.Flush(true);
-                }
-
-                SafeReplaceFile(tempPath, fullPath);
-
-                // 保存成功后，安全清理已落盘进 .kagyv 的暂存临时文件（严格限定在应用 staging 临时目录内）
-                if (root.TryGetProperty("cleanStagedPaths", out JsonElement cleanPathsElement) && cleanPathsElement.ValueKind == JsonValueKind.Array)
-                {
-                    string stagingRoot = Path.GetFullPath(Path.Combine(GetConfiguredTempDirectory(), "staging"))
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                        + Path.DirectorySeparatorChar;
-                    foreach (JsonElement pathEl in cleanPathsElement.EnumerateArray())
-                    {
-                        try
-                        {
-                            string p = NormalizeFilePath(pathEl.GetString() ?? string.Empty);
-                            if (string.IsNullOrWhiteSpace(p)) continue;
-                            string fullCandidate = Path.GetFullPath(p);
-                            if (!fullCandidate.StartsWith(stagingRoot, StringComparison.OrdinalIgnoreCase)) continue;
-                            if (File.Exists(fullCandidate))
-                            {
-                                File.Delete(fullCandidate);
-                            }
-                        }
-                        catch {}
-                    }
-                }
-
-                long finalSize = new FileInfo(fullPath).Length;
-                SendNativeSuccess(requestId, new
-                {
-                    ok = true,
-                    path = fullPath,
-                    name = Path.GetFileName(fullPath),
-                    size = finalSize,
-                    resourceIndices = savedResourceIndices
-                });
-            }
-            catch (Exception ex)
-            {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch {}
-                SendNativeError(requestId, FormatExceptionDetails(ex));
-            }
-        });
+        return dialog.FileName;
     }
 
     private void ListFolderImages(string requestId, JsonElement root)
@@ -5936,669 +4799,6 @@ internal sealed class CanvasForm : Form
         });
     }
 
-    private void CancelPhotoshopImport(string requestId, JsonElement root)
-    {
-        string requestedSessionId = ReadJsonString(root, "sessionId");
-        bool aborted = false;
-        lock (photoshopImportLock)
-        {
-            if (!string.IsNullOrWhiteSpace(activePhotoshopImportAbortPath) &&
-                (string.IsNullOrWhiteSpace(requestedSessionId) || string.Equals(requestedSessionId, activePhotoshopImportSessionId, StringComparison.Ordinal)))
-            {
-                try
-                {
-                    File.WriteAllText(activePhotoshopImportAbortPath, "abort");
-                    aborted = true;
-                }
-                catch { }
-            }
-        }
-        SendNativeSuccess(requestId, new { ok = true, cancelled = aborted });
-    }
-
-    private static string ResolvePhotoshopCacheDirectory(string configuredDirectory)
-    {
-        return ResolveAppDirectory(configuredDirectory, "tempDirectory");
-    }
-
-    private static string CreatePhotoshopImportDirectory(string cacheDirectory)
-    {
-        Directory.CreateDirectory(cacheDirectory);
-        string importRoot = Path.Combine(
-            cacheDirectory,
-            "PhotoshopImport",
-            DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
-        Directory.CreateDirectory(importRoot);
-        return importRoot;
-    }
-
-    private void ImportToPhotoshop(string requestId, JsonElement root)
-    {
-        if (!root.TryGetProperty("files", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidOperationException("No images were provided for Photoshop import.");
-        }
-
-        string cacheDirectory = ResolvePhotoshopCacheDirectory(ReadJsonString(root, "cacheDirectory"));
-        string importRoot = CreatePhotoshopImportDirectory(cacheDirectory);
-        bool openPhotoshopAfterImport = ReadJsonBool(root, "openPhotoshopAfterImport", ReadJsonBool(root, "openPhotoshop", true));
-
-        List<PhotoshopImportItem> imageItems = new();
-        int index = 0;
-        foreach (JsonElement fileElement in filesElement.EnumerateArray())
-        {
-            string customLayerName = ReadJsonString(fileElement, "layerName").Trim();
-            if (string.IsNullOrWhiteSpace(customLayerName))
-            {
-                string fn = ReadJsonString(fileElement, "filename").Trim();
-                if (!string.IsNullOrWhiteSpace(fn))
-                {
-                    customLayerName = Path.GetFileNameWithoutExtension(fn);
-                }
-            }
-
-            string existingPath = Environment.ExpandEnvironmentVariables(ReadJsonString(fileElement, "path").Trim());
-            if (!string.IsNullOrWhiteSpace(existingPath) && Path.IsPathFullyQualified(existingPath))
-            {
-                string fullExistingPath = Path.GetFullPath(existingPath);
-                if (File.Exists(fullExistingPath) && FolderImageExtensions.Contains(Path.GetExtension(fullExistingPath)))
-                {
-                    if (string.IsNullOrWhiteSpace(customLayerName))
-                    {
-                        customLayerName = Path.GetFileNameWithoutExtension(fullExistingPath);
-                    }
-                    imageItems.Add(new PhotoshopImportItem { path = fullExistingPath, layerName = customLayerName });
-                    index++;
-                    continue;
-                }
-            }
-
-            string dataBase64 = ReadJsonString(fileElement, "dataBase64");
-            if (string.IsNullOrWhiteSpace(dataBase64)) continue;
-            int commaIndex = dataBase64.IndexOf(',');
-            if (commaIndex >= 0) dataBase64 = dataBase64[(commaIndex + 1)..];
-
-            string filename = SanitizeFileName(Path.GetFileName(ReadJsonString(fileElement, "filename")));
-            if (string.IsNullOrWhiteSpace(filename))
-            {
-                filename = "AI_Gen_" + index.ToString("000") + ".png";
-            }
-            if (string.IsNullOrWhiteSpace(Path.GetExtension(filename)))
-            {
-                filename += GetImageExtensionFromMime(ReadJsonString(fileElement, "mimeType"));
-            }
-
-            string outputPath = GetUniqueFilePath(Path.Combine(importRoot, filename));
-            File.WriteAllBytes(outputPath, Convert.FromBase64String(dataBase64));
-            if (string.IsNullOrWhiteSpace(customLayerName))
-            {
-                customLayerName = Path.GetFileNameWithoutExtension(filename);
-            }
-            imageItems.Add(new PhotoshopImportItem { path = outputPath, layerName = customLayerName });
-            index++;
-        }
-
-        if (imageItems.Count == 0)
-        {
-            throw new InvalidOperationException("No valid image data was provided for Photoshop import.");
-        }
-
-        string templatePath = Path.Combine(appFilesDirectory, "assets", "import-to-ps.jsx");
-        if (!File.Exists(templatePath))
-        {
-            throw new FileNotFoundException("Photoshop import script is missing.", templatePath);
-        }
-
-        string sessionId = ReadJsonString(root, "sessionId");
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            sessionId = Guid.NewGuid().ToString("N");
-        }
-
-        string resultPath = Path.Combine(importRoot, "import-result.txt");
-        string progressPath = Path.Combine(importRoot, "import-progress.txt");
-        string abortPath = Path.Combine(importRoot, "import-abort.txt");
-
-        lock (photoshopImportLock)
-        {
-            activePhotoshopImportSessionId = sessionId;
-            activePhotoshopImportAbortPath = abortPath;
-        }
-
-        string scriptText = File.ReadAllText(templatePath, Encoding.UTF8);
-
-        List<string> jsxItems = new();
-        string firstImagePath = "";
-        foreach (PhotoshopImportItem item in imageItems)
-        {
-            string p = item.path;
-            string l = item.layerName;
-            if (string.IsNullOrEmpty(firstImagePath)) firstImagePath = p;
-            string pathJson = JsonSerializer.Serialize(p);
-            string layerNameJson = JsonSerializer.Serialize(l);
-            jsxItems.Add($"{{ path: {pathJson}, layerName: {layerNameJson} }}");
-        }
-        string pathList = string.Join(",\n", jsxItems);
-        scriptText = scriptText
-            .Replace("__KAGUYA_IMAGE_PATH__", EscapeJsxLiteral(firstImagePath))
-            .Replace("__KAGUYA_IMAGE_PATH_LIST__", pathList)
-            .Replace("__KAGUYA_RESULT_PATH__", EscapeJsxLiteral(resultPath))
-            .Replace("__KAGUYA_PROGRESS_PATH__", EscapeJsxLiteral(progressPath))
-            .Replace("__KAGUYA_ABORT_PATH__", EscapeJsxLiteral(abortPath));
-        if (ContainsPhotoshopTemplatePlaceholder(scriptText))
-        {
-            throw new InvalidOperationException("Photoshop import script placeholders were not replaced. Please rebuild with the latest package script.");
-        }
-
-        string scriptPath = Path.Combine(importRoot, "import-to-ps-run.jsx");
-        File.WriteAllText(scriptPath, scriptText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-        FileInfo scriptInfo = new(scriptPath);
-        if (!scriptInfo.Exists || scriptInfo.Length <= 0)
-        {
-            throw new InvalidOperationException("Photoshop import script was not written correctly.");
-        }
-
-        StartPhotoshopScript(scriptPath);
-
-        DateTime deadline = DateTime.Now.AddSeconds(180);
-        while (DateTime.Now < deadline)
-        {
-            if (File.Exists(resultPath))
-            {
-                string resultText = "";
-                try
-                {
-                    using FileStream fs = new(resultPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using StreamReader sr = new(fs, Encoding.UTF8);
-                    resultText = sr.ReadToEnd();
-                }
-                catch { }
-
-                if (!string.IsNullOrWhiteSpace(resultText))
-                {
-                    lock (photoshopImportLock)
-                    {
-                        if (string.Equals(activePhotoshopImportSessionId, sessionId, StringComparison.Ordinal))
-                        {
-                            activePhotoshopImportSessionId = null;
-                            activePhotoshopImportAbortPath = null;
-                        }
-                    }
-
-                    if (resultText.StartsWith("error:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new InvalidOperationException(resultText[6..]);
-                    }
-
-                    bool isAborted = resultText.StartsWith("aborted:", StringComparison.OrdinalIgnoreCase);
-                    int importedCount = imageItems.Count;
-                    JsonElement parsedResultElement = default;
-                    string payloadJson = isAborted ? resultText[8..] : (resultText.StartsWith("success:", StringComparison.OrdinalIgnoreCase) ? resultText[8..] : "");
-                    if (!string.IsNullOrWhiteSpace(payloadJson))
-                    {
-                        try
-                        {
-                            using JsonDocument resultDocument = JsonDocument.Parse(payloadJson);
-                            parsedResultElement = resultDocument.RootElement.Clone();
-                            if (parsedResultElement.TryGetProperty("imported", out JsonElement importedElement) &&
-                                importedElement.TryGetInt32(out int parsedImported))
-                            {
-                                importedCount = parsedImported;
-                            }
-                        }
-                        catch
-                        {
-                            importedCount = imageItems.Count;
-                        }
-                    }
-
-                    // 关键时序：所有图片完全导入成功之后，才根据配置唤醒激活 Photoshop 窗口
-                    if (!isAborted && openPhotoshopAfterImport)
-                    {
-                        TryActivatePhotoshopWindow();
-                    }
-
-                    SendNativeSuccess(requestId, new {
-                        sessionId,
-                        cancelled = isAborted,
-                        imported = importedCount,
-                        requested = imageItems.Count,
-                        result = resultText,
-                        details = parsedResultElement.ValueKind != JsonValueKind.Undefined ? parsedResultElement : (object)null,
-                        cacheDirectory,
-                        importDirectory = importRoot
-                    });
-                    return;
-                }
-            }
-            Thread.Sleep(50);
-        }
-        lock (photoshopImportLock)
-        {
-            if (string.Equals(activePhotoshopImportSessionId, sessionId, StringComparison.Ordinal))
-            {
-                activePhotoshopImportSessionId = null;
-                activePhotoshopImportAbortPath = null;
-            }
-        }
-        throw new TimeoutException("Photoshop import timed out (no completion signal received within 180 seconds). Please check if Photoshop is unresponsive or blocked by a dialog.");
-    }
-
-    private void ImportToPhotoshopDocument(string requestId, JsonElement root)
-    {
-        if (!root.TryGetProperty("files", out JsonElement filesElement) || filesElement.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidOperationException("No images were provided for Photoshop document import.");
-        }
-
-        string cacheDirectory = ResolvePhotoshopCacheDirectory(ReadJsonString(root, "cacheDirectory"));
-        string importRoot = CreatePhotoshopImportDirectory(cacheDirectory);
-        bool openPhotoshopAfterImport = ReadJsonBool(root, "openPhotoshopAfterImport", ReadJsonBool(root, "openPhotoshop", true));
-
-        List<PhotoshopImportItem> fileItems = new();
-        int index = 0;
-        foreach (JsonElement fileElement in filesElement.EnumerateArray())
-        {
-            string customLayerName = ReadJsonString(fileElement, "layerName").Trim();
-            if (string.IsNullOrWhiteSpace(customLayerName))
-            {
-                string fn = ReadJsonString(fileElement, "filename").Trim();
-                if (!string.IsNullOrWhiteSpace(fn))
-                {
-                    customLayerName = Path.GetFileNameWithoutExtension(fn);
-                }
-            }
-
-            string existingPath = Environment.ExpandEnvironmentVariables(ReadJsonString(fileElement, "path").Trim());
-            string documentName = ReadJsonString(fileElement, "documentName").Trim();
-            string finalPath = "";
-
-            if (!string.IsNullOrWhiteSpace(existingPath) && Path.IsPathFullyQualified(existingPath))
-            {
-                string fullExistingPath = Path.GetFullPath(existingPath);
-                if (File.Exists(fullExistingPath) && FolderImageExtensions.Contains(Path.GetExtension(fullExistingPath)))
-                {
-                    finalPath = fullExistingPath;
-                    if (string.IsNullOrWhiteSpace(customLayerName))
-                    {
-                        customLayerName = Path.GetFileNameWithoutExtension(fullExistingPath);
-                    }
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(finalPath))
-            {
-                string dataBase64 = ReadJsonString(fileElement, "dataBase64");
-                if (string.IsNullOrWhiteSpace(dataBase64))
-                {
-                    index++;
-                    continue;
-                }
-                int commaIndex = dataBase64.IndexOf(',');
-                if (commaIndex >= 0) dataBase64 = dataBase64[(commaIndex + 1)..];
-
-                string filename = SanitizeFileName(Path.GetFileName(ReadJsonString(fileElement, "filename")));
-                if (string.IsNullOrWhiteSpace(filename))
-                {
-                    filename = "AI_Gen_" + index.ToString("000") + ".png";
-                }
-                if (string.IsNullOrWhiteSpace(Path.GetExtension(filename)))
-                {
-                    filename += GetImageExtensionFromMime(ReadJsonString(fileElement, "mimeType"));
-                }
-
-                string outputPath = GetUniqueFilePath(Path.Combine(importRoot, filename));
-                File.WriteAllBytes(outputPath, Convert.FromBase64String(dataBase64));
-                finalPath = outputPath;
-                if (string.IsNullOrWhiteSpace(customLayerName))
-                {
-                    customLayerName = Path.GetFileNameWithoutExtension(filename);
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(finalPath))
-            {
-                fileItems.Add(new PhotoshopImportItem { path = finalPath, documentName = documentName, layerName = customLayerName });
-            }
-            index++;
-        }
-
-        if (fileItems.Count == 0)
-        {
-            throw new InvalidOperationException("No valid image data was provided for Photoshop document import.");
-        }
-
-        string templatePath = Path.Combine(appFilesDirectory, "assets", "import-to-ps-document.jsx");
-        if (!File.Exists(templatePath))
-        {
-            throw new FileNotFoundException("Photoshop document import script is missing.", templatePath);
-        }
-
-        string sessionId = ReadJsonString(root, "sessionId");
-        if (string.IsNullOrWhiteSpace(sessionId))
-        {
-            sessionId = Guid.NewGuid().ToString("N");
-        }
-
-        string resultPath = Path.Combine(importRoot, "import-result.txt");
-        string progressPath = Path.Combine(importRoot, "import-progress.txt");
-        string abortPath = Path.Combine(importRoot, "import-abort.txt");
-
-        lock (photoshopImportLock)
-        {
-            activePhotoshopImportSessionId = sessionId;
-            activePhotoshopImportAbortPath = abortPath;
-        }
-
-        string scriptText = File.ReadAllText(templatePath, Encoding.UTF8);
-        
-        List<string> jsxItems = new();
-        foreach (PhotoshopImportItem item in fileItems)
-        {
-            string pathJson = JsonSerializer.Serialize(item.path);
-            string docNameJson = JsonSerializer.Serialize(item.documentName);
-            string layerNameJson = JsonSerializer.Serialize(item.layerName);
-            jsxItems.Add($"{{ path: {pathJson}, documentName: {docNameJson}, layerName: {layerNameJson} }}");
-        }
-        string pathList = string.Join(",\n", jsxItems);
-        
-        scriptText = scriptText
-            .Replace("__KAGUYA_IMAGE_PATH_LIST__", pathList)
-            .Replace("__KAGUYA_RESULT_PATH__", EscapeJsxLiteral(resultPath))
-            .Replace("__KAGUYA_PROGRESS_PATH__", EscapeJsxLiteral(progressPath))
-            .Replace("__KAGUYA_ABORT_PATH__", EscapeJsxLiteral(abortPath));
-        
-        if (scriptText.Contains("__KAGUYA_", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("Photoshop document import script placeholders were not replaced.");
-        }
-
-        string scriptPath = Path.Combine(importRoot, "import-to-ps-document-run.jsx");
-        File.WriteAllText(scriptPath, scriptText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-        FileInfo scriptInfo = new(scriptPath);
-        if (!scriptInfo.Exists || scriptInfo.Length <= 0)
-        {
-            throw new InvalidOperationException("Photoshop document import script was not written correctly.");
-        }
-
-        StartPhotoshopScript(scriptPath);
-
-        DateTime deadline = DateTime.Now.AddSeconds(180);
-        while (DateTime.Now < deadline)
-        {
-            if (File.Exists(resultPath))
-            {
-                string resultText = "";
-                try
-                {
-                    using FileStream fs = new(resultPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using StreamReader sr = new(fs, Encoding.UTF8);
-                    resultText = sr.ReadToEnd();
-                }
-                catch { }
-
-                if (!string.IsNullOrWhiteSpace(resultText))
-                {
-                    lock (photoshopImportLock)
-                    {
-                        if (string.Equals(activePhotoshopImportSessionId, sessionId, StringComparison.Ordinal))
-                        {
-                            activePhotoshopImportSessionId = null;
-                            activePhotoshopImportAbortPath = null;
-                        }
-                    }
-
-                    if (resultText.StartsWith("error:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new InvalidOperationException(resultText[6..]);
-                    }
-
-                    bool isAborted = resultText.StartsWith("aborted:", StringComparison.OrdinalIgnoreCase);
-                    int importedCount = fileItems.Count;
-                    JsonElement parsedResultElement = default;
-                    string payloadJson = isAborted ? resultText[8..] : (resultText.StartsWith("success:", StringComparison.OrdinalIgnoreCase) ? resultText[8..] : "");
-                    if (!string.IsNullOrWhiteSpace(payloadJson))
-                    {
-                        try
-                        {
-                            using JsonDocument resultDocument = JsonDocument.Parse(payloadJson);
-                            parsedResultElement = resultDocument.RootElement.Clone();
-                            if (parsedResultElement.TryGetProperty("imported", out JsonElement importedElement) &&
-                                importedElement.TryGetInt32(out int parsedImported))
-                            {
-                                importedCount = parsedImported;
-                            }
-                        }
-                        catch
-                        {
-                            importedCount = fileItems.Count;
-                        }
-                    }
-
-                    // 关键时序：所有图片完全导入成功之后，才根据配置唤醒激活 Photoshop 窗口
-                    if (!isAborted && openPhotoshopAfterImport)
-                    {
-                        TryActivatePhotoshopWindow();
-                    }
-
-                    SendNativeSuccess(requestId, new {
-                        sessionId,
-                        cancelled = isAborted,
-                        imported = importedCount,
-                        requested = fileItems.Count,
-                        result = resultText,
-                        details = parsedResultElement.ValueKind != JsonValueKind.Undefined ? parsedResultElement : (object)null,
-                        cacheDirectory,
-                        importDirectory = importRoot
-                    });
-                    return;
-                }
-            }
-            Thread.Sleep(50);
-        }
-        lock (photoshopImportLock)
-        {
-            if (string.Equals(activePhotoshopImportSessionId, sessionId, StringComparison.Ordinal))
-            {
-                activePhotoshopImportSessionId = null;
-                activePhotoshopImportAbortPath = null;
-            }
-        }
-        throw new TimeoutException("Photoshop document import timed out (no completion signal received within 180 seconds). Please check if Photoshop is unresponsive or blocked by a dialog.");
-    }
-
-    private static bool ContainsPhotoshopTemplatePlaceholder(string scriptText)
-    {
-        if (string.IsNullOrEmpty(scriptText)) return false;
-        if (scriptText.Contains("__KAGUYA_", StringComparison.Ordinal)) return true;
-        string compactText = scriptText.Replace(" ", string.Empty).Replace("\t", string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
-        return compactText.Contains("varimagePath=\"{", StringComparison.Ordinal) ||
-            compactText.Contains("varresultPath=\"{", StringComparison.Ordinal);
-    }
-
-    private static readonly string[] PhotoshopProgIdCandidates = new[]
-    {
-        "Photoshop.Application",
-        "Photoshop.Application.BETA.1",
-        "Photoshop.Application.BETA",
-        "Photoshop.Application.210.1",
-        "Photoshop.Application.200.1",
-        "Photoshop.Application.160"
-    };
-
-    private static object? GetActiveComObject(string progId)
-    {
-        try
-        {
-            CLSIDFromProgID(progId, out Guid clsid);
-            GetActiveObject(ref clsid, IntPtr.Zero, out object obj);
-            return obj;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private void StartPhotoshopScript(string scriptPath)
-    {
-        // 1. 优先尝试从已运行的 Photoshop 实例中通过 COM 纯后台静默派发！
-        // 耗时 < 5ms，ROT 命中则直接调用 DoJavaScript 执行，未命中瞬间返回 false，绝不挂起卡死！
-        if (RunPhotoshopScriptSilentlyViaCom(scriptPath))
-        {
-            return;
-        }
-
-        // 2. 如果 COM 连接未命中（Photoshop 桌面客户端默认未注册到 ROT），降级通过 ShellExecute 派发给已运行的 Photoshop
-        // 必须使用 UseShellExecute = true 配合 WindowStyle = Minimized，Windows Shell 才会利用 DDE/IPC 将脚本参数正确转发给已存在的 Photoshop 窗口，且不会弹出阻断焦点的前台窗口！
-        string? photoshopExe = FindPhotoshopExecutable();
-        if (!string.IsNullOrWhiteSpace(photoshopExe))
-        {
-            ProcessStartInfo startInfo = new(photoshopExe)
-            {
-                UseShellExecute = true,
-                WindowStyle = ProcessWindowStyle.Minimized
-            };
-            startInfo.ArgumentList.Add(scriptPath);
-            Process.Start(startInfo);
-            return;
-        }
-
-        Process.Start(new ProcessStartInfo(scriptPath)
-        {
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Minimized
-        });
-    }
-
-    private static bool RunPhotoshopScriptSilentlyViaCom(string scriptPath)
-    {
-        try
-        {
-            // 从 ROT 快速获取已运行的 Photoshop COM 对象实例（几毫秒内返回）
-            // 绝不调用 Activator.CreateInstance！当 Photoshop 已在运行或未以管理员提权时，CreateInstance 会在 DCOM 中死锁阻塞 30~90 秒！
-            object? photoshopApp = null;
-            foreach (string candidate in PhotoshopProgIdCandidates)
-            {
-                photoshopApp = GetActiveComObject(candidate);
-                if (photoshopApp != null) break;
-            }
-
-            if (photoshopApp == null)
-            {
-                return false;
-            }
-
-            Type photoshopType = photoshopApp.GetType();
-            string evalCommand = $"$.evalFile('{scriptPath.Replace("\\", "/")}')";
-
-            // 在后台任务中调用 Photoshop 标准 COM 接口 DoJavaScript
-            Task comTask = Task.Run(() =>
-            {
-                photoshopType.InvokeMember(
-                    "DoJavaScript",
-                    BindingFlags.InvokeMethod,
-                    null,
-                    photoshopApp,
-                    new object[] { evalCommand });
-            });
-
-            // 快速等待 200ms 检测 COM 调用是否立即抛错（如 RPC 通信失败或方法不支持）
-            // 如果 200ms 内出现 Fault 异常，则判定 COM 失败降级走 ShellExecute
-            bool waitCompleted = comTask.Wait(200);
-            if (waitCompleted && comTask.IsFaulted)
-            {
-                return false;
-            }
-
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static void TryActivatePhotoshopWindow()
-    {
-        try
-        {
-            Task.Run(async () =>
-            {
-                for (int attempt = 0; attempt < 3; attempt++)
-                {
-                    bool activated = false;
-                    foreach (Process process in Process.GetProcessesByName("Photoshop"))
-                    {
-                        process.Refresh();
-                        IntPtr handle = process.MainWindowHandle;
-                        if (handle == IntPtr.Zero) continue;
-                        if (IsIconic(handle)) ShowWindowAsync(handle, 9);
-                        else ShowWindowAsync(handle, 5);
-                        SwitchToThisWindow(handle, true);
-                        SetForegroundWindow(handle);
-                        activated = true;
-                        break;
-                    }
-                    if (activated)
-                    {
-                        if (attempt == 0) await Task.Delay(120);
-                        else break;
-                    }
-                    else
-                    {
-                        await Task.Delay(150);
-                    }
-                }
-            });
-        }
-        catch
-        {
-            // Best effort only.
-        }
-    }
-
-    private static string? FindPhotoshopExecutable()
-    {
-        try
-        {
-            foreach (Process p in Process.GetProcessesByName("Photoshop"))
-            {
-                try
-                {
-                    string? fn = p.MainModule?.FileName;
-                    if (!string.IsNullOrWhiteSpace(fn) && File.Exists(fn)) return fn;
-                }
-                catch {}
-            }
-        }
-        catch {}
-
-        try
-        {
-            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Photoshop.exe");
-            string? regPath = key?.GetValue("") as string;
-            if (!string.IsNullOrWhiteSpace(regPath) && File.Exists(regPath)) return regPath;
-        }
-        catch {}
-
-        try
-        {
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string adobeRoot = Path.Combine(programFiles, "Adobe");
-            if (Directory.Exists(adobeRoot))
-            {
-                foreach (string subDir in Directory.EnumerateDirectories(adobeRoot, "Adobe Photoshop*"))
-                {
-                    string exe = Path.Combine(subDir, "Photoshop.exe");
-                    if (File.Exists(exe)) return exe;
-                }
-            }
-        }
-        catch {}
-
-        return null;
-    }
 
     private async Task SendHttpRequestAsync(string requestId, JsonElement root)
     {
@@ -6702,906 +4902,6 @@ internal sealed class CanvasForm : Form
         }
     }
 
-    private void LoadGoogleTokenState()
-    {
-        try
-        {
-            if (!File.Exists(googleTokenFile)) return;
-            string text = File.ReadAllText(googleTokenFile, Encoding.UTF8);
-            GoogleTokenState? state = JsonSerializer.Deserialize<GoogleTokenState>(text);
-            if (state != null)
-            {
-                googleTokenState = state;
-            }
-        }
-        catch
-        {
-            googleTokenState = new GoogleTokenState();
-        }
-    }
-
-    private void SaveGoogleTokenState()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(googleTokenFile)!);
-            string json = JsonSerializer.Serialize(googleTokenState, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(googleTokenFile, json, Encoding.UTF8);
-        }
-        catch
-        {
-            // Ignore credential cache write failures; the user can still log in again next run.
-        }
-    }
-
-    private static string ProtectString(string value)
-    {
-        if (string.IsNullOrEmpty(value)) return string.Empty;
-        byte[] bytes = Encoding.UTF8.GetBytes(value);
-        byte[] protectedBytes = ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);
-        return Convert.ToBase64String(protectedBytes);
-    }
-
-    private static string UnprotectString(string value)
-    {
-        if (string.IsNullOrEmpty(value)) return string.Empty;
-        try
-        {
-            byte[] bytes = Convert.FromBase64String(value);
-            byte[] plain = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
-            return Encoding.UTF8.GetString(plain);
-        }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
-    private static long NowMs()
-    {
-        return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-    }
-
-    private static void SafeOpenDirectoryOrUrl(string path)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-        }
-        catch
-        {
-            try
-            {
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                {
-                    // Escape basic ampersands for cmd.exe
-                    string escapedPath = path.Replace("&", "^&");
-                    Process.Start(new ProcessStartInfo("cmd", $"/c start \"\" \"{escapedPath}\"") { CreateNoWindow = true });
-                }
-                else
-                {
-                    throw;
-                }
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException("Failed to open directory or url automatically. Path: " + path, ex);
-            }
-        }
-    }
-
-    private Dictionary<string, object?> GetGoogleDriveStatusPayload()
-    {
-        bool connected = !string.IsNullOrWhiteSpace(googleTokenState.RefreshTokenProtected);
-        return new Dictionary<string, object?>
-        {
-            ["connected"] = connected,
-            ["userEmail"] = googleTokenState.UserEmail ?? string.Empty,
-            ["fileId"] = googleTokenState.FileId ?? string.Empty,
-            ["lastSync"] = googleTokenState.LastSyncUnixMs > 0 ? googleTokenState.LastSyncUnixMs : null
-        };
-    }
-
-    private async Task<Dictionary<string, object?>> StartGoogleDriveLoginAsync()
-    {
-        if (string.IsNullOrWhiteSpace(GoogleClientId) ||
-            GoogleClientId.StartsWith("YOUR_GOOGLE_CLIENT_", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(GoogleClientSecret) ||
-            GoogleClientSecret.StartsWith("YOUR_GOOGLE_CLIENT_", StringComparison.OrdinalIgnoreCase))
-        {
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = false,
-                ["error"] = "Google OAuth credentials are not configured in this build. Place client_secret.json in project root and rebuild."
-            };
-        }
-
-        if (googleOAuthInProgress)
-        {
-            throw new InvalidOperationException("Google OAuth login is already in progress.");
-        }
-
-        googleOAuthInProgress = true;
-        try
-        {
-            string state = CreateRandomBase64Url(32);
-            string verifier = CreateRandomBase64Url(64);
-            string challenge = ToBase64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-
-            using HttpListener listener = new();
-            listener.Prefixes.Add("http://127.0.0.1:" + GoogleOAuthLoopbackPort + "/");
-            try
-            {
-                listener.Start();
-            }
-            catch (HttpListenerException ex) when (ex.NativeErrorCode == 32 || ex.NativeErrorCode == 183)
-            {
-                throw new InvalidOperationException("Google OAuth callback port http://localhost:38438 is already in use. Close any old Kaguya Canvas login window or the app using this port, then try again.", ex);
-            }
-
-            string authUrl = "https://accounts.google.com/o/oauth2/v2/auth" +
-                "?client_id=" + Uri.EscapeDataString(GoogleClientId) +
-                "&redirect_uri=" + Uri.EscapeDataString(GoogleRedirectUri) +
-                "&response_type=code" +
-                "&scope=" + Uri.EscapeDataString(GoogleScope) +
-                "&access_type=offline" +
-                "&prompt=consent" +
-                "&code_challenge=" + Uri.EscapeDataString(challenge) +
-                "&code_challenge_method=S256" +
-                "&state=" + Uri.EscapeDataString(state);
-
-            SafeOpenDirectoryOrUrl(authUrl);
-
-            Task<HttpListenerContext> callbackTask = listener.GetContextAsync();
-            Task timeoutTask = Task.Delay(TimeSpan.FromMinutes(3));
-            Task completed = await Task.WhenAny(callbackTask, timeoutTask);
-            if (completed != callbackTask)
-            {
-                throw new TimeoutException("Google login timed out.");
-            }
-
-            HttpListenerContext context = await callbackTask;
-            string code = context.Request.QueryString["code"] ?? string.Empty;
-            string callbackState = context.Request.QueryString["state"] ?? string.Empty;
-            string error = context.Request.QueryString["error"] ?? string.Empty;
-
-            if (!string.IsNullOrWhiteSpace(error))
-            {
-                await WriteOAuthCallbackPageAsync(context, "Google authorization failed. You can close this window and return to Kaguya Canvas.");
-                return new Dictionary<string, object?> { ["ok"] = false, ["error"] = error };
-            }
-            if (string.IsNullOrWhiteSpace(code) || callbackState != state)
-            {
-                await WriteOAuthCallbackPageAsync(context, "Google authorization callback is invalid. You can close this window and return to Kaguya Canvas.");
-                return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Invalid Google OAuth callback." };
-            }
-
-            bool ok = await ExchangeGoogleCodeForLongLivedTokenAsync(code, verifier);
-            string callbackMessage = ok
-                ? "Google Drive login is complete. You can close this window and return to Kaguya Canvas."
-                : (lastGoogleLoginError == "MISSING_DRIVE_SCOPE"
-                    ? "Google Drive permission was not granted. Please close this window, retry login, and check the Google Drive permission box on the consent screen."
-                    : "Google login failed. Please confirm the OAuth client can issue offline desktop credentials.");
-            await WriteOAuthCallbackPageAsync(context, callbackMessage);
-
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = ok,
-                ["error"] = ok
-                    ? string.Empty
-                    : (!string.IsNullOrWhiteSpace(lastGoogleLoginError)
-                        ? lastGoogleLoginError
-                        : "Unable to exchange Google authorization code for long-lived credentials.")
-            };
-        }
-        finally
-        {
-            googleOAuthInProgress = false;
-        }
-    }
-
-    private async Task<bool> ExchangeGoogleCodeForLongLivedTokenAsync(string code, string verifier)
-    {
-        lastGoogleLoginError = string.Empty;
-        try
-        {
-            using HttpRequestMessage request = new(HttpMethod.Post, "https://oauth2.googleapis.com/token")
-            {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["client_id"] = GoogleClientId,
-                    ["client_secret"] = GoogleClientSecret,
-                    ["code"] = code,
-                    ["code_verifier"] = verifier,
-                    ["grant_type"] = "authorization_code",
-                    ["redirect_uri"] = GoogleRedirectUri
-                })
-            };
-
-            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
-            string body = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
-            {
-                return false;
-            }
-
-            using JsonDocument document = JsonDocument.Parse(body);
-            JsonElement root = document.RootElement;
-            string access = ReadJsonString(root, "access_token");
-            string refresh = ReadJsonString(root, "refresh_token");
-            string grantedScope = ReadJsonString(root, "scope");
-            int expires = ReadJsonInt(root, "expires_in", 3600);
-            if (!grantedScope.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("https://www.googleapis.com/auth/drive.file", StringComparer.OrdinalIgnoreCase))
-            {
-                lastGoogleLoginError = "MISSING_DRIVE_SCOPE";
-                return false;
-            }
-            if (string.IsNullOrWhiteSpace(refresh) && string.IsNullOrWhiteSpace(googleTokenState.RefreshTokenProtected))
-            {
-                return false;
-            }
-
-            if (!string.IsNullOrWhiteSpace(refresh))
-            {
-                googleTokenState.RefreshTokenProtected = ProtectString(refresh);
-            }
-            googleTokenState.AccessTokenProtected = ProtectString(access);
-            googleTokenState.ExpiresAtUnixMs = NowMs() + Math.Max(60, expires - 60) * 1000L;
-            await FillGoogleUserInfoAsync(access);
-            SaveGoogleTokenState();
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private async Task FillGoogleUserInfoAsync(string accessToken)
-    {
-        if (string.IsNullOrWhiteSpace(accessToken)) return;
-        try
-        {
-            using HttpRequestMessage request = new(HttpMethod.Get, "https://www.googleapis.com/oauth2/v2/userinfo");
-            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + accessToken);
-            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
-            if (!response.IsSuccessStatusCode) return;
-            string body = await response.Content.ReadAsStringAsync();
-            using JsonDocument document = JsonDocument.Parse(body);
-            googleTokenState.UserEmail = ReadJsonString(document.RootElement, "email");
-        }
-        catch
-        {
-            // Email is nice to show but not required for Drive sync.
-        }
-    }
-
-    private async Task<string> EnsureGoogleAccessTokenAsync()
-    {
-        string access = UnprotectString(googleTokenState.AccessTokenProtected ?? string.Empty);
-        if (!string.IsNullOrWhiteSpace(access) && googleTokenState.ExpiresAtUnixMs > NowMs() + 2 * 60 * 1000)
-        {
-            return access;
-        }
-
-        string refresh = UnprotectString(googleTokenState.RefreshTokenProtected ?? string.Empty);
-        if (string.IsNullOrWhiteSpace(refresh)) return string.Empty;
-
-        try
-        {
-            using HttpRequestMessage request = new(HttpMethod.Post, "https://oauth2.googleapis.com/token")
-            {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["client_id"] = GoogleClientId,
-                    ["client_secret"] = GoogleClientSecret,
-                    ["refresh_token"] = refresh,
-                    ["grant_type"] = "refresh_token"
-                })
-            };
-
-            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
-            string body = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode) return string.Empty;
-            using JsonDocument document = JsonDocument.Parse(body);
-            JsonElement root = document.RootElement;
-            access = ReadJsonString(root, "access_token");
-            int expires = ReadJsonInt(root, "expires_in", 3600);
-            googleTokenState.AccessTokenProtected = ProtectString(access);
-            googleTokenState.ExpiresAtUnixMs = NowMs() + Math.Max(60, expires - 60) * 1000L;
-            SaveGoogleTokenState();
-            return access;
-        }
-        catch
-        {
-            return "__ERR_NETWORK__";
-        }
-    }
-
-    private async Task<string> GoogleApiAsync(HttpMethod method, string url, string? body = null, string contentType = "application/json")
-    {
-        try
-        {
-            string token = await EnsureGoogleAccessTokenAsync();
-            if (token == "__ERR_NETWORK__")
-            {
-                return "{\"ok\":false,\"error\":" + JsonSerializer.Serialize("Unable to connect to Google servers (SSL handshake failed). Please check your network and proxy/VPN settings.") + "}";
-            }
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                return "{\"ok\":false,\"auth\":false,\"error\":\"Google Drive is not logged in or authorization expired.\"}";
-            }
-
-            using HttpRequestMessage request = new(method, url);
-            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
-            if (body != null)
-            {
-                request.Content = new StringContent(body, Encoding.UTF8, contentType);
-            }
-
-            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
-            string text = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
-            {
-                return "{\"ok\":false,\"status\":" + (int)response.StatusCode + ",\"error\":" + JsonSerializer.Serialize(text.Length > 300 ? text[..300] : text) + "}";
-            }
-            return text;
-        }
-        catch (Exception ex)
-        {
-            return "{\"ok\":false,\"error\":" + JsonSerializer.Serialize("Unable to connect to Google servers: " + ex.Message + ". Please check your network and proxy/VPN settings.") + "}";
-        }
-    }
-
-    private async Task<string?> FindGoogleConfigFileAsync()
-    {
-        try
-        {
-            string query = Uri.EscapeDataString("name='" + GoogleConfigFileName + "' and trashed=false");
-            string text = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files?q=" + query + "&fields=files(id,name)");
-            if (text.StartsWith("{\"ok\":false", StringComparison.Ordinal)) return null;
-            using JsonDocument document = JsonDocument.Parse(text);
-            JsonElement files = document.RootElement.GetProperty("files");
-            return files.GetArrayLength() > 0 ? ReadJsonString(files[0], "id") : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private async Task<Dictionary<string, object?>> UploadGoogleConfigAsync(string json)
-    {
-        try
-        {
-            string token = await EnsureGoogleAccessTokenAsync();
-            if (token == "__ERR_NETWORK__")
-            {
-                return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Unable to connect to Google servers (SSL handshake failed). Please check your network and proxy/VPN settings." };
-            }
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                return new Dictionary<string, object?> { ["ok"] = false, ["auth"] = false, ["error"] = "Google Drive is not logged in or authorization expired." };
-            }
-
-            string? fileId = string.IsNullOrWhiteSpace(googleTokenState.FileId) ? await FindGoogleConfigFileAsync() : googleTokenState.FileId;
-            using HttpRequestMessage request = CreateGoogleConfigUploadRequest(fileId, json);
-            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
-
-            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
-            string text = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
-            {
-                return new Dictionary<string, object?>
-                {
-                    ["ok"] = false,
-                    ["status"] = (int)response.StatusCode,
-                    ["error"] = text.Length > 300 ? text[..300] : text
-                };
-            }
-
-            if (string.IsNullOrWhiteSpace(fileId))
-            {
-                try
-                {
-                    using JsonDocument document = JsonDocument.Parse(text);
-                    googleTokenState.FileId = ReadJsonString(document.RootElement, "id");
-                }
-                catch
-                {
-                    googleTokenState.FileId = string.Empty;
-                }
-            }
-            else
-            {
-                googleTokenState.FileId = fileId;
-            }
-            googleTokenState.LastSyncUnixMs = NowMs();
-            SaveGoogleTokenState();
-            return new Dictionary<string, object?> { ["ok"] = true };
-        }
-        catch (Exception ex)
-        {
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = false,
-                ["error"] = "Unable to connect to Google servers: " + ex.Message + ". Please check your network and proxy/VPN settings."
-            };
-        }
-    }
-
-    private static HttpRequestMessage CreateGoogleConfigUploadRequest(string? fileId, string json)
-    {
-        if (!string.IsNullOrWhiteSpace(fileId))
-        {
-            return new HttpRequestMessage(new HttpMethod("PATCH"), "https://www.googleapis.com/upload/drive/v3/files/" + fileId + "?uploadType=media")
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-        }
-
-        string boundary = "kaguyav_boundary_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        string multipart = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-            JsonSerializer.Serialize(new { name = GoogleConfigFileName }) +
-            "\r\n--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-            json +
-            "\r\n--" + boundary + "--";
-        HttpRequestMessage request = new(HttpMethod.Post, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-        {
-            Content = new StringContent(multipart, Encoding.UTF8)
-        };
-        request.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("multipart/related; boundary=" + boundary);
-        return request;
-    }
-
-    private async Task<Dictionary<string, object?>> DownloadGoogleConfigAsync()
-    {
-        try
-        {
-            string? fileId = string.IsNullOrWhiteSpace(googleTokenState.FileId) ? await FindGoogleConfigFileAsync() : googleTokenState.FileId;
-            if (string.IsNullOrWhiteSpace(fileId))
-            {
-                return new Dictionary<string, object?> { ["ok"] = false, ["missing"] = true, ["error"] = "No Google Drive config file found." };
-            }
-
-            googleTokenState.FileId = fileId;
-            string text = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media");
-            if (text.StartsWith("{\"ok\":false", StringComparison.Ordinal))
-            {
-                try
-                {
-                    Dictionary<string, object?>? errorPayload = JsonSerializer.Deserialize<Dictionary<string, object?>>(text);
-                    if (errorPayload != null) return errorPayload;
-                }
-                catch
-                {
-                    return new Dictionary<string, object?> { ["ok"] = false, ["error"] = text };
-                }
-            }
-
-            try
-            {
-                using JsonDocument document = JsonDocument.Parse(text);
-                googleTokenState.LastSyncUnixMs = NowMs();
-                SaveGoogleTokenState();
-                return new Dictionary<string, object?>
-                {
-                    ["ok"] = true,
-                    ["config"] = document.RootElement.Clone()
-                };
-            }
-            catch (Exception ex)
-            {
-                return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Failed to parse Google Drive config file: " + ex.Message };
-            }
-        }
-        catch (Exception ex)
-        {
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = false,
-                ["error"] = "Unable to connect to Google servers: " + ex.Message + ". Please check your network and proxy/VPN settings."
-            };
-        }
-    }
-
-    private static HttpRequestMessage CreateGoogleFileUploadRequest(string? fileId, string fileName, string json)
-    {
-        if (!string.IsNullOrWhiteSpace(fileId))
-        {
-            return new HttpRequestMessage(new HttpMethod("PATCH"), "https://www.googleapis.com/upload/drive/v3/files/" + fileId + "?uploadType=media")
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-        }
-
-        string boundary = "kaguyav_boundary_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        string multipart = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-            JsonSerializer.Serialize(new { name = fileName }) +
-            "\r\n--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-            json +
-            "\r\n--" + boundary + "--";
-        HttpRequestMessage request = new(HttpMethod.Post, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-        {
-            Content = new StringContent(multipart, Encoding.UTF8)
-        };
-        request.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("multipart/related; boundary=" + boundary);
-        return request;
-    }
-
-    private async Task<Dictionary<string, object?>> ListGoogleDriveFilesAsync()
-    {
-        try
-        {
-            string query = Uri.EscapeDataString("trashed=false and (name contains 'kaguyav-canvas' or name contains 'kaguya')");
-            string text = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files?q=" + query + "&fields=files(id,name,size,createdTime,modifiedTime,description)&orderBy=modifiedTime%20desc");
-            if (text.StartsWith("{\"ok\":false", StringComparison.Ordinal))
-            {
-                try
-                {
-                    Dictionary<string, object?>? errorPayload = JsonSerializer.Deserialize<Dictionary<string, object?>>(text);
-                    if (errorPayload != null) return errorPayload;
-                }
-                catch
-                {
-                    return new Dictionary<string, object?> { ["ok"] = false, ["error"] = text };
-                }
-            }
-
-            using JsonDocument document = JsonDocument.Parse(text);
-            JsonElement files = document.RootElement.GetProperty("files");
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = true,
-                ["files"] = files.Clone()
-            };
-        }
-        catch (Exception ex)
-        {
-            return new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message };
-        }
-    }
-
-    private async Task<Dictionary<string, object?>> DeleteGoogleDriveFileAsync(string fileId)
-    {
-        if (string.IsNullOrWhiteSpace(fileId)) return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Invalid file ID" };
-        try
-        {
-            string text = await GoogleApiAsync(HttpMethod.Delete, "https://www.googleapis.com/drive/v3/files/" + fileId);
-            if (text.StartsWith("{\"ok\":false", StringComparison.Ordinal))
-            {
-                try
-                {
-                    Dictionary<string, object?>? errorPayload = JsonSerializer.Deserialize<Dictionary<string, object?>>(text);
-                    if (errorPayload != null) return errorPayload;
-                }
-                catch
-                {
-                    return new Dictionary<string, object?> { ["ok"] = false, ["error"] = text };
-                }
-            }
-            if (fileId == googleTokenState.FileId)
-            {
-                googleTokenState.FileId = string.Empty;
-                SaveGoogleTokenState();
-            }
-            return new Dictionary<string, object?> { ["ok"] = true };
-        }
-        catch (Exception ex)
-        {
-            return new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message };
-        }
-    }
-
-    private async Task<Dictionary<string, object?>> DownloadGoogleConfigByIdAsync(string fileId)
-    {
-        if (string.IsNullOrWhiteSpace(fileId)) return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Invalid file ID" };
-        try
-        {
-            string text = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files/" + fileId + "?alt=media");
-            if (text.StartsWith("{\"ok\":false", StringComparison.Ordinal))
-            {
-                try
-                {
-                    Dictionary<string, object?>? errorPayload = JsonSerializer.Deserialize<Dictionary<string, object?>>(text);
-                    if (errorPayload != null) return errorPayload;
-                }
-                catch
-                {
-                    return new Dictionary<string, object?> { ["ok"] = false, ["error"] = text };
-                }
-            }
-            using JsonDocument document = JsonDocument.Parse(text);
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = true,
-                ["config"] = document.RootElement.Clone()
-            };
-        }
-        catch (Exception ex)
-        {
-            return new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message };
-        }
-    }
-
-    private async Task<Dictionary<string, object?>> GoogleDriveAutoBackupAsync(string json, string dateStr, int maxDays)
-    {
-        if (maxDays <= 0) maxDays = 15;
-        if (string.IsNullOrWhiteSpace(dateStr)) dateStr = DateTime.Now.ToString("yyyy-MM-dd");
-
-        try
-        {
-            string token = await EnsureGoogleAccessTokenAsync();
-            if (token == "__ERR_NETWORK__")
-            {
-                return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Unable to connect to Google servers. Please check your network and proxy/VPN settings." };
-            }
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                return new Dictionary<string, object?> { ["ok"] = false, ["auth"] = false, ["error"] = "Google Drive is not logged in or authorization expired." };
-            }
-
-            // 1. Update main config file kaguyav-canvas-config-v2.json
-            await UploadGoogleConfigAsync(json);
-
-            // 2. Daily backup filename
-            string dailyFileName = "kaguyav-canvas-backup-" + dateStr + ".json";
-
-            // 3. Find if today's daily file exists
-            string findQuery = Uri.EscapeDataString("name='" + dailyFileName + "' and trashed=false");
-            string findText = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files?q=" + findQuery + "&fields=files(id,name)");
-            string? todayFileId = null;
-            if (!findText.StartsWith("{\"ok\":false", StringComparison.Ordinal))
-            {
-                using JsonDocument doc = JsonDocument.Parse(findText);
-                JsonElement filesArr = doc.RootElement.GetProperty("files");
-                if (filesArr.GetArrayLength() > 0)
-                {
-                    todayFileId = ReadJsonString(filesArr[0], "id");
-                }
-            }
-
-            // 4. Upload/Patch today's daily backup file (overwrites so today has the latest backup)
-            using HttpRequestMessage dailyReq = CreateGoogleFileUploadRequest(todayFileId, dailyFileName, json);
-            dailyReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
-            using (CancellationTokenSource cts = new(TimeSpan.FromSeconds(25)))
-            {
-                using HttpResponseMessage dailyResp = await HttpClient.SendAsync(dailyReq, cts.Token);
-            }
-
-            // 5. Query all daily backup files for 15-day retention pruning
-            string listQuery = Uri.EscapeDataString("trashed=false and name contains 'kaguyav-canvas-backup-'");
-            string listText = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files?q=" + listQuery + "&fields=files(id,name,createdTime,modifiedTime)&orderBy=name%20desc");
-            int deletedCount = 0;
-
-            if (!listText.StartsWith("{\"ok\":false", StringComparison.Ordinal))
-            {
-                using JsonDocument doc = JsonDocument.Parse(listText);
-                JsonElement files = doc.RootElement.GetProperty("files");
-                List<(string id, string name)> backupFiles = new();
-                foreach (JsonElement f in files.EnumerateArray())
-                {
-                    string id = ReadJsonString(f, "id");
-                    string name = ReadJsonString(f, "name");
-                    if (!string.IsNullOrWhiteSpace(id) && name.StartsWith("kaguyav-canvas-backup-", StringComparison.Ordinal))
-                    {
-                        backupFiles.Add((id, name));
-                    }
-                }
-
-                // Sort by name descending (which matches YYYY-MM-DD date descending)
-                backupFiles = backupFiles.OrderByDescending(x => x.name).ToList();
-
-                // If count exceeds maxDays (15 days), delete older files
-                if (backupFiles.Count > maxDays)
-                {
-                    for (int i = maxDays; i < backupFiles.Count; i++)
-                    {
-                        await DeleteGoogleDriveFileAsync(backupFiles[i].id);
-                        deletedCount++;
-                    }
-                }
-            }
-
-            googleTokenState.LastSyncUnixMs = NowMs();
-            SaveGoogleTokenState();
-
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = true,
-                ["deletedCount"] = deletedCount,
-                ["lastSync"] = googleTokenState.LastSyncUnixMs
-            };
-        }
-        catch (Exception ex)
-        {
-            return new Dictionary<string, object?> { ["ok"] = false, ["error"] = ex.Message };
-        }
-    }
-
-    private async Task<Dictionary<string, object?>> LogoutGoogleDriveAsync()
-    {
-        string token = await EnsureGoogleAccessTokenAsync();
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            try
-            {
-                using HttpRequestMessage request = new(HttpMethod.Post, "https://oauth2.googleapis.com/revoke")
-                {
-                    Content = new StringContent("token=" + Uri.EscapeDataString(token), Encoding.UTF8, "application/x-www-form-urlencoded")
-                };
-                using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-                await HttpClient.SendAsync(request, cts.Token);
-            }
-            catch
-            {
-                // Local logout should continue even if token revocation fails offline.
-            }
-        }
-
-        try
-        {
-            if (File.Exists(googleTokenFile)) File.Delete(googleTokenFile);
-        }
-        catch
-        {
-            // Ignore delete failures and clear in-memory state regardless.
-        }
-        googleTokenState = new GoogleTokenState();
-        return new Dictionary<string, object?> { ["ok"] = true };
-    }
-
-    private async Task StartGoogleOAuthAsync(string requestId, JsonElement root)
-    {
-        string clientId = ReadJsonString(root, "clientId").Trim();
-        string scope = ReadJsonString(root, "scope").Trim();
-        if (string.IsNullOrWhiteSpace(clientId))
-        {
-            throw new InvalidOperationException("Missing Google OAuth client ID.");
-        }
-        if (string.IsNullOrWhiteSpace(scope))
-        {
-            scope = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email";
-        }
-
-        if (googleOAuthInProgress)
-        {
-            throw new InvalidOperationException("Google OAuth login is already in progress.");
-        }
-
-        googleOAuthInProgress = true;
-        try
-        {
-            string state = CreateRandomBase64Url(32);
-            string verifier = CreateRandomBase64Url(64);
-            string challenge = ToBase64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-            string redirectUri = "http://localhost:" + GoogleOAuthLoopbackPort;
-
-            using HttpListener listener = new();
-            listener.Prefixes.Add(redirectUri + "/");
-            try
-            {
-                listener.Start();
-            }
-            catch (HttpListenerException ex) when (ex.NativeErrorCode == 32 || ex.NativeErrorCode == 183)
-            {
-                throw new InvalidOperationException("Google OAuth callback port http://localhost:38438 is already in use. Close any old Kaguya Canvas login window or the app using this port, then try again.", ex);
-            }
-
-            string authUrl = "https://accounts.google.com/o/oauth2/v2/auth" +
-                "?client_id=" + Uri.EscapeDataString(clientId) +
-                "&redirect_uri=" + Uri.EscapeDataString(redirectUri) +
-                "&response_type=code" +
-                "&scope=" + Uri.EscapeDataString(scope) +
-                "&state=" + Uri.EscapeDataString(state) +
-                "&code_challenge=" + Uri.EscapeDataString(challenge) +
-                "&code_challenge_method=S256" +
-                "&access_type=online" +
-                "&prompt=consent";
-
-            SafeOpenDirectoryOrUrl(authUrl);
-
-            Task<HttpListenerContext> callbackTask = listener.GetContextAsync();
-            Task timeoutTask = Task.Delay(TimeSpan.FromMinutes(3));
-            Task completed = await Task.WhenAny(callbackTask, timeoutTask);
-            if (completed != callbackTask)
-            {
-                throw new TimeoutException("Google login timed out.");
-            }
-
-            HttpListenerContext context = await callbackTask;
-            string code = context.Request.QueryString["code"] ?? string.Empty;
-            string callbackState = context.Request.QueryString["state"] ?? string.Empty;
-            string error = context.Request.QueryString["error"] ?? string.Empty;
-
-            if (!string.IsNullOrWhiteSpace(error))
-            {
-                await WriteOAuthCallbackPageAsync(context, "Google authorization failed. You can close this window and return to Kaguya Canvas.");
-                SendNativeSuccess(requestId, new Dictionary<string, object?> { ["ok"] = false, ["error"] = error });
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(code) || callbackState != state)
-            {
-                await WriteOAuthCallbackPageAsync(context, "Google authorization callback is invalid. You can close this window and return to Kaguya Canvas.");
-                SendNativeSuccess(requestId, new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Invalid Google OAuth callback." });
-                return;
-            }
-
-            bool ok = await ExchangeGoogleCodeForLongLivedTokenAsync(code, verifier);
-            await WriteOAuthCallbackPageAsync(context, ok
-                ? "Google Drive login is complete. You can close this window and return to Kaguya Canvas."
-                : "Google login failed. Please confirm the OAuth client can issue offline desktop credentials.");
-
-            SendNativeSuccess(requestId, new Dictionary<string, object?>
-            {
-                ["ok"] = ok,
-                ["error"] = ok ? string.Empty : "Unable to exchange Google authorization code for long-lived credentials."
-            });
-        }
-        finally
-        {
-            googleOAuthInProgress = false;
-        }
-    }
-
-    private static async Task<JsonElement> ExchangeGoogleTokenAsync(string clientId, string code, string verifier, string redirectUri)
-    {
-        using HttpRequestMessage request = new(HttpMethod.Post, "https://oauth2.googleapis.com/token")
-        {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["client_id"] = clientId,
-                ["code"] = code,
-                ["code_verifier"] = verifier,
-                ["grant_type"] = "authorization_code",
-                ["redirect_uri"] = redirectUri
-            })
-        };
-
-        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(15));
-        using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
-        string body = await response.Content.ReadAsStringAsync();
-        using JsonDocument document = JsonDocument.Parse(body);
-        if (!response.IsSuccessStatusCode)
-        {
-            string error = ReadJsonString(document.RootElement, "error_description");
-            if (string.IsNullOrWhiteSpace(error))
-            {
-                error = ReadJsonString(document.RootElement, "error");
-            }
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? "Google token exchange failed." : error);
-        }
-
-        return document.RootElement.Clone();
-    }
-
-    private static async Task WriteOAuthCallbackPageAsync(HttpListenerContext context, string message)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes("<!doctype html><html><head><meta charset=\"utf-8\"><title>Google Login</title></head><body style=\"font-family:Segoe UI,Arial,sans-serif;padding:32px;color:#0f172a;\"><h3>" + WebUtility.HtmlEncode(message) + "</h3></body></html>");
-        context.Response.ContentType = "text/html; charset=utf-8";
-        context.Response.ContentLength64 = bytes.Length;
-        await context.Response.OutputStream.WriteAsync(bytes);
-        context.Response.Close();
-    }
-
-    private static string CreateRandomBase64Url(int byteLength)
-    {
-        byte[] bytes = RandomNumberGenerator.GetBytes(byteLength);
-        return ToBase64Url(bytes);
-    }
-
-    private static string ToBase64Url(byte[] bytes)
-    {
-        return Convert.ToBase64String(bytes)
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
-    }
 
     private static string SanitizeFileName(string filename)
     {
@@ -7798,6 +5098,7 @@ internal sealed class CanvasForm : Form
         if (disposing)
         {
             try { pipeListenerCancellation?.Cancel(); } catch { }
+            localAgentJobs.CancelAll();
             try { pipeListenerCancellation?.Dispose(); } catch { }
             try { trayFlashTimer.Stop(); } catch { }
             try { trayFlashTimer.Dispose(); } catch { }
@@ -7819,6 +5120,8 @@ internal sealed class CanvasForm : Form
                 _httpServer = null;
             }
             try { webView.Dispose(); } catch { }
+            _secondaryProfile?.Dispose();
+            if (!(updateClose && closeConfirmed)) _instanceLockStream?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -7827,6 +5130,7 @@ internal sealed class CanvasForm : Form
 internal sealed class GoogleTokenState
 {
     public string UserEmail { get; set; } = string.Empty;
+    public string AutoBackupAccount { get; set; } = string.Empty;
     public string RefreshTokenProtected { get; set; } = string.Empty;
     public string AccessTokenProtected { get; set; } = string.Empty;
     public long ExpiresAtUnixMs { get; set; }
@@ -7876,86 +5180,39 @@ internal static class AssetExtractor
 
     public static string Extract()
     {
-        string root = Path.Combine(CanvasForm.GetConfiguredTempDirectory(), "AppFiles");
-
         Assembly assembly = Assembly.GetExecutingAssembly();
-        string assetVersion = GetAppResourceVersion(assembly);
-        string target = Path.Combine(root, GetAssetDirectoryName(assetVersion));
-        string markerPath = Path.Combine(target, ".kaguya-canvas-assets.version");
-
-        if (Directory.Exists(target) && File.Exists(markerPath))
-        {
-            try
-            {
-                if (string.Equals(File.ReadAllText(markerPath, Encoding.UTF8).Trim(), assetVersion, StringComparison.Ordinal))
-                {
-                    return target;
-                }
-            }
-            catch
-            {
-                // Fall through and refresh extracted assets.
-            }
-        }
-
-        if (Directory.Exists(target))
-        {
-            try
-            {
-                Directory.Delete(target, recursive: true);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                target = Path.Combine(root, GetAssetDirectoryName(assetVersion) + "-" + Guid.NewGuid().ToString("N"));
-                markerPath = Path.Combine(target, ".kaguya-canvas-assets.version");
-            }
-            catch (IOException)
-            {
-                target = Path.Combine(root, GetAssetDirectoryName(assetVersion) + "-" + Guid.NewGuid().ToString("N"));
-                markerPath = Path.Combine(target, ".kaguya-canvas-assets.version");
-            }
-        }
-        Directory.CreateDirectory(target);
-        foreach (string resourceName in assembly.GetManifestResourceNames())
-        {
-            if (!resourceName.StartsWith("app/", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            string relativePath = resourceName["app/".Length..]
-                .Replace('/', Path.DirectorySeparatorChar)
-                .Replace('\\', Path.DirectorySeparatorChar);
-
-            string outputPath = Path.GetFullPath(Path.Combine(target, relativePath));
-            string targetRoot = Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!outputPath.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Invalid embedded asset path: " + resourceName);
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-            using Stream input = assembly.GetManifestResourceStream(resourceName)
-                ?? throw new InvalidOperationException("Missing embedded asset: " + resourceName);
-            using FileStream output = File.Create(outputPath);
-            input.CopyTo(output);
-        }
-
-        File.WriteAllText(markerPath, assetVersion, Encoding.UTF8);
-        return target;
+        string version = GetAppResourceVersion(assembly);
+        return ProgramCache.Extract(CanvasForm.GetConfiguredTempDirectory(), GetAssetDirectoryName(version), version, assembly);
     }
 }
 '@
 
-$programSource = $programSource.Replace('__WINDOW_TITLE__', $windowTitleLiteral)
-$programSource = $programSource.Replace('__SINGLE_INSTANCE_MUTEX_NAME__', $singleInstanceMutexNameLiteral)
-$programSource = $programSource.Replace('__SINGLE_INSTANCE_PIPE_NAME__', $singleInstancePipeNameLiteral)
-$programSource = $programSource.Replace('__APPDATA_SUBDIRECTORY_NAME__', $appDataSubdirectoryNameLiteral)
-$programSource = $programSource.Replace('__GOOGLE_TOKEN_FILE_NAME__', $googleTokenFileNameLiteral)
-$programSource = $programSource.Replace('__GOOGLE_CLIENT_ID__', $googleClientIdLiteral)
-$programSource = $programSource.Replace('__GOOGLE_CLIENT_SECRET__', $googleClientSecretLiteral)
-$programSource = $programSource.Replace('__CANVAS_VERSION_SUFFIX__', $CleanVersion)
 $programSource | Set-Content -LiteralPath $ProgramFile -Encoding UTF8
+
+
+$HostSourceNames = @('WorkspaceFileCommit.cs', 'ManagedImageCache.cs', 'Directories.cs', 'WorkspaceArchive.cs', 'Photoshop.cs', 'GoogleDrive.cs', 'McpBridge.cs', 'VersionStore.cs', 'DesktopLaunch.cs', 'UpdateFeed.cs', 'DesktopUpdates.cs', 'UpdateBridge.cs', 'ManagedFiles.cs', 'ResourceCache.cs', 'CacheBridge.cs', 'Maintenance.cs', 'LocalAgent.cs', 'ChatAgentClient.cs', 'AgentDrawing.cs', 'LovartClient.cs')
+foreach ($name in $HostSourceNames) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'host' $name) -Destination $BuildSessionRoot
+}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'update/Launcher.cs') -Destination $BuildSessionRoot
+$updateBuild = & (Join-Path $PSScriptRoot 'update/Build.ps1') -Session $BuildSessionRoot -Version $CanvasVersion -Runtime $Runtime -Official:$OfficialUpdate
+@"
+namespace KaguyaCanvasHost;
+internal static class BuildConfig
+{
+    internal const string WindowTitle = "$windowTitleLiteral";
+    internal const string SingleInstanceMutexName = "$singleInstanceMutexNameLiteral";
+    internal const string SingleInstancePipeName = "$singleInstancePipeNameLiteral";
+    internal const string AppDataSubdirectoryName = "$appDataSubdirectoryNameLiteral";
+    internal const string GoogleTokenFileName = "$googleTokenFileNameLiteral";
+    internal const string GoogleClientId = "$googleClientIdLiteral";
+    internal const string GoogleClientSecret = "$googleClientSecretLiteral";
+    internal const string CanvasVersion = "$CleanVersion";
+    internal const string Edition = "$HostEditionKey";
+    internal const string UpdateKey = "$($updateBuild.Key)";
+    internal const string History = "$($updateBuild.History)";
+}
+"@ | Set-Content -LiteralPath (Join-Path $BuildSessionRoot 'BuildConfig.g.cs') -Encoding UTF8
 
 Write-Step "Publishing $Edition edition"
 $targetExeName = $AppName
@@ -7980,9 +5237,6 @@ if ($isLocked) {
 
 $exePath = Join-Path $OutputDir "$targetExeName.exe"
 $builtExe = Join-Path $PublishDir "$targetExeName.exe"
-if (Test-Path -LiteralPath $exePath) {
-    try { Remove-Item -LiteralPath $exePath -Force -ErrorAction SilentlyContinue } catch {}
-}
 
 $publishArgs = @(
     'publish', $ProjectFile,
@@ -8014,13 +5268,24 @@ if ($IsLiteEdition) {
     )
 }
 
-dotnet @publishArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE"
-}
+Push-Location -LiteralPath $ProjectRoot
+try {
+    dotnet @publishArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish failed with exit code $LASTEXITCODE"
+    }
+} finally { Pop-Location }
 
 if (-not (Test-Path $builtExe)) {
     throw "Expected exe was not produced: $builtExe"
+}
+if ($IsLiteEdition) {
+
+    $runtimeConfig = Join-Path $BuildSessionRoot "bin/Release/net10.0-windows/$Runtime/$targetExeName.runtimeconfig.json"
+    $framework = (Get-Content -LiteralPath $runtimeConfig -Raw | ConvertFrom-Json).runtimeOptions.framework
+    if ($framework.name -ne 'Microsoft.WindowsDesktop.App' -or $framework.version -notmatch '^10\.0\.\d+$') {
+        throw "Lite must request the .NET 10 Desktop Runtime. No output has been replaced."
+    }
 }
 if ($builtExe -ne $exePath) {
     Move-Item -LiteralPath $builtExe -Destination $exePath -Force
@@ -8030,7 +5295,7 @@ Get-ChildItem -LiteralPath $PublishDir -File |
     Where-Object { $_.Extension -in @('.pdb', '.xml') } |
     Remove-Item -Force
 
-# 自动清理历史构建临时 session，保留最近 2 个，保持磁盘干净
+
 try {
     $oldSessions = Get-ChildItem -LiteralPath $BuildRoot -Directory -Filter 'session-*' -ErrorAction SilentlyContinue |
         Sort-Object CreationTimeUtc -Descending |
@@ -8049,7 +5314,7 @@ Get-ChildItem -LiteralPath $OutputDir -File -Filter "*.exe" -Force |
 Write-Host ""
 Write-Host "Exe generated: $exePath" -ForegroundColor Green
 if ($IsLiteEdition) {
-    Write-Host "Lite edition target requirement: .NET 8 Desktop Runtime + Microsoft Edge WebView2 Runtime."
+    Write-Host $TargetRequirement
 } else {
     Write-Host "Full edition includes the .NET runtime and opens in its own WebView2 app window."
 }

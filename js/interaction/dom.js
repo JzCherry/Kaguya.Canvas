@@ -13,7 +13,7 @@ window.navigatorMap = document.getElementById('navigator-map');
 window.CANVAS_VERSION = (() => {
     const pathMatch = decodeURIComponent(window.location.pathname || '').match(/_V(\d+(?:\.\d+)?)/i);
     const titleMatch = document.title.match(/v(\d+\.\d+)/i);
-    const version = pathMatch?.[1] || titleMatch?.[1] || '8.83';
+    const version = pathMatch?.[1] || titleMatch?.[1] || '9.0';
     return `v${version}`;
 })();
 
@@ -27,15 +27,15 @@ window.switchHelpTab = function(tab) {
     });
 };
 
-// 全局自定义确认弹窗异步函数，支持 Y/N 键盘快捷键
+
 let _customConfirmHideTimer = null;
 let _customConfirmActiveFinish = null;
-window.showCustomConfirm = function(message, title = '确认操作') {
+window.showCustomConfirm = function(message, title = '确认操作', confirmLabel = '确定', alternativeLabel = '') {
     return new Promise((resolve) => {
         const modal = document.getElementById('global-confirm-modal');
         if (!modal) {
-            // 原生兜底
-            resolve(window.confirm(message));
+
+            resolve(alternativeLabel ? false : window.confirm(message));
             return;
         }
         if (typeof _customConfirmActiveFinish === 'function') {
@@ -52,14 +52,22 @@ window.showCustomConfirm = function(message, title = '确认操作') {
         const cancelBtn = document.getElementById('global-confirm-cancel-btn');
         const closeBtn = document.getElementById('global-confirm-close-btn');
         
+        const alternative = alternativeLabel ? cancelBtn.cloneNode(false) : null;
+        if (alternative) {
+            alternative.id = 'global-confirm-alternate-btn';
+            alternative.textContent = alternativeLabel;
+            okBtn.before(alternative);
+        }
         if (titleEl) titleEl.textContent = title;
         if (messageEl) messageEl.textContent = message;
+        if (okBtn?.firstChild?.nodeType === Node.TEXT_NODE) okBtn.firstChild.nodeValue = confirmLabel;
         
         let settled = false;
         const finish = (result, opts = {}) => {
             if (settled) return;
             settled = true;
             if (_customConfirmActiveFinish === finish) _customConfirmActiveFinish = null;
+            alternative?.remove();
             if (!opts.skipHide) {
                 modal.classList.remove('show');
                 if (_customConfirmHideTimer) clearTimeout(_customConfirmHideTimer);
@@ -69,7 +77,7 @@ window.showCustomConfirm = function(message, title = '确认操作') {
                 }, 200);
             }
             
-            // 清理事件监听
+
             okBtn?.removeEventListener('click', onOk);
             cancelBtn?.removeEventListener('click', onCancel);
             closeBtn?.removeEventListener('click', onCancel);
@@ -78,11 +86,13 @@ window.showCustomConfirm = function(message, title = '确认操作') {
             resolve(result);
         };
         _customConfirmActiveFinish = finish;
+        alternative?.addEventListener('click', () => finish('alternate'));
         
         const onOk = () => finish(true);
         const onCancel = () => finish(false);
         const onKeydown = (event) => {
-            // 防御输入框输入，避免干扰正常文字录入
+            if (alternative && event.key === 'Enter') return;
+
             const active = document.activeElement;
             const isEditing = active && (
                 active.tagName === 'INPUT' || 
@@ -114,8 +124,8 @@ window.showCustomConfirm = function(message, title = '确认操作') {
         modal.style.display = 'flex';
         setTimeout(() => modal.classList.add('show'), 10);
         
-        // 自动聚焦到“确定”按钮
-        if (okBtn) setTimeout(() => okBtn.focus(), 50);
+
+        if (okBtn) setTimeout(() => { if (!settled) (alternative ? cancelBtn : okBtn).focus(); }, 50);
     });
 };
 

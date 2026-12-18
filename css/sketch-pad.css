@@ -1,10 +1,10 @@
-/* ==========================================================
- * 草图画板 — Neumorphic · 中小窗口 · 主题统一
- * ========================================================== */
 
-/* ===== 桥接主程序主题 token + neumorphic 设计系统 ===== */
+
+
+
+
 :root {
-    /* 表面 & 背景 —— 渐变而非纯色 */
+
     --sk-bg-window: var(--node-neu-bg, linear-gradient(145deg, #f0f4f8, #ffffff));
     --sk-bg-surface: var(--surface, #ffffff);
     --sk-bg-soft: var(--surface-soft, #f8fafc);
@@ -20,7 +20,7 @@
     --sk-hud-text: #ffffff;
     --sk-hud-muted: rgba(255,255,255,0.82);
 
-    /* 阴影 —— neumorphic 双向光影 */
+
     --sk-shadow-window: var(--neu-shadow-active,
         10px 10px 22px rgba(163,177,198,0.42),
         -10px -10px 22px rgba(255,255,255,0.48));
@@ -34,10 +34,10 @@
         inset 3px 3px 6px rgba(163,177,198,0.22),
         inset -3px -3px 6px rgba(255,255,255,0.35));
 
-    /* 遮罩 */
+
     --sk-overlay-bg: var(--modal-overlay-bg, rgba(15,23,42,.38));
 
-    /* 颜色 */
+
     --sk-text: var(--text, #0f172a);
     --sk-text-sub: var(--text-soft, #334155);
     --sk-text-muted: var(--text-muted, #64748b);
@@ -49,21 +49,21 @@
     --sk-border: var(--line, #cbd5e1);
     --sk-border-strong: var(--line-strong, #b6c2d1);
 
-    /* 圆角 */
+
     --sk-radius-sm: var(--radius-sm, 8px);
     --sk-radius-md: var(--radius-md, 12px);
     --sk-radius-lg: var(--radius-lg, 18px);
 
-    /* 动效 */
+
     --sk-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-    /* hover —— 方向感知：浅色背景加深，暗色背景提亮 */
+
     --sk-bg-hover: rgba(0, 0, 0, 0.04);
 }
 
-/* ============================================================
- *  节点框（不变）
- * ============================================================ */
+
+
+
 .node-shell-sketch { --node-type-color: var(--type-sketch, var(--type-image)); }
 .node-type-sketch .sketch-node-body {
     flex: 1 1 auto;
@@ -98,9 +98,9 @@
 .sketch-empty-state .node-empty-desc { font-size:11.5px; line-height:1.5; max-width:220px; }
 .sketch-empty-state .sketch-open-btn { margin-top:4px; }
 
-/* ============================================================
- *  遮罩层 — 轻量暗色半透明
- * ============================================================ */
+
+
+
 #sketch-pad-overlay {
     position: fixed;
     inset: 0;
@@ -121,9 +121,9 @@
 
 #sketch-pad-overlay.show { display: flex; opacity: 1; }
 
-/* ============================================================
- *  浮动卡片窗口 — 中小尺寸
- * ============================================================ */
+
+
+
 .sketch-window {
     width: 1060px;
     max-width: 96vw;
@@ -145,9 +145,9 @@
     max-height: 94vh;
 }
 
-/* ============================================================
- *  顶部标题栏 — 36px 紧凑
- * ============================================================ */
+
+
+
 .sketch-topbar {
     flex-shrink: 0;
     height: 38px;
@@ -212,9 +212,9 @@
 .sketch-topbar-btn.is-large .sketch-window-expand-icon { display: none; }
 .sketch-topbar-btn.is-large .sketch-window-restore-icon { display: block; }
 
-/* ============================================================
- *  主体区域 — 左工具栏 + 画布 + 右面板
- * ============================================================ */
+
+
+
 .sketch-body {
     flex: 1 1 auto;
     display: flex;
@@ -222,9 +222,9 @@
     position: relative;
 }
 
-/* ============================================================
- *  左侧工具栏 — 扁平
- * ============================================================ */
+
+
+
 .sketch-toolbar {
     flex-shrink: 0;
     width: 62px;
@@ -268,7 +268,7 @@
     pointer-events: none;
 }
 
-/* 工具选中 */
+
 .sketch-tool-btn.active {
     background: var(--sk-accent-soft);
     color: var(--sk-accent);
@@ -284,11 +284,11 @@
     background: var(--sk-accent);
 }
 
-/* 工具选中统一使用当前主题默认强调色，不再按工具使用不同颜色 */
 
-/* ============================================================
- *  画布舞台
- * ============================================================ */
+
+
+
+
 .sketch-pad-stage {
     flex: 1 1 auto;
     position: relative;
@@ -330,7 +330,7 @@
     image-rendering: crisp-edges;
 }
 
-/* 工具光标 */
+
 .sketch-canvas-host[data-tool="brush"],
 .sketch-canvas-host[data-tool="pencil"],
 .sketch-canvas-host[data-tool="marker"],
@@ -340,9 +340,9 @@
 #sketch-pad-overlay.sketch-show-system-cursor .sketch-canvas-host canvas { cursor: default !important; }
 .sketch-canvas-host[data-tool="picker"] { cursor: crosshair; }
 
-/* ============================================================
- *  笔刷光标环
- * ============================================================ */
+
+
+
 .sketch-brush-cursor {
     position: fixed;
     pointer-events: none;
@@ -408,9 +408,9 @@
 .sketch-brush-cursor .crosshair-h { top:50%; left:50%; width:min(38px,54%); height:2px; transform:translate(-50%,-50%); }
 .sketch-brush-cursor .crosshair-v { left:50%; top:50%; height:min(38px,54%); width:2px; transform:translate(-50%,-50%); }
 
-/* ============================================================
- *  HUD
- * ============================================================ */
+
+
+
 .sketch-hud {
     position: fixed;
     pointer-events: none;
@@ -440,9 +440,9 @@
     border: 1px solid rgba(255,255,255,0.2);
 }
 
-/* ============================================================
- *  右侧属性面板 — 扁平
- * ============================================================ */
+
+
+
 .sketch-panel {
     flex-shrink: 0;
     width: 248px;
@@ -481,9 +481,9 @@
     font-weight: 600;
 }
 
-/* ============================================================
- *  Material 风格 — Hue 滑条 + S/B 矩形 (CSS 渐变，无 Canvas)
- * ============================================================ */
+
+
+
 .sketch-color-wheel-wrap {
     width: 100%;
     padding: 8px;
@@ -495,7 +495,7 @@
     box-sizing: border-box;
 }
 
-/* ── Hue 滑条 ── */
+
 .sketch-cw-hue-bar {
     position: relative;
     width: 100%;
@@ -524,7 +524,7 @@
     z-index: 2;
 }
 
-/* ── S/B 矩形 ── */
+
 .sketch-cw-sb-field {
     position: relative;
     width: 100%;
@@ -533,7 +533,7 @@
     border-radius: 8px;
     cursor: crosshair;
     touch-action: none;
-    /* 底层: 白→纯色（JS 动态更新 gradient） */
+
     background: linear-gradient(to right, #fff, #f00);
 }
 .sketch-cw-sb-field::after {
@@ -541,12 +541,12 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    /* 上层: 透明→黑（亮度覆盖） */
+
     background: linear-gradient(to top, #000, transparent);
     pointer-events: none;
 }
 
-/* ── S/B 取色指示点 ── */
+
 .sketch-cw-sb-dot {
     position: absolute;
     width: 14px; height: 14px;
@@ -569,7 +569,7 @@
     transform: translate(-50%, -50%);
 }
 
-/* 当前颜色芯片 */
+
 .sketch-current-color-row {
     display: flex;
     align-items: center;
@@ -610,9 +610,9 @@
 }
 .sketch-color-hex-input::placeholder { color: var(--sk-text-muted); }
 
-/* ============================================================
- *  快捷色板 — 纯平
- * ============================================================ */
+
+
+
 .sketch-quick-palette {
     display: grid;
     grid-template-columns: repeat(8, 1fr);
@@ -631,9 +631,9 @@
     border-color: transparent;
 }
 
-/* ============================================================
- *  滑块 — 扁平
- * ============================================================ */
+
+
+
 .sketch-slider-group { display: flex; flex-direction: column; gap: 7px; }
 .sketch-slider-row {
     display: grid;
@@ -707,9 +707,9 @@
     display: none;
 }
 
-/* ============================================================
- *  压感开关 — 扁平
- * ============================================================ */
+
+
+
 .sketch-toggle-row {
     display: flex;
     align-items: center;
@@ -748,9 +748,9 @@
 .sketch-toggle-row.active .sketch-toggle-switch { background: var(--sk-accent-dim); }
 .sketch-toggle-row.active .sketch-toggle-switch::after { transform: translateX(16px); }
 
-/* ============================================================
- *  画布尺寸输入
- * ============================================================ */
+
+
+
 .sketch-canvas-size-row {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -916,7 +916,7 @@
     cursor: pointer;
 }
 
-/* 清空按钮 */
+
 .sketch-clear-btn {
     background: transparent;
     border: 1px solid color-mix(in srgb, var(--sk-danger) 20%, transparent);
@@ -928,9 +928,9 @@
 .sketch-clear-btn .svg-icon { width: 13px; height: 13px; }
 
 
-/* ============================================================
- *  底部状态栏
- * ============================================================ */
+
+
+
 .sketch-statusbar {
     flex-shrink: 0;
     min-height: 32px;
@@ -994,9 +994,9 @@
     transition: width 0.06s ease;
 }
 
-/* ============================================================
- *  未保存确认弹窗 — 使用画布统一 token
- * ============================================================ */
+
+
+
 .sketch-unsaved-modal {
     position: absolute;
     inset: 0;
@@ -1100,9 +1100,9 @@
     background: color-mix(in srgb, var(--sk-danger) 10%, transparent);
 }
 
-/* ============================================================
- *  入场动画 — 简洁
- * ============================================================ */
+
+
+
 @keyframes skWindowIn {
     from { opacity: 0; transform: scale(0.96) translateY(8px); }
     to   { opacity: 1; transform: scale(1) translateY(0); }
@@ -1111,9 +1111,9 @@
     animation: skWindowIn 0.25s var(--sk-ease);
 }
 
-/* ============================================================
- *  描边与填充选项卡 (Tab) 和无颜色 (None) 按钮
- * ============================================================ */
+
+
+
 .sketch-color-tabs {
     display: flex;
     gap: 4px;
@@ -1153,7 +1153,7 @@
     border: 1px solid var(--sk-border-strong);
 }
 
-/* 页签上的小色圈 */
+
 .tab-color-dot {
     width: 10px;
     height: 10px;
@@ -1181,7 +1181,7 @@
     transform-origin: center;
 }
 
-/* 无颜色 (None) 按钮 */
+
 .sketch-color-none-btn {
     width: 30px;
     height: 30px;
@@ -1215,16 +1215,16 @@
     stroke-width: 2.2;
 }
 
-/* 颜色选择器容器置灰禁用态 */
+
 .sketch-color-wheel-wrap.disabled,
 .sketch-quick-palette.disabled {
     opacity: 0.38 !important;
     pointer-events: none !important;
 }
 
-/* ============================================================
- *  响应式
- * ============================================================ */
+
+
+
 @media (max-width: 1000px) {
     .sketch-window { width: 96vw; height: 90vh; }
 }
@@ -1235,9 +1235,9 @@
     .sketch-tool-label { font-size: 9px; }
 }
 
-/* ============================================================
- *  无阴影/无发光覆盖：草图画板窗口保持纯平矢量界面
- * ============================================================ */
+
+
+
 #sketch-pad-overlay {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -1252,9 +1252,9 @@
     border: 1px solid var(--sk-border);
 }
 
-/* ============================================================
- *  裁剪工具与 Photoshop 风格框选系统
- * ============================================================ */
+
+
+
 .sketch-tool-btn[data-tool="crop"] .sketch-tool-icon {
     stroke-width: 2.1;
 }
@@ -1685,7 +1685,7 @@
     opacity: 0.85;
 }
 
-/* 旋转外围手柄 (Photoshop 经典四角外侧手势区) */
+
 .sketch-crop-rot-handle {
     position: absolute;
     width: 28px;
@@ -1700,7 +1700,7 @@
 .sketch-crop-rot-handle.rot-se { bottom: -20px; right: -20px; }
 .sketch-crop-rot-handle.rot-sw { bottom: -20px; left: -20px; }
 
-/* 任意旋转动态中空遮罩 SVG */
+
 .sketch-crop-svg-mask {
     position: absolute;
     inset: 0;
@@ -1711,7 +1711,7 @@
     display: none;
 }
 
-/* Photoshop 风格裁剪右键菜单 */
+
 .sketch-crop-context-menu {
     position: fixed;
     z-index: 1000;
@@ -1767,13 +1767,13 @@
     margin: 4px 0;
 }
 
-/* 裁剪旋转光标 (无选区时在图片外部边缘、有选区时在四角外侧手柄) */
+
 .sketch-crop-rot-cursor,
 .sketch-crop-rot-cursor * {
     cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='filter:drop-shadow(0 1px 2px rgba(0,0,0,0.9));'%3E%3Cpath d='M21 12a9 9 0 1 1-9-9c2.52 0 4.85.99 6.57 2.6'/%3E%3Cpath d='M21 3v5h-5'/%3E%3C/svg%3E") 12 12, crosshair !important;
 }
 
-/* 自由旋转图片微调浮动抽屉/面板 */
+
 .sketch-crop-rotate-panel {
     position: absolute;
     bottom: 64px;
@@ -1926,7 +1926,7 @@
     transform: scale(0.96);
 }
 
-/* 确保 Canvas 图层支持硬件加速平滑旋转 */
+
 .sketch-canvas-host canvas[data-role="main"],
 .sketch-canvas-host canvas[data-role="live"] {
     transform-origin: center center;

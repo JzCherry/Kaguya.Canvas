@@ -5,6 +5,22 @@ const IMAGE_IMPORT_SPACING_X = 40;
 const IMAGE_IMPORT_SPACING_Y = 40;
 const IMAGE_IMPORT_MIN_VERTICAL_ROWS = 4;
 let activeImageImportSession = null;
+let hideImageImportTimer = null;
+
+window.getImageImportResources = function getImageImportResources(signal) {
+    const session = activeImageImportSession;
+    return session && session.controller.signal === signal ? session.resources : window.canvasImageResources;
+};
+
+window.hasWorkspaceImageImport = tab => activeImageImportSession?.tab === tab;
+
+window.stopWorkspaceImageImport = function stopWorkspaceImageImport(tab) {
+    const session = activeImageImportSession;
+    if (session && session.tab === tab) {
+        session.cancelled = true;
+        session.controller.abort();
+    }
+};
 
 function waitImageImportFrame() {
     return new Promise(resolve => setTimeout(resolve, 80));
@@ -141,21 +157,20 @@ function cancelImageImport() {
         return;
     }
     if (!activeImageImportSession) return;
-    activeImageImportSession.cancelled = true;
-    if (activeImageImportSession.controller) activeImageImportSession.controller.abort();
+    window.stopWorkspaceImageImport(activeImageImportSession.tab);
     showToast('正在中止图片导入...');
 }
 
 function assertImageImportActive(session) {
-    if (session && session.cancelled) {
+    if (session.cancelled || activeImageImportSession !== session || !canvasTabs.isOpen(session.tab)) {
         throw new DOMException('导入已中止', 'AbortError');
     }
 }
 
-function getImageImportLayoutPosition(index, total, baseX, baseY, keepPosition) {
+function getImageImportLayoutPosition(index, total, baseX, baseY, keepPosition, zoom) {
     if (keepPosition) return { x: baseX, y: baseY };
 
-    const visibleWorldHeight = Math.max(0, window.innerHeight || 0) / Math.max(window.state?.zoom || 1, 0.01);
+    const visibleWorldHeight = Math.max(0, window.innerHeight || 0) / Math.max(zoom || 1, 0.01);
     const verticalRows = Math.max(
         IMAGE_IMPORT_MIN_VERTICAL_ROWS,
         Math.floor(visibleWorldHeight / IMAGE_IMPORT_SPACING_Y)
@@ -181,24 +196,61 @@ async function importImageJobsInBatches(jobs, options = {}) {
     if (lightboxEl && lightboxEl.classList.contains('show') && typeof window.closeLightbox === 'function') {
         window.closeLightbox();
     }
+    const tab = canvasTabs.getActiveTab();
+    const resources = tab.imageResources;
+    const zoom = state.zoom;
     const total = imageJobs.length;
     const replaceTargets = (options.replaceSelected !== false && options.isPaste === true) ? getSelectedImageNodesForImportReplace(total) : [];
     let isReplaceMode = replaceTargets.length === total;
     if (isReplaceMode) {
         const decision = await askImageReplaceConfirmation(total);
+        if (activeImageImportSession || !canvasTabs.isOpen(tab)) return [];
         if (decision.skipFuture && decision.replace && window.appSettings) {
-            window.appSettings.confirmImageReplaceOnImport = false;
-            if (typeof persistAppSettings === 'function') persistAppSettings();
+            commitAppPreference('confirmImageReplaceOnImport', false);
         }
         isReplaceMode = !!decision.replace;
     }
     const lowMemory = options.lowMemory || shouldUseLowMemoryImageImport(imageJobs);
     const batchSize = lowMemory ? Math.min(options.batchSize || IMAGE_IMPORT_BATCH_SIZE, 4) : (options.batchSize || IMAGE_IMPORT_BATCH_SIZE);
     const batchCount = Math.ceil(total / batchSize);
-    const changedNodeIds = [];
-    const session = { cancelled: false, controller: new AbortController() };
+    const session = { tab, resources, cancelled: false, controller: new AbortController() };
     activeImageImportSession = session;
+    clearTimeout(hideImageImportTimer);
+    const changed = [];
+    const historyGroup = {};
     let failed = 0;
+    const foreground = () => tab === canvasTabs.getActiveTab();
+    const assertTarget = target => {
+        assertImageImportActive(session);
+        if (target && !tab.owns(target)) throw new DOMException('替换目标已改变', 'AbortError');
+    };
+    const commit = node => {
+        changed.push(node);
+        canvasTabs.recordChange(tab, { historyGroup, changedNodeIds: [node.id], label: isReplaceMode ? '替换图片' : '导入图片' });
+        if (foreground()) markNodeDirty(node.id);
+    };
+    const insert = data => {
+        assertTarget();
+        const node = buildCanvasNode(data);
+        insertCanvasGraph([node], [], { graph: tab });
+        commit(node);
+        return node.id;
+    };
+    const finish = () => {
+        const present = new Set(tab.nodes);
+        const ids = changed.filter(node => present.has(node)).map(node => node.id);
+        if (!ids.length || !canvasTabs.isOpen(tab)) return ids;
+        if (foreground()) {
+            restoreNodeSelection(ids);
+                        notifyNodeSelectionChange();
+            renderNodes();
+            renderEdges();
+            updateAlignPanelVisibility();
+        } else {
+            tab.selectedNodes = ids.slice();
+        }
+        return ids;
+    };
 
     try {
         if (lowMemory) showToast('图片较大或数量较多，已启用低内存导入模式');
@@ -209,7 +261,7 @@ async function importImageJobsInBatches(jobs, options = {}) {
             const batch = imageJobs.slice(start, start + batchSize);
             const batchNodeIds = [];
 
-            // 并行预备同一批次内所有任务的数据 payload，充分利用浏览器异步 I/O 与图像解码并发
+
             const preparedPayloads = await Promise.all(batch.map(async (job) => {
                 if (job.prepared || job.src) return { ok: true, payload: job.prepared || job.src };
                 try {
@@ -227,7 +279,7 @@ async function importImageJobsInBatches(jobs, options = {}) {
                 const index = start + i;
                 const baseX = job.x ?? options.x ?? 0;
                 const baseY = job.y ?? options.y ?? 0;
-                const { x, y } = getImageImportLayoutPosition(index, total, baseX, baseY, job.keepPosition);
+                const { x, y } = getImageImportLayoutPosition(index, total, baseX, baseY, job.keepPosition, zoom);
                 try {
                     if (!prep.ok) throw prep.err;
                     const payload = prep.payload;
@@ -257,7 +309,7 @@ async function importImageJobsInBatches(jobs, options = {}) {
                         try {
                             const ref = await window.registerWorkspaceImageBlobFromUrl(source.src, {
                                 filename: source.filename || job.filename || source.title || job.title || '图片',
-                                prefix: 'img_import'
+                                resources, signal: session.controller.signal, prefix: 'img_import'
                             });
                             if (ref) {
                                 source.imageRef = ref;
@@ -267,21 +319,24 @@ async function importImageJobsInBatches(jobs, options = {}) {
                         }
                     }
 
+                    assertTarget();
                     const sourceOptions = buildImageNodeSourceOptions(source, job, `图片 ${index + 1}`);
                     if (isReplaceMode) {
                         const targetNode = replaceTargets[index];
+                        assertTarget(targetNode);
                         await setupImageNodeFromSource(targetNode, sourceOptions.src, sourceOptions.displaySrc, {
                             ...sourceOptions,
+                            assertActive: () => assertTarget(targetNode),
                             fromAutoChain: true,
                             deferRender: true
                         });
-                        changedNodeIds.push(targetNode.id);
+                        commit(targetNode);
                         batchNodeIds.push(targetNode.id);
                     } else {
                         const size = (typeof computeImageNodeFastSize === 'function' && source.origW && source.origH)
                             ? computeImageNodeFastSize(source.origW, source.origH)
                             : null;
-                        const nodeId = await createImageNodeFromSource({
+                        const nodeId = insert(await prepareImageNodeOptions({
                             x,
                             y,
                             ...sourceOptions,
@@ -289,33 +344,31 @@ async function importImageJobsInBatches(jobs, options = {}) {
                             height: sourceOptions.height || size?.height,
                             fromAutoChain: true,
                             deferRender: true
-                        });
-                        if (nodeId) {
-                            changedNodeIds.push(nodeId);
-                            batchNodeIds.push(nodeId);
-                        }
+                        }));
+                        batchNodeIds.push(nodeId);
                     }
                 } catch (err) {
                     if (err.name === 'AbortError') throw err;
-                    failed++;
+                    assertTarget();
                     if (!isReplaceMode && job.fallback) {
                         try {
-                            const nodeId = job.fallback({ x, y, index, deferRender: true });
-                            if (nodeId) {
-                                changedNodeIds.push(nodeId);
-                                batchNodeIds.push(nodeId);
-                            }
+                            const nodeId = job.fallback({ x, y, index, deferRender: true, insert });
+                            if (nodeId) batchNodeIds.push(nodeId);
+                            else failed++;
                         } catch (fallbackErr) {
+                            if (fallbackErr.name === 'AbortError') throw fallbackErr;
+                            failed++;
                             console.warn('图片导入失败:', fallbackErr);
                         }
                     } else {
+                        failed++;
                         console.warn(isReplaceMode ? '图片替换失败:' : '图片导入失败:', err);
                     }
                 }
-                showImageImportProgress(changedNodeIds.length + failed, total, batchIndex, batchCount, { lowMemory, action: isReplaceMode ? 'replace' : 'import' });
+                showImageImportProgress(changed.length + failed, total, batchIndex, batchCount, { lowMemory, action: isReplaceMode ? 'replace' : 'import' });
                 if (lowMemory) await waitImageImportFrame();
             }
-            if (batchNodeIds.length > 0) {
+            if (batchNodeIds.length > 0 && foreground()) {
                 markNodesDirtyByIds(batchNodeIds);
                 renderNodes();
                 renderEdges();
@@ -323,15 +376,10 @@ async function importImageJobsInBatches(jobs, options = {}) {
             await waitImageImportFrame();
         }
 
-        if (changedNodeIds.length > 0) {
-            state.selectedNodes.clear();
-            changedNodeIds.forEach(id => state.selectedNodes.add(id));
-            renderNodes();
-            renderEdges();
-            updateAlignPanelVisibility();
-            recordHistory();
-        }
-
+        assertTarget();
+        const changedNodeIds = finish();
+        window.operationLog?.record('批量导入', failed ? (changedNodeIds.length ? '部分完成' : '失败') : '完成',
+            { total, count: changedNodeIds.length });
         const actionText = isReplaceMode ? '替换' : '导入';
         const message = failed > 0
             ? `${actionText}完成：${changedNodeIds.length} 张成功，${failed} 张失败`
@@ -340,21 +388,17 @@ async function importImageJobsInBatches(jobs, options = {}) {
         return changedNodeIds;
     } catch (err) {
         if (err.name === 'AbortError') {
-            if (changedNodeIds.length > 0) {
-                state.selectedNodes.clear();
-                changedNodeIds.forEach(id => state.selectedNodes.add(id));
-                renderNodes();
-                renderEdges();
-                updateAlignPanelVisibility();
-                recordHistory();
-            }
+            const changedNodeIds = finish();
+            window.operationLog?.record('批量导入', '已中止', { total, count: changedNodeIds.length });
             showToast(`已中止${isReplaceMode ? '替换' : '导入'}，保留 ${changedNodeIds.length} 张已${isReplaceMode ? '替换' : '导入'}图片`);
             return changedNodeIds;
         }
         throw err;
     } finally {
         activeImageImportSession = null;
-        setTimeout(hideImageImportProgress, 700);
+        hideImageImportTimer = setTimeout(() => {
+            if (!activeImageImportSession && !window.photoshopImportCancelHandler) hideImageImportProgress();
+        }, 700);
     }
 }
 
@@ -364,9 +408,9 @@ window.addEventListener('paste', async (e) => {
     const clipboardData = e.clipboardData || window.clipboardData;
     if (!clipboardData) return;
 
-    // === 关键修复：必须在任何异步操作（await）前立即同步提取剪贴板图片 Blob ===
-    // Chromium / WebView2 会在事件循环交出控制权（如任何 await 微任务）后，安全销毁 DataTransferItem，导致后续 getAsFile() 返回 null
-    // 注意：clipboardData.items.getAsFile() 与 clipboardData.files[i] 会返回不同的 File 包装实例（引用不相等），不能同时收集后再用 Set 去重
+
+
+
     const syncImageBlobs = [];
     const imageExtPattern = /\.(png|jpe?g|webp|gif|bmp|avif|jfif|svg)$/i;
     const rawItems = clipboardData.items || [];
@@ -399,44 +443,36 @@ window.addEventListener('paste', async (e) => {
     const mouseY = (typeof window.currentMouseY === 'number' && Number.isFinite(window.currentMouseY)) ? window.currentMouseY : window.innerHeight / 2;
     const worldCoords = typeof screenToWorld === 'function' ? screenToWorld(mouseX, mouseY) : { x: 0, y: 0 };
 
-    // 1. 结构化节点包优先判断 (跨标签页或跨窗口复制的节点包)
+
     const rawText = clipboardData.getData('text') || '';
+    if (canvasCopySession.prefersNodes() && (!rawText.trim() || window.isCanvasClipboardPending())) {
+        e.preventDefault();
+        await window.pasteNodesPackage({ internal: true, targetX: worldCoords.x, targetY: worldCoords.y });
+        return;
+    }
+    if (rawText.trim()) canvasCopySession.release();
+
+
     const isNodePackage = rawText.trim().startsWith('<!-- KAGUYA_CANVAS_NODES -->') ||
         (typeof window.parseCanvasNodesPayload === 'function' && !!window.parseCanvasNodesPayload(rawText));
 
     if (isNodePackage) {
         e.preventDefault();
-        // 优先在当前画布尝试直接克隆（更快，能完美保留内部连线和局部状态）
-        if (state.clipboard?.nodes && state.clipboard.nodes.length > 0 && typeof window.pasteDirectNodesAtCursor === 'function') {
-            const ok = window.pasteDirectNodesAtCursor({ mouseX, mouseY });
-            if (ok) return;
-        }
+        const payload = window.parseCanvasNodesPayload?.(rawText);
+        if (!payload) { showToast('复制的节点包无法读取'); return; }
         if (typeof window.pasteNodesPackage === 'function') {
-            await window.pasteNodesPackage({ targetX: worldCoords.x, targetY: worldCoords.y });
+            await window.pasteNodesPackage({ targetX: worldCoords.x, targetY: worldCoords.y, payload });
             return;
         }
     }
 
-    // 2. 内部节点克隆优先判定：若刚在画布内执行了节点复制 (hasBlurred === false 且距今不足 30 秒)，直接走节点克隆
-    const copyToken = state.clipboard?.lastCopyToken;
-    const isRecentInternalCopy = copyToken && !copyToken.hasBlurred && (Date.now() - copyToken.time < 30000);
-    const hasExistingDirectNodes = state.clipboard?.nodes && state.clipboard.nodes.length > 0 &&
-        state.clipboard.nodes.some(id => state.nodes.some(n => n.id === id));
 
-    // 3. Web 剪贴板真实图片提取（优先处理已同步保存的外部图片/截图，决不丢失）
     if (syncImageBlobs.length > 0) {
-        if (isRecentInternalCopy && hasExistingDirectNodes && typeof window.pasteDirectNodesAtCursor === 'function') {
-            e.preventDefault();
-            const ok = window.pasteDirectNodesAtCursor({ mouseX, mouseY });
-            if (ok) return;
-        }
 
-        // 外部图片粘贴（如微信截图、Snipaste、浏览器复制图片等）：优先直接导入为新图片节点！
         e.preventDefault();
         if (state.clipboard) {
-            // 清理内部旧的节点缓存，避免后续按键发生混淆
+
             state.clipboard.nodes = [];
-            state.clipboard.lastCopyToken = null;
         }
         const imageJobs = syncImageBlobs.map(blob => ({
             x: worldCoords.x,
@@ -449,16 +485,22 @@ window.addEventListener('paste', async (e) => {
         return;
     }
 
-    // 4. 桌面宿主系统剪贴板文件列表 (FileDropList) 提取：当浏览器层未提供图片 Blob 时（如从资源管理器复制文件），调用原生桥接提取
-    if (!isRecentInternalCopy && window.nativeBridge && typeof window.nativeBridge.isAvailable === 'function' && window.nativeBridge.isAvailable() && typeof window.readNativeImageAsFile === 'function') {
+
+    if (window.nativeBridge && typeof window.nativeBridge.isAvailable === 'function' && window.nativeBridge.isAvailable() && typeof window.readNativeImageAsFile === 'function') {
+        const pasteTab = window.canvasTabs.getActiveTab();
+        const canPaste = () => {
+            if (pasteTab === window.canvasTabs.getActiveTab()) return true;
+            showToast('画布已切换，请回到原画布重新粘贴');
+            return false;
+        };
         try {
             const clipFileRes = await window.nativeBridge.request('getClipboardImageFiles', {}, { timeoutMs: 4000 });
+            if (!canPaste()) return;
             const clipFiles = (clipFileRes && Array.isArray(clipFileRes.files)) ? clipFileRes.files.filter(f => f && f.path) : [];
             if (clipFiles.length > 0) {
                 e.preventDefault();
                 if (state.clipboard) {
                     state.clipboard.nodes = [];
-                    state.clipboard.lastCopyToken = null;
                 }
                 const fileJobs = clipFiles.map(entry => {
                     const titleHint = entry.name || '粘贴图片';
@@ -482,31 +524,20 @@ window.addEventListener('paste', async (e) => {
                 return;
             }
         } catch (clipErr) {
-            // 降级走纯文本或节点克隆
+            if (!canPaste()) return;
+
         }
     }
 
-    // 5. 检查是否有外部纯文本
+
     if (rawText && rawText.trim().length > 0) {
-        // 如果当前内部刚好在复制节点（未切窗口且节点存在），优先克隆节点；否则导入文本便签
-        const copyToken = state.clipboard?.lastCopyToken;
-        const isRecentInternalCopy = copyToken && !copyToken.hasBlurred && (Date.now() - copyToken.time < 30000);
-        const hasExistingDirectNodes = state.clipboard?.nodes && state.clipboard.nodes.length > 0 &&
-            state.clipboard.nodes.some(id => state.nodes.some(n => n.id === id));
-
-        if (isRecentInternalCopy && hasExistingDirectNodes && typeof window.pasteDirectNodesAtCursor === 'function') {
-            e.preventDefault();
-            const ok = window.pasteDirectNodesAtCursor({ mouseX, mouseY });
-            if (ok) return;
-        }
-
         e.preventDefault();
         createNode({ x: worldCoords.x, y: worldCoords.y, title: '文本便签', type: 'text', content: rawText, _autoSize: true });
         showToast('文本粘贴成功');
         return;
     }
 
-    // 6. 剪贴板无外部数据时，内存节点兜底克隆
+
     if (state.clipboard?.nodes && state.clipboard.nodes.length > 0 && typeof window.pasteDirectNodesAtCursor === 'function') {
         e.preventDefault();
         window.pasteDirectNodesAtCursor({ mouseX, mouseY });
@@ -547,7 +578,7 @@ container.addEventListener('drop', async (e) => {
                     origH: jsonData.origH || 0,
                     cost: jsonData.cost,
                     sourceKind: 'history',
-                    fallback: ({ x, y, deferRender }) => createNode({ x, y, title: jsonData.title || '图片', type: 'image', content: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', thumb: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', fullImage: jsonData.url || jsonData.thumb, filename: jsonData.filename || jsonData.title || '', originalFilename: jsonData.originalFilename || jsonData.filename || jsonData.title || '', cost: jsonData.cost, fromAutoChain: true, deferRender })
+                    fallback: ({ x, y, deferRender, insert }) => insert({ x, y, title: jsonData.title || '图片', type: 'image', content: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', thumb: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', fullImage: jsonData.url || jsonData.thumb, filename: jsonData.filename || jsonData.title || '', originalFilename: jsonData.originalFilename || jsonData.filename || jsonData.title || '', cost: jsonData.cost, fromAutoChain: true, deferRender })
                 }], { replaceSelected: false });
                 return;
             }
@@ -564,7 +595,7 @@ container.addEventListener('drop', async (e) => {
                     origW: jsonData.origW || 0,
                     origH: jsonData.origH || 0,
                     sourceKind: 'processor',
-                    fallback: ({ x, y, deferRender }) => createNode({ x, y, title: jsonData.title || '图片处理输出', type: 'image', content: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', thumb: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', fullImage: jsonData.url || jsonData.thumb, filename: jsonData.filename || jsonData.title || '', originalFilename: jsonData.originalFilename || jsonData.filename || jsonData.title || '', fromAutoChain: true, deferRender })
+                    fallback: ({ x, y, deferRender, insert }) => insert({ x, y, title: jsonData.title || '图片处理输出', type: 'image', content: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', thumb: jsonData.thumb && jsonData.thumb !== jsonData.url ? jsonData.thumb : '', fullImage: jsonData.url || jsonData.thumb, filename: jsonData.filename || jsonData.title || '', originalFilename: jsonData.originalFilename || jsonData.filename || jsonData.title || '', fromAutoChain: true, deferRender })
                 }], { replaceSelected: false });
                 return;
             }
@@ -579,7 +610,7 @@ container.addEventListener('drop', async (e) => {
                     origH: image.origH || 0,
                     cost: image.cost,
                     sourceKind: 'history',
-                    fallback: ({ x, y, deferRender }) => createNode({ x, y, title: image.title || '历史图片', type: 'image', content: image.thumb && image.thumb !== image.url ? image.thumb : '', thumb: image.thumb && image.thumb !== image.url ? image.thumb : '', fullImage: image.url || image.thumb, filename: image.filename || image.title || '', originalFilename: image.originalFilename || image.filename || image.title || '', cost: image.cost, fromAutoChain: true, deferRender })
+                    fallback: ({ x, y, deferRender, insert }) => insert({ x, y, title: image.title || '历史图片', type: 'image', content: image.thumb && image.thumb !== image.url ? image.thumb : '', thumb: image.thumb && image.thumb !== image.url ? image.thumb : '', fullImage: image.url || image.thumb, filename: image.filename || image.title || '', originalFilename: image.originalFilename || image.filename || image.title || '', cost: image.cost, fromAutoChain: true, deferRender })
                 })), { x: worldCoords.x, y: worldCoords.y, replaceSelected: false });
                 return;
             }
@@ -597,18 +628,15 @@ container.addEventListener('drop', async (e) => {
                 if (debugNodeId) {
                     state.selectedNodes.clear();
                     state.selectedNodes.add(debugNodeId);
-                    renderNodes();
-                    renderEdges();
-                    updateAlignPanelVisibility();
-                    recordHistory();
+                    commitCanvasEdit({}, { edges: true, align: true });
                     showToast('报错记录已放到画布');
                 }
                 return;
             }
         }
     } catch(err) {
-        // 拖入普通文本时 JSON.parse 必然失败，属预期；但后续导入流程抛错也会落到这里，
-        // 静默会让问题完全不可见，至少留一条告警便于诊断
+
+
         console.warn('[drag-paste] 处理拖放数据失败:', err);
     }
 
