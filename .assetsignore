@@ -1,0 +1,12 @@
+*
+
+!index.html
+!privacy.html
+!css/
+!css/**
+!js/
+!js/**
+!assets/
+!assets/**
+
+assets/*.jsx

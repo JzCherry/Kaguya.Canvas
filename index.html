@@ -1,0 +1,2016 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>辉夜姬.Canvas v9.0</title>
+    <link rel="icon" type="image/webp" href="assets/app-icon.webp">
+    <link rel="stylesheet" href="css/base.css?v=9.0">
+    <link rel="stylesheet" href="css/canvas-ui.css?v=9.0">
+    <link rel="stylesheet" href="css/dock-customizer.css?v=9.0">
+    <link rel="stylesheet" href="css/nodes.css?v=9.0">
+    <link rel="stylesheet" href="css/sketch-pad.css?v=9.0">
+    <link rel="stylesheet" href="css/modals.css?v=9.0">
+    <link rel="stylesheet" href="css/debug-monitor.css?v=9.0">
+    <link rel="stylesheet" href="css/canvas-themes.css?v=9.0">
+</head>
+<body>
+
+    <div id="toast">提示信息</div>
+    <div id="canvas-floating-thumb-toast" class="canvas-floating-thumb-pill" style="display: none;" role="status" aria-live="polite">
+        <span class="floating-thumb-icon-slot">
+            <svg class="svg-icon badge-icon spin-subtle" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" stroke-opacity="0.25"/>
+                <path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+        </span>
+        <span id="floating-thumb-text" class="floating-thumb-text">正在生成缩略图 (0)</span>
+    </div>
+    <div id="import-progress-banner">
+        <div class="import-progress-head">
+            <div class="import-progress-title" id="import-progress-title">正在导入图片...</div>
+            <button id="import-progress-cancel" type="button" onclick="cancelImageImport()">中止</button>
+        </div>
+        <div class="import-progress-detail" id="import-progress-detail"></div>
+        <div class="import-progress-track"><div id="import-progress-fill"></div></div>
+    </div>
+    <div id="prompt-ref-tooltip"></div>
+    <div id="thumbnail-large-preview"></div>
+    <div id="save-progress-overlay" style="z-index: 32000;">
+        <div class="progress-card">
+            <svg class="svg-icon spin spin-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+            <div class="progress-title" id="progress-title">正在打包画布...</div>
+            <div class="progress-detail" id="progress-detail"></div>
+            <div class="progress-bar-track"><div class="progress-bar-fill" id="progress-bar-fill"></div></div>
+            <div class="progress-actions">
+                <button id="workspace-save-abort" class="progress-cancel-btn" type="button" onclick="cancelWorkspaceSave()">中止保存</button>
+                <button id="workspace-import-cancel" class="progress-cancel-btn" type="button" onclick="cancelWorkspaceImport()">中止导入</button>
+            </div>
+        </div>
+    </div>
+    <div id="native-close-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 35000;">
+        <div class="modal-card native-close-confirm-card">
+            <div class="modal-header native-close-confirm-header">
+                <h3><svg class="svg-icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> 尚未保存更改</h3>
+                <button class="modal-close-btn" aria-label="关闭" onclick="resolveNativeCloseConfirm('cancel')"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <div class="modal-body native-close-confirm-body">
+                <div class="native-close-confirm-icon">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                </div>
+                <div class="native-close-confirm-copy">
+                    <div class="native-close-confirm-title">关闭前要保存这个画布吗？</div>
+                    <div class="native-close-confirm-desc" id="native-close-confirm-detail">当前画布有未保存的修改。</div>
+                    <div class="native-close-confirm-file-wrap">
+                        <span>当前文件</span>
+                        <strong id="native-close-confirm-file">未保存画布</strong>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer native-close-confirm-footer">
+                <button class="btn btn-cancel" onclick="resolveNativeCloseConfirm('cancel')">继续编辑</button>
+                <button class="btn btn-danger" onclick="resolveNativeCloseConfirm('discard')">不保存关闭<span class="kbd-hint">N</span></button>
+                <button class="btn btn-primary" onclick="resolveNativeCloseConfirm('save')">保存并关闭<span class="kbd-hint">Enter</span><span class="kbd-hint">Y</span></button>
+            </div>
+        </div>
+    </div>
+    <div id="tab-close-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 35000;">
+        <div class="modal-card native-close-confirm-card">
+            <div class="modal-header native-close-confirm-header">
+                <h3><svg class="svg-icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> 尚未保存更改</h3>
+                <button class="modal-close-btn" aria-label="关闭" onclick="resolveTabCloseConfirm('cancel')"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <div class="modal-body native-close-confirm-body">
+                <div class="native-close-confirm-icon">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                </div>
+                <div class="native-close-confirm-copy">
+                    <div class="native-close-confirm-title">关闭前要保存这个标签页吗？</div>
+                    <div class="native-close-confirm-desc" id="tab-close-confirm-detail">这个标签页有未保存的修改。</div>
+                    <div class="native-close-confirm-file-wrap">
+                        <span>当前文件</span>
+                        <strong id="tab-close-confirm-file">未保存画布</strong>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer native-close-confirm-footer">
+                <button class="btn btn-cancel" onclick="resolveTabCloseConfirm('cancel')">继续编辑</button>
+                <button class="btn btn-danger" onclick="resolveTabCloseConfirm('discard')">不保存关闭<span class="kbd-hint">N</span></button>
+                <button class="btn btn-primary" onclick="resolveTabCloseConfirm('save')">保存并关闭<span class="kbd-hint">Enter</span><span class="kbd-hint">Y</span></button>
+            </div>
+        </div>
+    </div>
+    <div id="save-generating-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 35000;">
+        <div class="modal-card save-generating-confirm-card" style="width: 440px;">
+            <div class="modal-header">
+                <h3>
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    <span>节点正在生成中</span>
+                </h3>
+                <button class="modal-close-btn" aria-label="关闭" type="button" onclick="resolveSaveGeneratingConfirm(false)">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-body" style="padding: 20px 24px;">
+                <p style="margin: 0; line-height: 1.6; color: var(--text); font-size: 13px;">
+                    当前画布中有 <strong id="save-generating-count" style="color: var(--accent);">0</strong> 个节点正在生成图片。
+                </p>
+                <p style="margin: 8px 0 0 0; line-height: 1.5; color: var(--text-soft); font-size: 12px;">
+                    保存不会等待生成结束。已有任务编号会随工程保存，重开后可用本机配置手动查询。没有编号的结果无法自动取回。
+                </p>
+            </div>
+            <div class="modal-footer" style="padding: 12px 24px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line);">
+                <button class="btn btn-cancel" type="button" onclick="resolveSaveGeneratingConfirm(false)">取消<span class="kbd-hint">Esc</span></button>
+                <button class="btn btn-primary" type="button" onclick="resolveSaveGeneratingConfirm(true)">继续保存<span class="kbd-hint">Enter</span></button>
+            </div>
+        </div>
+    </div>
+    <input type="file" id="kagyv-file-input" accept=".kagyv" style="display:none;" />
+
+    
+    <div id="history-edge-trigger" class="history-edge-trigger" aria-hidden="true" title="鼠标悬停唤出历史记录"></div>
+
+    
+    <div id="history-sidebar">
+        <div class="sidebar-header">
+            <h3><svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> 生成历史</h3>
+            <div class="sidebar-header-actions">
+                <button class="sidebar-action-btn" id="history-sidebar-pin-btn" type="button" onclick="toggleHistoryPinMode()" title="切换自动隐藏">
+                    <svg class="svg-icon icon-pinned" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
+                    <svg class="svg-icon icon-autohide" viewBox="0 0 24 24" style="display:none;"><line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"/><path d="M15 9.34V6h1a2 2 0 0 0 0-4H7.89"/></svg>
+                </button>
+                <button class="sidebar-action-btn sidebar-close" type="button" onclick="closeHistorySidebar()" title="关闭侧栏"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+        </div>
+        <div class="history-mode-tabs">
+            <button class="history-mode-tab active" type="button" data-history-mode="generation">生成记录</button>
+            <button class="history-mode-tab" type="button" data-history-mode="operation">操作记录</button>
+        </div>
+        <div class="history-control-bar" id="history-control-bar" style="padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface-soft); flex-shrink: 0;">
+            <div style="display: flex; align-items: center; gap: 6px;">
+                <span style="font-size: 11px; color: var(--text-soft); white-space: nowrap;">保留历史</span>
+                <input type="number" id="cfg-max-history-images" style="width: 64px; height: 24px; padding: 0 8px; font-size: 11px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text);" min="0" max="5000" value="300" title="可保存的最大历史记录张数 (0-5000)">
+                <span style="font-size: 11px; color: var(--text-soft); white-space: nowrap;">张</span>
+            </div>
+            <button class="btn btn-cancel" id="btn-clear-generation-history" style="font-size: 11px; padding: 0 10px; height: 24px; color: var(--danger); border-color: var(--line); border-radius: var(--radius-sm); cursor: pointer;" onclick="clearGenerationHistory()">清除历史</button>
+        </div>
+        <div class="sidebar-list" id="history-list">
+            
+        </div>
+        <div class="history-resize-handle" title="拖动调整历史栏宽度"></div>
+    </div>
+
+    <div id="canvas-navigator">
+        <div id="navigator-map" class="navigator-map"></div>
+    </div>
+
+    
+    <div id="dock-bar">
+        <button class="dock-btn" id="dock-btn-history" onclick="toggleHistorySidebar()" oncontextmenu="handleHistoryDockContextMenu(event)" title="历史记录 (右键切换显示模式)">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+            </span>
+            <span class="dock-label">历史记录</span>
+        </button>
+        <button class="dock-btn" onclick="toggleNavigator()">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+            </span>
+            <span class="dock-label">导航</span>
+        </button>
+        <div class="dock-divider"></div>
+        <button id="canvas-settings-entry" class="dock-btn" onclick="openModal('settings-modal', null, event)">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <span class="dock-label">设置</span>
+        </button>
+        <button class="dock-btn" onclick="openModal('help-modal')">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </span>
+            <span class="dock-label">说明</span>
+        </button>
+        <div class="dock-divider"></div>
+        <button class="dock-btn" onclick="saveWorkspaceWithDialog()" title="保存 .kagyv；Ctrl+Shift+S 另存为">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            </span>
+            <span class="dock-label">保存画布</span>
+        </button>
+        <button class="dock-btn" onclick="openKagyvFile()" title="打开 .kagyv">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5c0-1.1.9-2 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></svg>
+            </span>
+            <span class="dock-label">导入画布</span>
+        </button>
+        <div class="dock-divider"></div>
+        <button class="dock-btn" onclick="copySelectedNodesFirstImage()">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </span>
+            <span class="dock-label">复制</span>
+        </button>
+        <button class="dock-btn" onclick="importSelectedNodesImagesToPhotoshop()">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M7 15V9h3a2 2 0 0 1 0 4H7"/><path d="M14 15c1 0 2-.5 2-1.5s-.7-1-1.5-1.2c-.8-.2-1.5-.4-1.5-1.1 0-.8.9-1.2 1.8-1.2.8 0 1.5.3 1.7.7"/></svg>
+            </span>
+            <span class="dock-label">导入PS</span>
+        </button>
+        <button class="dock-btn primary" id="btn-download" onclick="downloadSelectedNodesImages()">
+            <span class="dock-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+            <span class="dock-label">下载</span>
+        </button>
+    </div>
+
+    
+    <div id="settings-modal" class="modal-overlay" role="dialog" aria-modal="true">
+        <div class="modal-card settings-modal-card">
+            <div class="modal-header">
+                <h3><svg class="svg-icon" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg> 设置</h3>
+                <button class="modal-close-btn" aria-label="关闭" onclick="closeModal('settings-modal')"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <div class="modal-body">
+                <div class="settings-tabs">
+                    <button class="settings-tab active" data-settings-tab="api" onclick="switchSettingsTab('api')">API 与模型</button>
+                    <button hidden class="settings-tab" data-settings-tab="agent" onclick="switchSettingsTab('agent')">本地 Agent（CLI）</button>
+                    <button class="settings-tab" data-settings-tab="storage" onclick="switchSettingsTab('storage')">存储与备份</button>
+                    <button class="settings-tab" data-settings-tab="shortcuts" onclick="switchSettingsTab('shortcuts')">快捷键</button>
+                    <button class="settings-tab" data-settings-tab="other" onclick="switchSettingsTab('other')">其他设置</button>
+                    <button class="settings-tab" data-settings-tab="font" onclick="switchSettingsTab('font')">字体设置</button>
+                    <button class="settings-tab" data-settings-tab="mcp" onclick="switchSettingsTab('mcp')">MCP 服务</button>
+                    <button hidden class="settings-tab" data-settings-tab="update" onclick="switchSettingsTab('update')">程序更新</button>
+                </div>
+                <div class="settings-content-area">
+                <div class="settings-panel" data-settings-panel="update">
+                    <section class="settings-group-card">
+                        <div class="settings-group-header">
+                            <span class="settings-group-title" id="update-version"></span>
+                            <button class="btn btn-cancel" data-update="check">检查更新</button>
+                        </div>
+                        <div class="settings-group-item">
+                            <label class="settings-group-main" for="update-auto">
+                                <span class="settings-item-title">自动检查更新</span>
+                                <span class="settings-item-desc">每天向 GitHub 查询一次新版，由你决定是否下载。</span>
+                            </label>
+                            <input type="checkbox" id="update-auto">
+                        </div>
+                    </section>
+                    <section class="settings-group-card update-content">
+                        <strong id="update-status" role="status"></strong>
+                        <p class="settings-item-desc" id="update-message"></p>
+                        <progress hidden id="update-progress" aria-label="下载进度"></progress>
+                        <div id="update-notes"></div>
+                        <div class="update-actions">
+                            <button class="btn btn-primary" data-update="download">下载新版</button>
+                            <button class="btn btn-cancel" data-update="later">稍后</button>
+                            <button class="btn btn-cancel" data-update="pause">暂停</button>
+                            <button class="btn btn-primary" data-update="resume">继续下载</button>
+                            <button class="btn btn-primary" data-update="open">打开新版</button>
+                            <button class="btn btn-cancel" data-update="folder">打开所在文件夹</button>
+                            <button class="btn btn-cancel" data-update="cancel">取消更新</button>
+                        </div>
+                    </section>
+                    <details class="settings-group-card update-content"><summary>查看历史版本</summary><div id="update-history"></div></details>
+                    <div class="settings-group-card">
+                        <div class="settings-group-item">
+                            <div class="settings-group-main">
+                                <span class="settings-item-title">桌面快捷方式</span>
+                                <p class="settings-item-desc">更新成功后自动指向新版，保留你修改过的名称。</p>
+                            </div>
+                            <button class="btn btn-cancel" id="update-shortcut">创建快捷方式</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="settings-panel active" data-settings-panel="api">
+
+                
+                <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 12px;">
+                        <div>
+                            <span style="font-size:13px; font-weight:650; color:var(--text);">API 连接</span>
+                            <p style="font-size:11.5px; color:var(--text-soft); margin:2px 0 0 0;">配置 AI 模型接口的连接参数与鉴权密钥</p>
+                        </div>
+                        <div style="display:flex; gap:6px;">
+                            <button id="settings-test-api-btn" class="btn btn-primary" style="padding:6px 12px; font-size:11px; display:flex; align-items:center; gap:4px; background:#10b981; border-color:#10b981;" onclick="testApiConnection()">
+                                连接验证
+                            </button>
+                            <button class="btn btn-cancel" style="padding:6px 12px; font-size:11px; display:flex; align-items:center; gap:4px; border:1px solid var(--line-strong);" onclick="fetchApiModels(true)">
+                                <svg class="svg-icon" style="width:0.9em; height:0.9em;" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg> 同步模型
+                            </button>
+                            <button class="btn btn-cancel" style="padding:6px 12px; font-size:11px; display:flex; align-items:center; gap:4px; border:1px solid var(--line-strong); color:#ef4444;" onclick="clearApiModels()">
+                                <svg class="svg-icon" style="width:0.9em; height:0.9em;" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg> 清空模型
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>接口类型</label>
+                        <select id="cfg-apitype" class="form-control">
+                            <option value="openai">OpenAI 兼容 / 通用</option>
+                            <option value="gemini">Google / Gemini 官方格式</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>API KEY</label>
+                        <div style="position: relative; flex: 1;">
+                            <input type="password" id="cfg-apikey" class="form-control" placeholder="sk-..." style="width: 100%; padding-right: 35px;">
+                            <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: var(--text-muted); display:flex; align-items:center;" onclick="toggleApiKeyVisibility()">
+                                <svg id="toggle-pwd-icon" class="svg-icon" viewBox="0 0 24 24">
+                                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>
+                                </svg>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>BASE URL</label>
+                        <input type="text" id="cfg-baseurl" class="form-control" placeholder="https://api.openai.com/v1">
+                    </div>
+                    <div class="form-group">
+                        <label>用户 ID (New-API-User)</label>
+                        <input type="text" id="cfg-new-api-user-id" class="form-control" placeholder="在个人中心查看的用户ID">
+                    </div>
+                    <div class="form-group">
+                        <label>系统令牌 (New-API 系统令牌)</label>
+                        <div style="position: relative; flex: 1;">
+                            <input type="password" id="cfg-new-api-system-token" class="form-control" placeholder="个人中心生成的系统令牌" style="width: 100%; padding-right: 35px;">
+                            <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: var(--text-muted); display:flex; align-items:center;" onclick="toggleSystemTokenVisibility()">
+                                <svg id="toggle-sys-token-icon" class="svg-icon" viewBox="0 0 24 24">
+                                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>
+                                </svg>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label>默认模型</label>
+                        <select id="cfg-default-model" class="form-control"></select>
+                    </div>
+                </div>
+
+                
+                <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 12px;">
+                        <div>
+                            <span style="font-size:13px; font-weight:650; color:var(--text);">配置预设管理</span>
+                            <p style="font-size:11.5px; color:var(--text-soft); margin:2px 0 0 0;">快速保存、切换或管理多套不同的接口与模型配置</p>
+                        </div>
+                        <button class="btn btn-cancel" style="padding:4px 10px; font-size:11px; border:1px solid var(--line-strong);" onclick="refreshApiMemoryList()">刷新</button>
+                    </div>
+                    <div style="display:flex; gap:8px; margin-bottom:10px;">
+                        <input type="text" id="api-memory-name" class="form-control" placeholder="预设方案名称 (如: 测试环境/个人Key)" style="flex:1;">
+                        <button class="btn btn-primary" style="padding:8px 14px; flex-shrink:0; font-size:12px;" onclick="runListEdit(saveApiMemory)">保存当前预设</button>
+                    </div>
+                    <div id="api-memory-list" style="display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto; background:var(--surface-soft); border-radius:var(--radius-sm); padding:6px; border:1px solid var(--line);"></div>
+                </div>
+
+                
+                <div style="background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px; margin-bottom: 10px;">
+                    <div style="margin-bottom: 12px;">
+                        <span style="font-size:13px; font-weight:600; color:var(--text);">参考图上传配置</span>
+                        <p style="font-size:11px; color:var(--text-soft); margin:2px 0 0 0;">设置绘图节点参考图的编码与上传方式，支持 Base64 内联、ImgBB 图床或云端文件上传</p>
+                    </div>
+                    <div class="form-group">
+                        <label>参考图模式</label>
+                        <select id="cfg-ref-image-mode" class="form-control" onchange="toggleRefImageModeFields()">
+                            <option value="base64">Base64 (内联编码，直接传输)</option>
+                            <option value="imgbb">ImgBB 图床 (上传至图床并生成链接)</option>
+                            <option value="comfly">ai.comfly.org (云端文件上传)</option>
+                        </select>
+                    </div>
+                    <div id="cfg-imgbb-fields" class="form-group" style="display:none; margin-bottom:12px;">
+                        <label>ImgBB API KEY</label>
+                        <div style="position: relative; flex: 1;">
+                            <input type="password" id="cfg-imgbb-apikey" class="form-control" placeholder="输入您的 ImgBB API Key" style="width: 100%; padding-right: 35px;">
+                            <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #94a3b8; display:flex; align-items:center;" onclick="toggleImgBBApiKeyVisibility()">
+                                <svg id="toggle-imgbb-pwd-icon" class="svg-icon" viewBox="0 0 24 24" style="width:1.2em; height:1.2em;">
+                                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>
+                                </svg>
+                            </span>
+                        </div>
+                        <p style="font-size:11px; color:var(--text-soft); margin:6px 0 0 0;">使用图床模式前，请先前往 <a href="https://imgbb.com/" target="_blank" style="color:var(--accent); text-decoration:none;">imgbb.com</a> 注册并获取 API 密钥</p>
+                    </div>
+                    <div id="cfg-comfly-fields" class="form-group" style="display:none; margin-bottom:0;">
+                        <label>Comfly API KEY</label>
+                        <div style="position: relative; flex: 1;">
+                            <input type="password" id="cfg-comfly-apikey" class="form-control" placeholder="输入 Comfly 专属 API Key，仅相同地址可用全局密钥" style="width: 100%; padding-right: 35px;">
+                            <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #94a3b8; display:flex; align-items:center;" onclick="toggleComflyApiKeyVisibility()">
+                                <svg id="toggle-comfly-pwd-icon" class="svg-icon" viewBox="0 0 24 24" style="width:1.2em; height:1.2em;">
+                                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>
+                                </svg>
+                            </span>
+                        </div>
+                        <p style="font-size:11px; color:var(--text-soft); margin:6px 0 0 0;">若不填写，将自动复用上述全局 API 密钥，仅用于参考图文件上传接口</p>
+                    </div>
+                </div>
+
+                
+                <div class="model-manager-card">
+                    <div class="model-card-header">
+                        <div class="model-card-title-wrap">
+                            <span class="model-card-title">模型与分类管理</span>
+                            <p class="model-card-desc">按分类与来源高效管理模型列表；支持按需添加自定义模型或调整高级参数</p>
+                        </div>
+                        <div class="model-card-header-actions">
+                            <button id="btn-toggle-model-form" type="button" class="btn btn-primary model-toggle-form-btn" onclick="toggleCustomModelForm()">
+                                <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                                <span id="toggle-model-form-text">添加模型</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    
+                    <div id="model-form-collapsible" class="model-form-collapsible collapsed">
+                        <div class="model-form-card-inner">
+                            <div class="model-form-header-badge">
+                                <span id="model-form-mode-title">✨ 添加自定义模型</span>
+                                <span style="font-size:11px; color:var(--text-soft);">输入 API 请求标识与别名，选填参数可点击高级配置</span>
+                            </div>
+
+                            
+                            <div class="model-form-grid">
+                                <div class="model-field">
+                                    <div class="model-field-header">
+                                        <label class="model-field-label" for="new-model-id">模型请求名称 <span style="color:#ef4444;">*</span></label>
+                                        <span class="model-field-hint">API 请求标识</span>
+                                    </div>
+                                    <input type="text" id="new-model-id" class="form-control" placeholder="例如: gemini-2.5-flash-image">
+                                    <input type="hidden" id="editing-model-id" value="">
+                                </div>
+                                <div class="model-field">
+                                    <div class="model-field-header">
+                                        <label class="model-field-label" for="new-model-note">显示备注</label>
+                                        <span class="model-field-hint">界面展示别名</span>
+                                    </div>
+                                    <input type="text" id="new-model-note" class="form-control" placeholder="例如: Nano Banana 2">
+                                </div>
+
+                                <div class="model-field full-width">
+                                    <div class="model-field-header">
+                                        <label class="model-field-label" for="new-model-source">来源渠道</label>
+                                        <span class="model-field-hint">自动识别 / 可自定义 (如: apilio、comfly、官方)</span>
+                                    </div>
+                                    <input type="text" id="new-model-source" class="form-control" placeholder="例如: apilio、comfly、自定义">
+                                </div>
+
+                                
+                                <div class="model-field full-width">
+                                    <div class="model-cat-section">
+                                        <div class="model-field-header">
+                                            <label class="model-field-label">模型分类 (支持多选)</label>
+                                            <span class="model-field-hint">勾选“图片”在绘图节点显示，勾选“对话”在对话节点显示</span>
+                                        </div>
+                                        <div id="model-category-tag-list" class="model-cat-tags-wrap"></div>
+                                        <div class="model-cat-add-row">
+                                            <input type="text" id="new-category-input" placeholder="输入新分类名称 (如: Flux、二次元、写实风格)">
+                                            <button type="button" class="btn btn-cancel" onclick="addNewCategoryFromInput()">+ 添加分类</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div class="model-advanced-toggle-bar" onclick="toggleModelAdvancedSettings()">
+                                <div class="model-advanced-toggle-left">
+                                    <svg class="svg-icon model-advanced-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                                    <span class="model-advanced-title">高级配置</span>
+                                    <span class="model-advanced-subtitle">（接口协议 / 绘图专属参数 / 独立 Key 与 Base URL）</span>
+                                </div>
+                                <svg id="model-advanced-arrow" class="svg-icon model-advanced-arrow" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                            </div>
+
+                            <div id="model-advanced-panel" class="model-advanced-panel collapsed">
+                                <div class="model-form-grid" style="margin-top: 10px;">
+                                    <div class="model-field full-width">
+                                        <div class="model-field-header">
+                                            <label class="model-field-label" for="new-model-apitype">接口通信协议</label>
+                                            <span class="model-field-hint">通信报文格式</span>
+                                        </div>
+                                        <select id="new-model-apitype" class="form-control">
+                                            <option value="openai">OpenAI 兼容 / 通用</option>
+                                            <option value="gemini">Google / Gemini 官方格式</option>
+                                        </select>
+                                    </div>
+
+                                    
+                                    <div class="model-field full-width" id="model-drawing-params-container">
+                                        <div class="model-drawing-params-section">
+                                            <div class="model-field-header">
+                                                <label class="model-field-label">绘图模型参数</label>
+                                                <span class="model-field-hint">“比例、尺寸”与“分辨率”二选一 / 未启用参数不传递</span>
+                                            </div>
+                                            <div id="model-drawing-param-tag-list" class="model-drawing-params-wrap"></div>
+                                            <div class="model-param-hint-banner">
+                                                <svg viewBox="0 0 24 24" class="hint-icon"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                                                <span>「Gemini Banana」系列模型使用比例参数，不支持质量参数。「GPT image」系列模型使用分辨率参数，且支持质量参数</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="model-field">
+                                        <div class="model-field-header">
+                                            <label class="model-field-label" for="new-model-key">独立 API KEY</label>
+                                            <span class="model-field-hint">同一服务可留空</span>
+                                        </div>
+                                        <input type="password" id="new-model-key" class="form-control" placeholder="同一地址可跨协议使用全局密钥">
+                                    </div>
+                                    <div class="model-field">
+                                        <div class="model-field-header">
+                                            <label class="model-field-label" for="new-model-baseurl">独立 BASE URL</label>
+                                            <span class="model-field-hint">选填 / 留空用全局</span>
+                                        </div>
+                                        <input type="text" id="new-model-baseurl" class="form-control" placeholder="使用独立密钥时请填写服务地址">
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div class="model-form-actions-footer">
+                                <button type="button" class="btn btn-cancel" onclick="cancelCustomModelEdit()">取消 / 收起</button>
+                                <button type="button" id="custom-model-submit-btn" class="btn btn-primary" onclick="runListEdit(saveCustomModelForm)">添加模型</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div id="model-category-filter-bar" class="model-cat-filter-bar"></div>
+
+                    
+                    <div class="model-list-header">
+                        <div class="model-list-header-left">
+                            <label class="model-select-all-wrap" title="全选当前列表中的模型">
+                                <input type="checkbox" id="model-select-all" onchange="toggleSelectAllModels(this.checked)">
+                                <span>全选</span>
+                            </label>
+                            <span id="model-selected-count" class="model-selected-count" style="display:none;">已选 0 项</span>
+                            <div id="model-batch-actions" class="model-batch-bar" style="display:none;">
+                                <button type="button" class="model-batch-btn" onclick="batchEditCategories()" title="为选中的模型批量设置/追加分类">
+                                    🏷️ 批量分类
+                                </button>
+                                <button type="button" class="model-batch-btn" onclick="batchEditDrawingParams()" title="为选中的模型批量设置启用的绘图参数">
+                                    ⚙️ 批量参数
+                                </button>
+                                <button type="button" class="model-batch-btn" onclick="batchEditSource()" title="为选中的模型批量修改来源渠道">
+                                    🌐 批量来源
+                                </button>
+                                <button type="button" class="model-batch-btn danger" onclick="batchDeleteModels()" title="批量删除选中的模型">
+                                    🗑️ 批量删除
+                                </button>
+                            </div>
+                        </div>
+                        <input type="text" id="model-list-search" class="form-control" placeholder="🔍 搜索模型/备注/来源..." style="width:170px; height:28px; font-size:11.5px; padding:3px 8px;" oninput="renderCustomModelList()">
+                    </div>
+
+                    
+                    <div id="custom-model-list"></div>
+                </div>
+
+
+                </div>
+                <div class="settings-panel" data-settings-panel="agent">
+                    <p id="agent-help">先安装并登录对应的命令行工具（CLI），启用后可在节点中选择，无需画布 API Key。测试连接会发送一条简短请求。所选服务会收到提示词和参考图，测试和创作可能消耗账号额度。</p>
+                    <template id="agent-card-template">
+                    <section class="agent-card">
+                    <div class="agent-head">
+                    <div class="agent-identity"><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="m7 9 3 3-3 3M13 15h4"/></svg><h4 id="agent-label"></h4></div>
+                    <div class="agent-ops"><label for="agent-on">启用</label>
+                    <label class="toggle-switch"><input type="checkbox" id="agent-on" role="switch"><span class="toggle-slider"></span></label></div>
+                    <p id="agent-intro"></p>
+                    </div>
+                    <div class="agent-line" aria-live="polite">
+                    <div><span>安装状态</span><div id="agent-install" class="agent-state"><i></i><span>未检测</span></div></div>
+                    <div><span>登录状态</span><div id="agent-login" class="agent-state"><i></i><span>未检测</span></div></div>
+                    <div><span>连接状态</span><div id="agent-connection" class="agent-state"><i></i><span>未测试</span></div></div>
+                    <button class="btn btn-cancel" id="agent-test" type="button" aria-describedby="agent-help">测试连接</button>
+                    </div>
+                    </section>
+                    </template>
+                </div>
+                <div class="settings-panel" data-settings-panel="storage">
+                    <div style="font-size: 12px; color: var(--text-soft); margin-bottom: 12px; display:flex; align-items:center; gap:6px;">
+                        <svg class="svg-icon" style="width:14px; height:14px; color:var(--accent);" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        <span>所有核心配置与操作数据均安全保存在本地。</span>
+                    </div>
+
+                    
+                    <div id="storage-overview-card" class="storage-overview-card">
+                        <div class="storage-header-row">
+                            <div>
+                                <div style="display:flex; align-items:center; gap:10px;">
+                                    <span style="font-size:14px; font-weight:700; color:var(--text);">画布总存储占用</span>
+                                    <span id="storage-total-display" class="storage-total-pill">统计中...</span>
+                                </div>
+                                <p style="font-size:11.5px; color:var(--text-soft); margin:3px 0 0 0;">细分统计历史生成大图、草稿暂存、快照差分与运行环境数据，支持一键与定时自动清理</p>
+                            </div>
+                            <button type="button" class="gd-btn" id="storage-refresh-btn" onclick="refreshStorageBreakdownUI(true)" style="display:inline-flex; align-items:center; gap:6px;">
+                                <svg class="svg-icon" id="storage-refresh-icon" style="width:14px; height:14px;" viewBox="0 0 24 24"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+                                <span>刷新统计</span>
+                            </button>
+                        </div>
+
+                        
+                        <div id="storage-meter-bar" class="storage-meter-bar">
+                            <div class="storage-meter-seg" style="width: 100%; background: var(--line);"></div>
+                        </div>
+
+                        
+                        <div id="storage-meter-legend" class="storage-meter-legend"></div>
+                    </div>
+
+                    
+                    <div id="storage-retention-card" class="storage-overview-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 6px;">
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <svg class="svg-icon" style="width:16px; height:16px; color:var(--accent);" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                                <span style="font-size:13px; font-weight:650; color:var(--text);">定时清理历史文件</span>
+                            </div>
+                            <span id="storage-clean-mode-badge" style="font-size:11px; padding:2px 8px; border-radius:var(--radius-sm); background:rgba(59,130,246,0.08); color:var(--accent); border:1px solid rgba(59,130,246,0.2);">默认 7 天</span>
+                        </div>
+                        <p style="font-size:11.5px; color:var(--text-soft); margin:0 0 8px 0;">定期移除过期记录和已登记的闲置图片缓存。手动清理会跳过最近一分钟写入的图片。保留画布和撤销记录正在使用的图片，以及无法确认来源的文件。</p>
+                        
+                        <div class="storage-retention-control">
+                            <span class="storage-retention-label">清理周期：</span>
+                            <div class="storage-retention-pills" id="storage-retention-pills">
+                                <button type="button" class="storage-pill-btn" data-retention="1" onclick="selectStorageRetentionDays('1')">1 天</button>
+                                <button type="button" class="storage-pill-btn" data-retention="7" onclick="selectStorageRetentionDays('7')">7 天 (默认)</button>
+                                <button type="button" class="storage-pill-btn" data-retention="30" onclick="selectStorageRetentionDays('30')">30 天</button>
+                                <button type="button" class="storage-pill-btn" data-retention="permanent" onclick="selectStorageRetentionDays('permanent')">长期保留</button>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; padding-top:10px; border-top:1px solid var(--line); flex-wrap:wrap;">
+                            <div style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-soft);">
+                                <span class="gd-status-dot connected" style="width:6px; height:6px;"></span>
+                                <span id="storage-clean-status-text">自动清理：后台每 30 分钟轮询检测 · 上次清理：未记录</span>
+                            </div>
+                            <button type="button" class="gd-btn" style="font-size:12px; padding:5px 12px; display:inline-flex; align-items:center; gap:6px; color:var(--accent); border-color:var(--accent-soft);" onclick="triggerManualStorageCleanup()">
+                                <svg class="svg-icon" style="width:13px; height:13px;" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                                <span>立即清理过期文件</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    
+                    <div class="storage-overview-card">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px;">
+                            <div>
+                                <span style="font-size:13px; font-weight:650; color:var(--text);">各分类存储明细</span>
+                                <p style="font-size:11px; color:var(--text-soft); margin:2px 0 0 0;">清晰区分不同类型占用的空间大小与文件数量，支持按需单项清理</p>
+                            </div>
+                            <span style="font-size:11px; color:var(--text-muted);" id="storage-detail-summary-count">--</span>
+                        </div>
+                        <div id="storage-category-list" class="storage-category-list">
+                            
+                        </div>
+                    </div>
+
+                    
+                    <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 6px;">
+                            <span style="font-size:13px; font-weight:650; color:var(--text);">自动下载</span>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="cfg-auto-download">
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                        <p style="font-size: 11.5px; color: var(--text-soft); margin: 0 0 10px 0;">开启后，AI 每次生成图片都会自动保存到本地。客户端支持自定义目录，网页版将使用浏览器默认下载路径</p>
+                        <div style="display:flex; align-items:center; gap: 8px; margin-bottom: 8px;">
+                            <span style="font-size: 12px; color: var(--text-soft); flex-shrink: 0; min-width: 80px;">默认命名前缀</span>
+                            <input type="text" id="cfg-path-cache" class="form-control" style="flex:1;" placeholder="无参考图时的默认文件名（如：我的图片）">
+                        </div>
+                        <div style="display:flex; align-items:center; gap: 8px; margin-bottom: 8px;">
+                            <span style="font-size: 12px; color: var(--text-soft); flex-shrink: 0; min-width: 80px;">手动保存目录</span>
+                            <input type="text" id="cfg-manual-download-path" class="form-control" style="flex:1; min-width:0;" placeholder="例如：D:\AI绘图\手动下载">
+                            <button class="gd-btn" style="flex-shrink:0;" onclick="chooseNativeDownloadDirectory('cfg-manual-download-path')">选择</button>
+                        </div>
+                        <div style="display:flex; align-items:center; gap: 8px;">
+                            <span style="font-size: 12px; color: var(--text-soft); flex-shrink: 0; min-width: 80px;">自动保存目录</span>
+                            <input type="text" id="cfg-auto-download-path" class="form-control" style="flex:1; min-width:0;" placeholder="例如：D:\AI绘图\自动下载">
+                            <button class="gd-btn" style="flex-shrink:0;" onclick="chooseNativeDownloadDirectory('cfg-auto-download-path')">选择</button>
+                        </div>
+                        <p style="font-size: 11px; color: var(--text-muted); margin: 8px 0 0 0;">有参考图时默认沿用参考图文件名；若同名冲突，则自动追加后缀 <code>_1</code>、<code>_2</code>...</p>
+                    </div>
+
+                    
+                    <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 10px;">
+                            <div>
+                                <span style="font-size:13px; font-weight:650; color:var(--text);">本地路径配置</span>
+                                <p style="font-size:11.5px; color:var(--text-soft); margin:2px 0 0 0;">自定义数据和临时文件在本地的存储路径 (仅在客户端运行时支持文件夹统计与打开操作)</p>
+                            </div>
+                            <button class="gd-btn" style="flex-shrink:0;" onclick="refreshAppDirectoryInfo()">刷新大小</button>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap: 12px;">
+                            <div>
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap: 8px; margin-bottom: 5px;">
+                                    <span style="font-size: 12px; font-weight:650; color:var(--text);">主数据目录</span>
+                                    <span id="main-data-directory-size" style="font-size:11px; color:var(--text-muted);">大小：未统计</span>
+                                </div>
+                                <p style="font-size: 11px; color:var(--text-soft); margin: 0 0 6px 0;">用于存放配置文件、操作历史记录、云同步凭证等核心数据。</p>
+                                <div style="display:flex; align-items:center; gap: 8px;">
+                                    <input type="text" id="cfg-main-data-directory" class="form-control" style="flex:1; min-width:0;" placeholder="默认：%AppData%\\Kaguya.Canvas">
+                                    <button class="gd-btn" style="flex-shrink:0;" onclick="chooseNativeDownloadDirectory('cfg-main-data-directory')">选择</button>
+                                    <button class="gd-btn" style="flex-shrink:0;" onclick="openConfiguredDirectory('mainDataDirectory')">打开</button>
+                                    <button class="gd-btn" style="flex-shrink:0; color: var(--accent); border-color: var(--accent-soft);" onclick="migrateAppDirectory('mainDataDirectory')">确认更改</button>
+                                </div>
+                            </div>
+                            <div>
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap: 8px; margin-bottom: 5px;">
+                                    <span style="font-size: 12px; font-weight:650; color:var(--text);">临时文件目录</span>
+                                    <span id="temp-directory-size" style="font-size:11px; color:var(--text-muted);">大小：未统计</span>
+                                </div>
+                                <p style="font-size: 11px; color:var(--text-soft); margin: 0 0 6px 0;">用于缓存剪贴板导入、外部 Photoshop 联动等操作产生的临时图像文件。</p>
+                                <div style="display:flex; align-items:center; gap: 8px;">
+                                    <input type="text" id="cfg-temp-directory" class="form-control" style="flex:1; min-width:0;" placeholder="默认：系统 Temp\\Kaguya.Canvas">
+                                    <button class="gd-btn" style="flex-shrink:0;" onclick="chooseNativeDownloadDirectory('cfg-temp-directory')">选择</button>
+                                    <button class="gd-btn" style="flex-shrink:0;" onclick="openConfiguredDirectory('tempDirectory')">打开</button>
+                                    <button class="gd-btn" style="flex-shrink:0; color: var(--accent); border-color: var(--accent-soft);" onclick="migrateAppDirectory('tempDirectory')">确认更改</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px;">
+                            <div>
+                                <span style="font-size:13px; font-weight:650; color:var(--text);">云端数据同步</span>
+                                <p style="font-size:11.5px; color:var(--text-soft); margin:2px 0 0 0;">云备份含接口、模型、图床和 MCP 密钥，含接口记忆、余额查询凭据和 WebDAV 账号密码。文件未另加密，请勿分享。不含本机路径、生成历史和最近文件。</p>
+                            </div>
+                            <span id="gd-status" style="font-size:11px; color:var(--text-muted); white-space:nowrap; margin-left:8px;">
+                                <span class="gd-status-dot disconnected"></span>未连接
+                            </span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;" id="gd-login-row">
+                            <button class="gd-btn google" onclick="gdriveLogin()">
+                                <svg viewBox="0 0 24 24" width="14" height="14"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
+                                <span id="gd-login-btn-text">关联 Google 云端硬盘</span>
+                            </button>
+                            <span id="gd-user-info" style="font-size:11px; color:var(--text-soft); display:none;"></span>
+                            <button class="gd-btn" id="gd-logout-btn" onclick="gdriveLogout()" style="display:none; color:#ef4444;">解除关联</button>
+                        </div>
+                        <div style="display:none; margin-top:8px;" id="gd-connected-row">
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <button class="gd-btn" onclick="uploadToGoogleDrive()">
+                                    <svg class="svg-icon" style="width:0.9em;height:0.9em;" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg> 备份配置到云端
+                                </button>
+                                <button class="gd-btn" onclick="downloadFromGoogleDrive()">
+                                    <svg class="svg-icon" style="width:0.9em;height:0.9em;" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg> 从云端恢复配置
+                                </button>
+                                <button class="gd-btn" onclick="openGDriveFilesModal()">
+                                    <svg class="svg-icon" style="width:0.9em;height:0.9em;" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg> 查看云端备份
+                                </button>
+                            </div>
+                            <div style="margin-top:8px;">
+                                <label style="font-size:11px; color:var(--text-soft); display:inline-flex; align-items:center; gap:6px; cursor:pointer; user-select:none;">
+                                    <input type="checkbox" id="cfg-gdrive-auto-backup" disabled onchange="toggleGDriveAutoBackup(this.checked)" style="width:14px; height:14px; accent-color:var(--accent);">
+                                    <span><span id="gd-auto-backup-note"></span>关闭设置时自动备份到当前 Google 账号（当天全留，跨日备份成功后，前 14 个备份日各留最新一份。北京时间早 8 点分日）</span>
+                                </label>
+                            </div>
+                            <p style="font-size:10px; color:var(--text-muted); margin:4px 0 0 0;" id="gd-last-sync"></p>
+                        </div>
+                        <div id="gd-client-id-row" style="display:none;"></div>
+                        <div style="height:1px; background:var(--line); margin:14px 0;"></div>
+                        <div style="font-size:12px; font-weight:650; color:var(--text); margin-bottom:8px;">通用 WebDAV</div>
+                        <div class="form-group"><label>服务器地址</label><input type="text" id="cfg-webdav-url" class="form-control" placeholder="https://example.com/dav/path"></div>
+                        <div class="form-group"><label>账号/用户名</label><input type="text" id="cfg-webdav-user" class="form-control" placeholder="WebDAV 用户名"></div>
+                        <div class="form-group"><label>应用密码/Token</label><input type="password" id="cfg-webdav-pass" class="form-control" placeholder="WebDAV 密码或 Token"></div>
+                        <div class="form-group"><label>备份文件名</label><input type="text" id="cfg-webdav-file" class="form-control" placeholder="kaguyav-canvas-config-v2.json"></div>
+                        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:8px;">
+                            <button class="gd-btn" onclick="webDAVTest()">测试连接</button>
+                            <button class="gd-btn" onclick="uploadToWebDAV()">上传到 WebDAV</button>
+                            <button class="gd-btn" onclick="downloadFromWebDAV()">从 WebDAV 恢复</button>
+                        </div>
+                        <p style="font-size:10px; color:var(--text-muted); margin:6px 0 0 0;">温馨提示：若在网页版使用 WebDAV 备份，请确保您的 WebDAV 服务器已允许跨域资源共享 (CORS)。</p>
+                    </div>
+
+                    
+                    <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                            <div>
+                                <span style="font-size:13px; font-weight:650; color:var(--text);">配置备份与恢复</span>
+                                <p style="font-size:11.5px; color:var(--text-soft); margin:3px 0 0 0;">普通导出不含画布、密钥、密码和本机路径。从文件导入只恢复设置、模型和收藏。</p>
+                            </div>
+                            <div style="display:flex; gap: 8px; flex-wrap:wrap;">
+                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px;" onclick="importConfig()">导入配置</button>
+                                <button class="btn btn-primary" style="font-size: 12px; padding: 6px 12px;" onclick="exportConfig()">导出备份</button>
+                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px; color: #ef4444; border-color: #fecaca;" onclick="clearLocalConfig()">恢复出厂设置</button>
+                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px; color: #ef4444; border-color: #fecaca;" onclick="clearGenerationHistory()">清除历史记录</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="settings-panel" data-settings-panel="shortcuts">
+                    <div id="shortcut-settings-root"></div>
+                </div>
+                <div class="settings-panel" data-settings-panel="other">
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+                                </span>
+                                <span class="settings-group-title">画布与视口交互</span>
+                            </div>
+                            <span class="settings-group-badge">交互控制</span>
+                        </div>
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">启动时恢复上一次画布</span>
+                                    <p class="settings-item-desc">设置启动画布时是否询问恢复上一次关闭的画布文件。若此前在弹窗中勾选了不再提示，可在此处重新开启询问。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <select id="cfg-startup-restore-mode" class="form-control" style="width: 170px;">
+                                        <option value="ask">启动时询问 (默认)</option>
+                                        <option value="never">直接打开新画布 (不恢复)</option>
+                                        <option value="always">自动恢复上一次画布</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">Photoshop 鼠标交互习惯</span>
+                                    <p class="settings-item-desc">开启后，可通过“空格 + 鼠标左键拖拽”平移画布，直接按住左键用于框选节点，以便符合 Photoshop 使用习惯。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-photoshop-controls">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">固定画布背景</span>
+                                    <p class="settings-item-desc">开启后，画布背景的网格或图案将固定不动；关闭后，背景网格将跟随画布进行缩放和平移。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-fixed-canvas-background">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">节点参数菜单滚轮切换</span>
+                                    <p class="settings-item-desc">开启后，当光标悬停在绘图节点参数 (如步数、采样器等) 的选择框或输入框上时，可使用鼠标滚轮快速切换选项。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-ai-param-wheel-cycle">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">画布连线形状</span>
+                                    <p class="settings-item-desc">设置节点之间连线的绘制风格，支持平滑贝塞尔曲线或横平竖直的电路板走线。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <select id="cfg-connection-style" class="form-control" style="width: 170px;">
+                                        <option value="bezier">贝塞尔曲线 (默认)</option>
+                                        <option value="circuit">电路板模式</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">历史记录侧栏交互</span>
+                                    <p class="settings-item-desc">设置侧边历史记录栏的展开与隐藏交互：支持鼠标靠近画布左边缘自动呼出、固定常驻或手动开关。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <select id="cfg-history-sidebar-mode" class="form-control" style="width: 170px;">
+                                        <option value="autohide">自动隐藏 (边缘唤出)</option>
+                                        <option value="pinned">固定常驻 (始终展开)</option>
+                                        <option value="closed">完全关闭 (手动开关)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                                </span>
+                                <span class="settings-group-title">生成与流程控制</span>
+                            </div>
+                            <span class="settings-group-badge">绘图流程</span>
+                        </div>
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">并行节点自动接续</span>
+                                    <p class="settings-item-desc">新建并行节点后，自动在右侧寻找空闲绘图节点并连接；若无空闲节点，则自动创建新的绘图节点。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-parallel-node-auto-chain">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">绘图发起前等待确认</span>
+                                    <p class="settings-item-desc">发起绘图后在预览节点中开启倒计时等待，倒计时期间可随时点击中止生成，防止误操作并避免向云端发送请求。</p>
+                                </div>
+                                <div class="settings-group-action" style="display:flex; align-items:center; gap:10px;">
+                                    <span style="font-size:11.5px; color:var(--text-muted);">等待</span>
+                                    <input type="number" id="cfg-generation-wait-time" class="form-control" style="width:48px; padding:4px 6px; text-align:center; font-size:12px;" min="1" max="60" value="3" title="后悔倒计时秒数 (1-60秒)">
+                                    <span style="font-size:11.5px; color:var(--text-muted); margin-right:4px;">秒</span>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-generation-wait-enabled">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">空行回车生图</span>
+                                    <p class="settings-item-desc">在绘图提示词输入框中，换行产生空行后，再次按下回车键将直接启动生成。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-blank-line-enter-generate">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">绘图完成通知</span>
+                                    <p class="settings-item-desc">绘图任务完成、部分完成或执行失败时发送系统通知；网页版将在浏览器标签页中显示提醒标记。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-generation-notifications">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">预览节点悬停操作显示方式</span>
+                                    <p class="settings-item-desc">设置预览节点上方操作栏（大图/网格切换、打散、全部重试）及单图重新生成按钮的触发方式：可选择“按住快捷键显示”以防误触，或“鼠标悬停即显示”。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <select id="cfg-preview-regenerate-mode-select" class="form-control" style="width: 170px;" onchange="
+                                        const isHotkey = (this.value === 'hotkey');
+                                        window.appSettings.previewRegenerateRequireHotkey = isHotkey;
+                                        window.previewRegenerateRequireHotkeyDraft = isHotkey;
+                                        const shortcutRequireEl = document.getElementById('cfg-preview-regenerate-require-hotkey');
+                                        if (shortcutRequireEl) shortcutRequireEl.checked = isHotkey;
+                                        if (typeof updatePreviewRegenerateHotkeyState === 'function') updatePreviewRegenerateHotkeyState();
+                                        if (typeof saveSettings === 'function') saveSettings({ realtime: true });
+                                    ">
+                                        <option value="hotkey">按住快捷键显示 (Shift)</option>
+                                        <option value="hover">鼠标悬停即显示</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                                </span>
+                                <span class="settings-group-title">图像与导入处理</span>
+                            </div>
+                            <span class="settings-group-badge">资源管理</span>
+                        </div>
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">同数量图片粘贴替换确认</span>
+                                    <p class="settings-item-desc">选中图片节点并粘贴同等数量图片时，弹窗询问是否直接替换原节点内容；关闭后将不弹窗询问，直接替换原图。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-confirm-image-replace-on-import">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">画布图像显示质量</span>
+                                    <p class="settings-item-desc">设置画布中图片显示的分辨率上限。降低显示质量可显著减少系统显存与内存占用，大幅提升缩放平移流畅度。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <select id="cfg-canvas-image-quality" class="form-control" style="width: 170px;">
+                                        <option value="original">直接显示原图</option>
+                                        <option value="1024">极高 (1024px)</option>
+                                        <option value="800">高 (800px)</option>
+                                        <option value="420">中 (420px - 默认)</option>
+                                        <option value="240">低 (240px)</option>
+                                        <option value="120">极低 (120px)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">导入完成后激活 Photoshop 窗口</span>
+                                    <p class="settings-item-desc">仅客户端生效。开启后，将图片导入到 Photoshop 时，自动把系统焦点和窗口切换至 Photoshop 窗口。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-open-photoshop-after-import" checked>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                                </span>
+                                <span class="settings-group-title">系统与性能诊断</span>
+                            </div>
+                            <span class="settings-group-badge">辅助工具</span>
+                        </div>
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">操作提示 (快捷键指引)</span>
+                                    <p class="settings-item-desc">开启后，在画布左下角实时显示当前交互场景支持的快捷操作与按键指引。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-show-shortcut-tips">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">运行日志</span>
+                                    <p class="settings-item-desc">仅在本机记录关键操作和故障，最多保留 3 天、10 MB。关闭后停止新增，仍可导出已有记录。</p>
+                                </div>
+                                <div class="settings-group-action" style="display:flex; align-items:center; gap:8px;">
+                                    <button class="btn btn-cancel" type="button" id="export-operation-log" title="导出本机运行记录和诊断摘要，不含图片、提示词、文件名和密钥">导出日志包</button>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-operation-logging" aria-label="运行日志" checked>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">调试模式</span>
+                                    <p class="settings-item-desc">显示性能监控面板，部分生图和上传请求需要逐次确认。日常排查无需开启。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-debug-mode" aria-label="调试模式">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-panel" data-settings-panel="font">
+                    
+                    <input type="hidden" id="cfg-font-source" value="system">
+                    <input type="hidden" id="cfg-font-family" value="Microsoft YaHei">
+                    <input type="hidden" id="cfg-font-file-path" value="">
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+                                </span>
+                                <span class="settings-group-title">中文字体设置</span>
+                            </div>
+                            <span class="settings-group-badge">界面中文字型</span>
+                        </div>
+                        
+                        <div class="settings-group-list">
+                            
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">中文字体来源方式</span>
+                                    <p class="settings-item-desc">选择全局界面使用的中文字体源：可以从系统已安装的字体中检索，或加载本地磁盘字体文件</p>
+                                </div>
+                                <div class="settings-group-action" style="width: 320px;">
+                                    <input type="hidden" id="cfg-font-source-zh" value="system">
+                                    <div class="font-source-segmented" id="segmented-font-source-zh" style="width:100%;">
+                                        <button type="button" class="font-source-tab active" data-value="system" onclick="selectFontSource('zh', 'system')">系统已安装</button>
+                                        <button type="button" class="font-source-tab" data-value="file" onclick="selectFontSource('zh', 'file')">本地文件</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div id="group-font-system-zh" class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">选择系统中文字体</span>
+                                    <p class="settings-item-desc">检索并选择您电脑系统中已安装的中文字体 (例如：微软雅黑、苹方、冬青黑体等)</p>
+                                </div>
+                                <div class="settings-group-action" style="width: 320px;">
+                                    <div id="custom-font-select-container-zh" class="custom-font-select-container">
+                                        <div class="custom-font-select-wrapper">
+                                            <input type="text" id="cfg-font-family-zh" class="form-control" placeholder="检索或选择中文字体..." autocomplete="off">
+                                            <div class="custom-font-select-arrow">
+                                                <svg class="svg-icon" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                            </div>
+                                        </div>
+                                        <div id="custom-fonts-dropdown-zh" class="custom-font-dropdown"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div id="group-font-file-zh" class="settings-group-item" style="display: none;">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">选择本地中文字体文件</span>
+                                    <p class="settings-item-desc">从本地磁盘加载自定义中文字体文件，支持常见格式如 .ttf、.otf、.woff、.woff2</p>
+                                </div>
+                                <div class="settings-group-action" style="width: 320px; display: flex; gap: 8px;">
+                                    <input type="text" id="cfg-font-file-path-zh" class="form-control" style="flex: 1; min-width: 0;" placeholder="选择或输入本地字体路径...">
+                                    <button class="gd-btn" style="flex-shrink: 0;" onclick="chooseNativeFontFile('cfg-font-file-path-zh')">选择</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="m5 18 6-12 6 12"/><path d="M7.5 13h9"/></svg>
+                                </span>
+                                <span class="settings-group-title">英文字体设置</span>
+                            </div>
+                            <span class="settings-group-badge">西文与代码字型</span>
+                        </div>
+                        
+                        <div class="settings-group-list">
+                            
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">英文字体来源方式</span>
+                                    <p class="settings-item-desc">选择全局界面使用的英文字体源：可以从系统已安装的字体中选择，也可以加载本地字体文件</p>
+                                </div>
+                                <div class="settings-group-action" style="width: 320px;">
+                                    <input type="hidden" id="cfg-font-source-en" value="system">
+                                    <div class="font-source-segmented" id="segmented-font-source-en" style="width:100%;">
+                                        <button type="button" class="font-source-tab active" data-value="system" onclick="selectFontSource('en', 'system')">系统已安装</button>
+                                        <button type="button" class="font-source-tab" data-value="file" onclick="selectFontSource('en', 'file')">本地文件</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div id="group-font-system-en" class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">选择系统英文字体</span>
+                                    <p class="settings-item-desc">检索并选择您电脑系统中已安装的英文字体 (例如：Segoe UI、Arial、Inter 等)</p>
+                                </div>
+                                <div class="settings-group-action" style="width: 320px;">
+                                    <div id="custom-font-select-container-en" class="custom-font-select-container">
+                                        <div class="custom-font-select-wrapper">
+                                            <input type="text" id="cfg-font-family-en" class="form-control" placeholder="检索或选择英文字体..." autocomplete="off">
+                                            <div class="custom-font-select-arrow">
+                                                <svg class="svg-icon" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                            </div>
+                                        </div>
+                                        <div id="custom-fonts-dropdown-en" class="custom-font-dropdown"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div id="group-font-file-en" class="settings-group-item" style="display: none;">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">选择本地英文字体文件</span>
+                                    <p class="settings-item-desc">从本地磁盘加载自定义英文字体文件，支持常见格式如 .ttf、.otf、.woff、.woff2</p>
+                                </div>
+                                <div class="settings-group-action" style="width: 320px; display: flex; gap: 8px;">
+                                    <input type="text" id="cfg-font-file-path-en" class="form-control" style="flex: 1; min-width: 0;" placeholder="选择或输入本地字体路径...">
+                                    <button class="gd-btn" style="flex-shrink: 0;" onclick="chooseNativeFontFile('cfg-font-file-path-en')">选择</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/></svg>
+                                </span>
+                                <span class="settings-group-title">全局字重与排版预览</span>
+                            </div>
+                            <span class="settings-group-badge">Typography Specimen</span>
+                        </div>
+                        
+                        <div class="settings-group-list">
+                            
+                            <div class="settings-group-item" style="padding: 14px 0;">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">全局基础字重 (基准粗细)</span>
+                                    <p class="settings-item-desc">设定画布全局界面的正文基准字体粗细。节点标题或重要界面元素将在此基础上自动加粗呈现</p>
+                                </div>
+                                <div class="font-weight-control-row">
+                                    <div class="font-weight-slider-wrap">
+                                        <input type="range" id="cfg-font-weight" min="100" max="900" step="50" oninput="if(window.syncFontWeightDisplay) window.syncFontWeightDisplay(this.value); if(window.updateFontPreview) window.updateFontPreview();">
+                                        <span id="cfg-font-weight-display" class="font-weight-badge">400 · 常规</span>
+                                    </div>
+                                    <div class="font-weight-pills">
+                                        <button type="button" class="font-weight-pill-btn" data-weight="300" onclick="selectFontWeightPreset(300)">细体 300</button>
+                                        <button type="button" class="font-weight-pill-btn active" data-weight="400" onclick="selectFontWeightPreset(400)">常规 400</button>
+                                        <button type="button" class="font-weight-pill-btn" data-weight="500" onclick="selectFontWeightPreset(500)">中黑 500</button>
+                                        <button type="button" class="font-weight-pill-btn" data-weight="600" onclick="selectFontWeightPreset(600)">半粗 600</button>
+                                        <button type="button" class="font-weight-pill-btn" data-weight="700" onclick="selectFontWeightPreset(700)">粗体 700</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            
+                            <div style="padding: 14px 0 12px 0;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px;">
+                                    <span style="font-size: 12px; font-weight: 650; color: var(--text-soft); letter-spacing: 0.02em;">多层级字体效果实时对照</span>
+                                    <span style="font-size: 11px; color: var(--text-muted);">实时反映界面标题加粗与正文粗细</span>
+                                </div>
+                                <div id="font-preview-box" class="font-specimen-container">
+                                    <div class="font-specimen-header">
+                                        <span class="specimen-title">辉夜姬.Canvas - 探索无限创意的节点艺术</span>
+                                        <span class="specimen-tag">界面大标题 (阶梯加粗)</span>
+                                    </div>
+                                    <div class="specimen-body">
+                                        基于节点工作流的智能绘图与创意画布。流畅拖拽、自由连接、多模型并行生图与云端备份。
+                                    </div>
+                                    <div class="specimen-meta">
+                                        <span>The quick brown fox jumps over the lazy dog.</span>
+                                        <span>0123456789</span>
+                                        <span>!@#$%^&*()_+</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-panel" data-settings-panel="mcp">
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+                                </span>
+                                <span class="settings-group-title">本地 MCP 服务</span>
+                            </div>
+                            <span id="mcp-status-badge" class="mcp-status-pill is-stopped">未启动</span>
+                        </div>
+
+                        <div id="mcp-port-conflict-banner" class="mcp-notice-banner" style="display: none;">
+                            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                            <span id="mcp-port-conflict-text"></span>
+                        </div>
+
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">启用本地 MCP 服务</span>
+                                    <p class="settings-item-desc">默认关闭；开启后允许本机 AI 客户端（如 Antigravity）携带访问密钥连接本画布，执行摆放节点、连线、触发生成与深度排查</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-mcp-enabled" onchange="applyMcpSettings()">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">服务监听端口</span>
+                                    <p class="settings-item-desc">仅监听本机 127.0.0.1；若端口被占用将提示并自动顺延至下一个可用端口</p>
+                                </div>
+                                <div class="settings-group-action" style="display:flex; align-items:center; gap:8px;">
+                                    <input type="number" id="cfg-mcp-port" class="form-control" min="1024" max="65535" value="38439" style="width: 108px; font-variant-numeric: tabular-nums;">
+                                    <button type="button" class="gd-btn mcp-action-btn" onclick="applyMcpSettings()">应用端口</button>
+                                </div>
+                            </div>
+
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">连接地址 (Streamable HTTP)</span>
+                                    <p id="mcp-endpoint-url" class="settings-item-desc mcp-endpoint-code">http://127.0.0.1:38439/mcp</p>
+                                </div>
+                                <div class="settings-group-action" style="display:flex; align-items:center; gap:8px;">
+                                    <button type="button" class="gd-btn mcp-action-btn" onclick="copyMcpEndpointUrl()">复制地址</button>
+                                    <button type="button" class="gd-btn mcp-action-btn" onclick="copyMcpClientConfig()">复制配置 JSON</button>
+                                </div>
+                            </div>
+
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">访问密钥 (Bearer Token)</span>
+                                    <p id="mcp-auth-token-value" class="settings-item-desc mcp-endpoint-code">••••••</p>
+                                </div>
+                                <div class="settings-group-action" style="display:flex; align-items:center; gap:8px;">
+                                    <button type="button" id="mcp-token-toggle-btn" class="gd-btn mcp-action-btn" onclick="toggleMcpTokenVisibility()">显示</button>
+                                    <button type="button" class="gd-btn mcp-action-btn" onclick="copyMcpAuthToken()">复制密钥</button>
+                                    <button type="button" class="gd-btn mcp-action-btn" onclick="regenerateMcpAuthToken()">重置密钥</button>
+                                </div>
+                            </div>
+
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">允许调试脚本执行 (eval_js)</span>
+                                    <p class="settings-item-desc">默认关闭以保护安全；仅在需要外部 AI 深度排查页面脚本问题时按需开启</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-mcp-allow-eval" onchange="applyMcpSettings()">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div class="settings-group-card">
+                        <div class="settings-group-header">
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon">
+                                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
+                                </span>
+                                <span class="settings-group-title">MCP 独立操作记录</span>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <span id="mcp-operation-log-count" class="settings-group-badge">0 条记录</span>
+                                <button type="button" class="gd-btn mcp-action-btn" onclick="clearMcpOperationLogs()">清空记录</button>
+                            </div>
+                        </div>
+
+                        <div id="mcp-operation-log-list" class="mcp-log-list">
+                            <div class="mcp-log-empty">暂无 MCP 操作记录。当 AI 通过 MCP 控制画布时，所有操作将独立记录于此。</div>
+                        </div>
+                    </div>
+                </div>
+
+                </div>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="modal-gdrive-files" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10500;">
+        <div class="modal-card" style="max-width: 680px; width: 92%; max-height: 85vh; display: flex; flex-direction: column;">
+            <div class="modal-header">
+                <h3 style="display: flex; align-items: center; gap: 8px;">
+                    <svg class="svg-icon" viewBox="0 0 24 24" style="color:var(--accent);"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg>
+                    Google Drive 云端备份文件管理
+                </h3>
+                <button class="modal-close-btn" aria-label="关闭" onclick="closeGDriveFilesModal()">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div style="padding: 10px 20px 4px 20px; font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;">
+                <span>已连接账号与云端文件清单（当天全留，跨日备份成功后，前 14 个备份日各留最新一份。北京时间早 8 点分日）</span>
+                <button class="gd-btn" onclick="refreshGDriveFilesList()" style="font-size: 11px; padding: 3px 8px;">
+                    <svg class="svg-icon" style="width:0.85em; height:0.85em;" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg> 刷新列表
+                </button>
+            </div>
+            <div class="modal-body" style="flex: 1; overflow-y: auto; padding: 12px 20px;" id="gd-files-list-container">
+                <div style="text-align: center; padding: 30px; color: var(--text-muted); font-size: 13px;">正在拉取云端备份列表...</div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-cancel" onclick="closeGDriveFilesModal()">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="startup-restore-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10800;">
+        <div class="modal-card startup-restore-confirm-card">
+            <div class="modal-header startup-restore-confirm-header">
+                <h3>
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+                    恢复上一次画布
+                </h3>
+                <button class="modal-close-btn" aria-label="关闭" type="button" onclick="closeStartupRestoreConfirmModal('cancel')">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-body startup-restore-confirm-body">
+                <div class="startup-restore-info-box">
+                    <div class="startup-restore-title-row">
+                        <span class="startup-restore-tag">上一次关闭的画布</span>
+                        <span id="startup-restore-file-time" class="startup-restore-time">--</span>
+                    </div>
+                    <div id="startup-restore-file-name" class="startup-restore-filename">未命名画布</div>
+                    <div id="startup-restore-file-path" class="startup-restore-filepath" style="display:none;"></div>
+                </div>
+                <p class="startup-restore-tip">检测到您上次退出前正在编辑的画布文件，是否立即恢复并继续编辑？</p>
+                <label class="startup-restore-check-label">
+                    <input type="checkbox" id="startup-restore-dont-ask-check">
+                    <span>不再提示（下次启动默认打开空白画布，不进行恢复）</span>
+                </label>
+            </div>
+            <div class="modal-footer startup-restore-confirm-footer">
+                <button class="btn btn-cancel" type="button" id="startup-restore-cancel-btn" onclick="closeStartupRestoreConfirmModal('cancel')">打开新画布<span class="kbd-hint">N</span></button>
+                <button class="btn btn-primary" type="button" id="startup-restore-ok-btn" onclick="closeStartupRestoreConfirmModal('restore')">恢复画布<span class="kbd-hint">Y</span></button>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="global-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 11000;">
+        <div class="modal-card global-confirm-card">
+            <div class="modal-header global-confirm-header">
+                <h3>
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    <span id="global-confirm-title">提示</span>
+                </h3>
+                <button class="modal-close-btn" aria-label="关闭" id="global-confirm-close-btn" type="button">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-body global-confirm-body">
+                <p id="global-confirm-message" style="overflow-wrap:anywhere; white-space: pre-wrap; line-height: 1.6; margin: 0;"></p>
+            </div>
+            <div class="modal-footer global-confirm-footer" style="flex-wrap:wrap;">
+                <button class="btn btn-cancel" id="global-confirm-cancel-btn" type="button">取消<span class="kbd-hint">N</span></button>
+                <button class="btn btn-primary" id="global-confirm-ok-btn" type="button">确定<span class="kbd-hint">Y</span></button>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="image-replace-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true">
+        <div class="modal-card image-replace-confirm-card">
+            <div class="modal-header">
+                <h3><svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg> 替换选中图片</h3>
+                <button class="modal-close-btn" aria-label="关闭" type="button" data-image-replace-action="import"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <div class="modal-body image-replace-confirm-body">
+                <div class="image-replace-confirm-main">
+                    <div class="image-replace-confirm-title">检测到 <strong id="image-replace-confirm-count">0</strong> 张选中图片可被替换</div>
+                    <p>粘贴的图片数量与当前选中的图片节点数量一致。选择替换会把新图片写入这些原节点，并保留撤销记录。</p>
+                    <p class="image-replace-confirm-note">选择正常导入会新建图片节点，不会改动当前选中的图片。</p>
+                </div>
+                <label class="image-replace-confirm-check">
+                    <input type="checkbox" id="image-replace-confirm-skip">
+                    <span>不再询问，之后直接替换</span>
+                </label>
+            </div>
+            <div class="modal-footer image-replace-confirm-footer">
+                <button class="btn btn-cancel" type="button" data-image-replace-action="import">正常导入<span class="kbd-hint">N</span></button>
+                <button class="btn btn-primary" type="button" data-image-replace-action="replace">替换选中图片<span class="kbd-hint">Y</span></button>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="debug-request-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10000;">
+        <div class="modal-card debug-request-confirm-card">
+            <div class="modal-header debug-request-confirm-header">
+                <h3>
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    <span id="debug-confirm-title">调试确认：发送 API 请求</span>
+                </h3>
+                <button class="modal-close-btn" aria-label="关闭" id="debug-confirm-close-btn" type="button">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-body debug-request-confirm-body">
+                <div class="debug-confirm-step-info">
+                    当前执行步骤：<strong id="debug-confirm-step-name">上传参考图</strong>
+                </div>
+                <div class="debug-confirm-endpoint-wrap">
+                    <span>接口端点 (Endpoint)</span>
+                    <strong id="debug-confirm-endpoint">https://api.imgbb.com/1/upload</strong>
+                </div>
+                <div class="debug-confirm-payload-section">
+                    <div class="debug-confirm-payload-header">
+                        <span>请求原文 (Payload / Data)</span>
+                        <button class="btn-copy-payload" id="debug-confirm-copy-btn" type="button">复制完整原文</button>
+                    </div>
+                    <textarea id="debug-confirm-payload" readonly placeholder="正在载入请求数据..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer debug-request-confirm-footer">
+                <button class="btn btn-cancel" id="debug-confirm-cancel-btn" type="button">中止生成 (Cancel)<span class="kbd-hint">N</span></button>
+                <button class="btn btn-primary" id="debug-confirm-continue-btn" type="button">确认发送 (Continue)<span class="kbd-hint">Y</span></button>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="api-model-sync-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10600;">
+        <div class="modal-card api-sync-modal-card">
+            <div class="modal-header api-sync-modal-header">
+                <div class="api-sync-header-title-wrap">
+                    <h3>
+                        <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M21 21v-5h-5"/></svg>
+                        <span>同步云端模型</span>
+                    </h3>
+                    <div class="api-sync-header-sub" id="api-sync-modal-subtitle">从接口成功获取到模型列表，请勾选需要导入的模型</div>
+                </div>
+                <button class="modal-close-btn" aria-label="关闭" type="button" onclick="closeApiModelSyncModal()">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            
+            <div class="api-sync-toolbar">
+                <div class="api-sync-toolbar-top">
+                    <div class="api-sync-toolbar-left">
+                        <label class="api-sync-select-all-label">
+                            <input type="checkbox" id="api-sync-select-all" onchange="toggleSelectAllApiSyncModels(this.checked)">
+                            <span>全选</span>
+                        </label>
+                        <span class="api-sync-selected-count" id="api-sync-selected-count">已选 0 / 0</span>
+                        <div class="api-sync-quick-btns">
+                            <button type="button" class="api-sync-quick-btn" onclick="selectOnlyNewApiSyncModels()">仅勾选新模型</button>
+                            <button type="button" class="api-sync-quick-btn" onclick="selectOnlyDuplicateApiSyncModels()">仅勾选已有模型</button>
+                        </div>
+                    </div>
+                    <div class="api-sync-toolbar-right">
+                        <div class="api-sync-source-config">
+                            <span class="api-sync-source-label">导入来源渠道:</span>
+                            <input type="text" id="api-sync-source-input" class="form-control api-sync-source-input" placeholder="例如: apilio, comfly">
+                        </div>
+                    </div>
+                </div>
+                <div class="api-sync-toolbar-bottom">
+                    <div class="api-sync-filter-tabs">
+                        <button type="button" class="api-sync-filter-tab active" data-api-filter="all" onclick="setApiSyncFilterTab('all')">全部 (<span id="api-sync-count-all">0</span>)</button>
+                        <button type="button" class="api-sync-filter-tab" data-api-filter="image" onclick="setApiSyncFilterTab('image')">🎨 图片 (<span id="api-sync-count-image">0</span>)</button>
+                        <button type="button" class="api-sync-filter-tab" data-api-filter="chat" onclick="setApiSyncFilterTab('chat')">💬 对话 (<span id="api-sync-count-chat">0</span>)</button>
+                        <button type="button" class="api-sync-filter-tab" data-api-filter="new" onclick="setApiSyncFilterTab('new')">✨ 新模型 (<span id="api-sync-count-new">0</span>)</button>
+                        <button type="button" class="api-sync-filter-tab" data-api-filter="duplicate" onclick="setApiSyncFilterTab('duplicate')">⚠️ 已存在 (<span id="api-sync-count-dup">0</span>)</button>
+                    </div>
+                    <div class="api-sync-search-wrap">
+                        <input type="text" id="api-sync-search-input" class="form-control" placeholder="🔍 搜索模型 ID 或名称..." oninput="renderApiModelSyncList()">
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-body api-sync-modal-body">
+                <div id="api-sync-model-list" class="api-sync-model-list"></div>
+            </div>
+
+            <div class="modal-footer api-sync-modal-footer">
+                <div class="api-sync-footer-tip">
+                    <svg class="svg-icon" viewBox="0 0 24 24" style="width:14px;height:14px;flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                    <span>若勾选已有模型，导入时将在原有来源渠道中自动追加新来源</span>
+                </div>
+                <div class="api-sync-footer-actions">
+                    <button type="button" class="btn btn-cancel" onclick="closeApiModelSyncModal()">取消</button>
+                    <button type="button" class="btn btn-primary" id="api-sync-import-btn" onclick="runListEdit(importSelectedApiModels)">导入所选模型 (0)</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="help-modal" class="modal-overlay" role="dialog" aria-modal="true">
+        <div class="modal-card help-modal-card">
+            <div class="modal-header">
+                <h3><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> 使用说明</h3>
+                <button class="modal-close-btn" aria-label="关闭" onclick="closeModal('help-modal')"><svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+            <div class="help-tabs">
+                <button class="help-tab active" data-help-tab="quickstart" onclick="switchHelpTab('quickstart')">快速入门</button>
+                <button class="help-tab" data-help-tab="advanced" onclick="switchHelpTab('advanced')">进阶操作</button>
+            </div>
+            <div class="modal-body help-modal-body">
+                <div class="help-panel active" data-help-panel="quickstart">
+                    <div class="help-intro">
+                        <div>
+                            <div class="help-eyebrow">一分钟上手</div>
+                            <p>先在 <strong>设置</strong> 里填好 API Key，再把图片、提示词和生成结果像积木一样连起来。</p>
+                        </div>
+                        <div class="help-models">
+                            <span>推荐模型</span>
+                            <strong>Banana 2</strong>
+                            <strong>GPT-image-2</strong>
+                            <strong>Banana Pro</strong>
+                        </div>
+                    </div>
+
+                    <div class="help-grid">
+                        <div class="help-card help-card-wide">
+                            <h4 class="help-section-title">基本流程</h4>
+                            <ol class="help-steps">
+                                <li><span>1</span><p><strong>导入图片</strong>：拖进画布，或双击空白处新建模块。</p></li>
+                                <li><span>2</span><p><strong>连到绘图</strong>：从图片右侧端口拉线到绘图节点。</p></li>
+                                <li><span>3</span><p><strong>写提示词</strong>：说明要改什么、保留什么、输出什么风格。</p></li>
+                                <li><span>4</span><p><strong>生成结果</strong>：满意后可复制、下载，或一键导入 PS。</p></li>
+                            </ol>
+                        </div>
+
+                        <div class="help-card">
+                            <h4 class="help-section-title">常用操作</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">双击连线</span><span>快速切断/删除两节点之间的连线。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">双击空白</span><span>打开模块菜单创建节点。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">右键空白</span><span>同样可打开模块菜单。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">等比缩放</span><span>预览与图片节点边角拉伸时自动等比。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">单击预览</span><span>在多图节点内快速看大图（Focus 模式）。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">双击图片主体</span><span>打开全屏大图灯箱预览（Lightbox）。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">双击图片名称</span><span>进入内联编辑，修改图片文件名。</span></div>
+                            </div>
+                        </div>
+
+                        <div class="help-card">
+                            <h4 class="help-section-title">基础快捷键</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">Ctrl</span><span>点击节点多选 / 全选 <code>Ctrl + A</code>。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">Ctrl + 1~9</span><span>提示词中快速引用关联的图 1~9。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">Shift</span><span>拖动节点吸附对齐；连线时批量连接端口。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">Alt</span><span>拖动节点时复制一份。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">Ctrl+Shift</span><span>按住并拖动鼠标以切割/断开连线。</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="help-footer-grid">
+                        <div class="help-tip">
+                            <span class="help-tip-icon">i</span>
+                            <span>画布支持常见格式 png / jpg / webp / gif 等。免费开源使用，觉得好用的话可以打赏作者一杯茶钱。</span>
+                        </div>
+                        <div class="help-card donation-card">
+                            <div class="donation-notice">画布免费。若你是付费购买的，请退款并举报。问题反馈 QQ：<a href="javascript:void(0)" onclick="copyFeedbackQQ()" title="点击复制QQ号">1157759406</a></div>
+                            <img class="donation-qr" src="assets/donation-wechat.png" alt="酌茶入夜微信赞赏码">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="help-panel" data-help-panel="advanced">
+                    <div class="help-grid">
+                        <div class="help-card">
+                            <h4 class="help-section-title">✨ 画面比对与草图编辑</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">双图无级对比</span><span>双击图片进入全屏，点击右下角“对比”选择两张图。拖动画面中央的分界线，即可像拉窗帘一样完美比对两图的细节差异。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">画笔涂抹 (Space)</span><span>在查看大图时，双击 <code>空格键 (Space)</code> 即可调出画笔。您可以直接在图上画草图或涂抹蒙版，涂完后可连线提供给绘图节点做局部修改。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">灯箱极速操作</span><span>看大图时支持快捷键直接操作：<code>Ctrl+C</code> 复制图片，<code>Ctrl+J</code> 下载，<code>Ctrl+Shift+P</code> 送进 Photoshop。</span></div>
+                            </div>
+                        </div>
+
+                        <div class="help-card">
+                            <h4 class="help-section-title">📐 智能排版与节点对齐</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">一键智能整理</span><span>节点太多乱糟糟？框选它们后点击对齐面板的“智能整理”（或快捷键），所有节点将自动按流程理顺，连线清晰且绝不重叠。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">对齐与阵列</span><span>选中多个节点可使用对齐面板进行快捷对齐。如果是多张图片，鼠标悬停在“阵列对齐”上选择列数（如 4 列），一键排成整齐网格。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">打组与联动</span><span>框选节点后在右键菜单中选择“打组”。打组后，里面的所有节点会作为一个整体移动，在智能整理时也绝不会被打散。</span></div>
+                            </div>
+                        </div>
+
+                        <div class="help-card">
+                            <h4 class="help-section-title">🔌 外部工具联动与快速导入</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">Quicker 导入</span><span>可配合 Quicker 动作，在电脑任意地方选中图片文件一键发送导入画布，图片会自动放在屏幕中心并避开已有节点。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">命令行传图</span><span>支持命令行直接传图片路径给 exe 运行导入。也支持双击打开 <code>.kagyv</code> 画布文件时，混合拖入多张本地图片同时导入。</span></div>
+                            </div>
+                        </div>
+
+                        <div class="help-card">
+                            <h4 class="help-section-title">🛡️ 备份恢复与云端同步</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">原图不怕丢</span><span>复制或拖入的本地图片，画布会在后台自动做物理缓存备份。即使你删除了电脑上的原始图片，画布大图与 PS 导入也绝不失效。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">自动保存防崩</span><span>开启自动保存后，即使电脑意外断电，再次打开也能最大程度恢复到最后一次的连线与生成状态。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">标签与云备份</span><span>顶部标签栏可新建、切换画布。WebDAV 可手动备份和恢复配置，Google Drive 可在关闭设置时自动备份。本机按账号记住开关，新账号需单独开启。云备份包含密钥和密码，请勿分享。</span></div>
+                            </div>
+                        </div>
+
+                        <div class="help-card help-card-wide">
+                            <h4 class="help-section-title">✍️ 提示词小技巧与排版</h4>
+                            <div class="help-shortcut-list">
+                                <div class="help-shortcut-item"><span class="help-kbd">提示词里引用图</span><span>在绘图节点里写提示词时，可以直接写 <code>[1]</code> ~ <code>[9]</code> （或按 <code>Ctrl / Alt + 1~9</code>）代表连接到该节点的对应参考图，免去手动贴路径。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">文本一键切分</span><span>有一长串提示词想做对比生图？右键新建一个文本节点，在菜单中选择切分，可以一键按行或符号切成多个小文本方块。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">高级字体排版</span><span>在设置 - 字体设置中，支持配置全局衬线/无衬线字体，并精细调节字重、行高与间距，给您呈现经典高级的版式美感。</span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    
+    <div id="lightbox">
+        <button class="lb-close" onclick="closeLightbox()"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button class="lb-nav lb-prev" onclick="navLightbox(-1)"><svg class="svg-icon" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button>
+        
+        <div class="lb-compare-name-tags" id="lb-compare-name-tags">
+            <div class="lb-compare-tag" id="lb-compare-name-left"></div>
+            <div class="lb-compare-tag" id="lb-compare-name-right"></div>
+        </div>
+        <img class="lb-img lb-img-bottom" id="lb-img-bottom" src="" alt="对比底图" draggable="false">
+        <img class="lb-img" id="lb-img" src="" alt="大图预览" draggable="false">
+        <div class="lb-compare-divider" id="lb-compare-divider"></div>
+        <button class="lb-nav lb-next" onclick="navLightbox(1)"><svg class="svg-icon" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg></button>
+        
+        <div class="lb-footer">
+            <div class="lb-counter" id="lb-counter">1 / 1</div>
+            <div class="lb-meta">
+                <span class="lb-meta-name" id="lb-meta-name">图片</span>
+                <span class="lb-meta-res" id="lb-meta-res">-- × --</span>
+            </div>
+        </div>
+        
+        <div class="lb-actions">
+            <button class="lb-btn" id="lb-edit-btn" type="button" onclick="event.stopPropagation(); openCurrentLightboxSketch()" title="进入草图模式（双击 Space 也可触发）">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg>
+                <span>编辑</span>
+            </button>
+            <button class="lb-btn" type="button" onclick="copyImageToClipboard(getCurrentLightboxUrl())">
+                <svg class="svg-icon" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg> 复制
+            </button>
+            <button class="lb-btn" type="button" onclick="doDownloadTask(getCurrentLightboxUrl(), getCurrentLightboxFilename())">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> 下载
+            </button>
+            <button class="lb-btn" type="button" onclick="importImagesToPhotoshop([{ url: getCurrentLightboxUrl(), filename: getCurrentLightboxFilename() }])">
+                <svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M7 15V9h3a2 2 0 0 1 0 4H7"/><path d="M14 15c1 0 2-.5 2-1.5s-.7-1-1.5-1.2c-.8-.2-1.5-.4-1.5-1.1 0-.8.9-1.2 1.8-1.2.8 0 1.5.3 1.7.7"/></svg> 导入PS
+            </button>
+        </div>
+    </div>
+
+    <div id="canvas-tabs-bar">
+        <div id="canvas-tabs-list"></div>
+        <button id="canvas-tab-new" class="canvas-tab-icon-btn" type="button" title="新建标签">
+            <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button id="canvas-tab-open" class="canvas-tab-icon-btn" type="button" title="导入画布">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5c0-1.1.9-2 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button id="canvas-tab-history" class="canvas-tab-icon-btn" type="button" title="历史记录">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+        </button>
+        <button id="canvas-tabs-toggle" class="canvas-tab-icon-btn" type="button" title="隐藏标签栏">
+            <svg class="svg-icon" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+    </div>
+    <button id="canvas-tabs-show" class="canvas-tab-icon-btn" type="button" title="显示标签栏">
+        <svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="14" x="3" y="5" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>
+    </button>
+
+    <div id="canvas-version-display" class="version-display"></div>
+    <div id="key-indicator"></div>
+    <div id="shortcut-tips-bar" class="shortcut-tips-bar" style="display: none;"></div>
+
+    <div id="status-bar">
+        <span class="status-essential">缩放: <span id="status-zoom" class="status-val">100%</span></span>
+        <span class="status-separator">|</span>
+        <span class="status-essential status-clickable" id="status-selected-wrap" title="右键打开复制/粘贴节点菜单">选中: <span id="status-selected" class="status-val highlight">0</span>/<span id="status-total-nodes" class="status-val">0</span></span>
+        <span id="status-ai-gen-wrap" class="status-essential status-ai-gen-wrap" style="display: none;"><span class="status-separator">|</span> <span class="status-ai-gen-label">生成:</span> <span id="status-ai-gen-badges" class="status-ai-gen-badges"></span></span>
+        <span id="status-thumb-loading-wrap" class="status-essential status-thumb-wrap" style="display: none;">
+            <span class="status-separator">|</span>
+            <span class="status-thumb-label">缩略图:</span>
+            <span id="status-thumb-loading-badge" class="status-thumb-badge stat-pending" title="后台正在生成节点缩略图">
+                <span class="thumb-badge-icon-slot">
+                    <svg class="svg-icon badge-icon spin-subtle" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" stroke-opacity="0.25"/>
+                        <path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                    </svg>
+                </span>
+                <span id="status-thumb-loading" class="thumb-badge-text">0</span>
+            </span>
+        </span>
+        <span class="status-extra status-separator">|</span>
+        <span class="status-extra">FPS: <span id="status-fps" class="status-val">--</span></span>
+        <span class="status-extra">内存: <span id="status-memory" class="status-val">--</span></span>
+        <span class="status-extra">文件: <span id="status-file-size" class="status-val">--</span></span>
+        <span class="status-extra status-separator">|</span>
+        <span class="status-extra status-clickable" id="status-storage-wrap" title="点击查看画布存储占用详情与清理设置">存储: <span id="status-storage-size" class="status-val">--</span></span>
+        <span class="status-extra status-separator">|</span>
+        <span class="status-extra status-clickable" id="status-today-count-wrap" title="点击查看今日与累计生图明细">今日生图: <span id="status-today-count" class="status-val status-num">0张</span></span>
+        <span class="status-extra status-clickable" id="status-today-cost-wrap" title="点击查看今日与累计花费明细">今日花费: <span id="status-today-cost" class="status-val status-num">￥0.00</span></span>
+        <span class="status-extra status-separator">|</span>
+        <span class="status-extra status-clickable" id="status-user-balance-wrap" title="点击刷新余额，双击设置用户ID与系统令牌">余额: <span id="status-user-balance" class="status-val">--</span></span>
+        <button id="status-collapse-toggle" type="button" title="折叠菜单">
+            <svg class="svg-icon" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+    </div>
+
+    
+    <div id="selection-context-menu" role="menu" aria-label="选中节点操作">
+        <div class="menu-item" role="menuitem" data-action="copy-nodes">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            <span id="selection-menu-copy-text">复制选中节点</span>
+        </div>
+        <div class="menu-item" role="menuitem" data-action="paste-nodes">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="18" x="4" y="3" rx="2"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
+            <span id="selection-menu-paste-text">粘贴节点</span>
+        </div>
+    </div>
+
+    
+    <div id="status-gen-stats-popover" class="status-stats-popover" role="dialog" aria-label="生图与花费统计明细" aria-hidden="true"></div>
+
+    <div id="align-panel">
+        <button class="align-btn" data-align="left" title="左对齐"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="4" y1="22" x2="4" y2="2"/><rect x="8" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/></svg></button>
+        <button class="align-btn" data-align="center-x" title="水平居中"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="22" x2="12" y2="2"/><rect x="6" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/></svg></button>
+        <button class="align-btn" data-align="right" title="右对齐"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="20" y1="22" x2="20" y2="2"/><rect x="4" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/></svg></button>
+        <div style="width:1px; height:16px; background:#e2e8f0; margin: 4px;"></div>
+        <button class="align-btn" data-align="top" title="顶对齐"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="2" y1="4" x2="22" y2="4"/><rect x="6" y="8" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/></svg></button>
+        <button class="align-btn" data-align="center-y" title="垂直居中"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="2" y1="12" x2="22" y2="12"/><rect x="6" y="6" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/></svg></button>
+        <button class="align-btn" data-align="bottom" title="底对齐"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="2" y1="20" x2="22" y2="20"/><rect x="6" y="4" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/></svg></button>
+        <div style="width:1px; height:16px; background:#e2e8f0; margin: 4px;"></div>
+        <button class="align-btn" data-align="dist-h" title="等距水平"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="4" y1="22" x2="4" y2="2"/><line x1="20" y1="22" x2="20" y2="2"/><rect x="10" y="6" width="4" height="12" rx="1"/></svg></button>
+        <button class="align-btn" data-align="dist-v" title="等距垂直"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="2" y1="4" x2="22" y2="4"/><line x1="2" y1="20" x2="22" y2="20"/><rect x="6" y="10" width="12" height="4" rx="1"/></svg></button>
+        <div style="width:1px; height:16px; background:#e2e8f0; margin: 4px;"></div>
+        <div class="align-array-wrap">
+            <button class="align-btn" data-align="array" title="阵列对齐（悬停选择列数）"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="5" y="5" width="6" height="6" rx="1"/><rect x="13" y="5" width="6" height="6" rx="1"/><rect x="5" y="13" width="6" height="6" rx="1"/><rect x="13" y="13" width="6" height="6" rx="1"/></svg></button>
+            <div class="align-array-menu">
+                <button type="button" class="align-array-col-btn" data-array-cols="2">2</button>
+                <button type="button" class="align-array-col-btn" data-array-cols="4">4</button>
+                <button type="button" class="align-array-col-btn" data-array-cols="6">6</button>
+                <button type="button" class="align-array-col-btn" data-array-cols="8">8</button>
+            </div>
+        </div>
+        <button class="align-btn" data-align="smart" title="智能整理"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 7h6"/><path d="M14 7h6"/><path d="M10 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z"/><path d="M4 17h10"/><path d="M18 17h2"/><path d="M14 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z"/></svg></button>
+    </div>
+
+    
+    <div id="canvas-tab-history-menu">
+        <div id="canvas-tab-history-list"></div>
+    </div>
+
+    
+    <div id="dock-history-context-menu" class="dock-history-context-menu" role="menu" aria-label="历史记录模式">
+        <div class="menu-item" role="menuitem" data-mode="pinned">
+            <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
+            <span>固定常驻 (开)</span>
+            <span class="menu-check">✓</span>
+        </div>
+        <div class="menu-item" role="menuitem" data-mode="autohide">
+            <svg class="svg-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span>自动隐藏 (边缘唤出)</span>
+            <span class="menu-check">✓</span>
+        </div>
+        <div class="menu-item" role="menuitem" data-mode="closed">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            <span>完全关闭 (关)</span>
+            <span class="menu-check">✓</span>
+        </div>
+    </div>
+
+    
+    <div id="context-menu" role="menu" aria-label="新建节点">
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="ai" data-title="绘图"><svg class="svg-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 绘图</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="parallel" data-title="并行"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 9v6"/><path d="M9 6h6"/></svg> 并行</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="folder" data-title="文件夹"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg> 文件夹</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="chat" data-title="对话"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> 对话</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="compare" data-title="对比"><svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 10 6 12 8 14"/><polyline points="16 10 18 12 16 14"/></svg> 对比</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="crop" data-title="裁剪"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg> 裁剪</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="stitch" data-title="拼回"><svg class="svg-icon" viewBox="0 0 24 24"><rect width="8" height="18" x="3" y="3" rx="1"/><rect width="8" height="18" x="13" y="3" rx="1"/><path d="M11 9h2"/><path d="M11 15h2"/></svg> 拼回</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="imageProcessor" data-title="图片处理"><svg class="svg-icon" viewBox="0 0 24 24"><line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/></svg> 图片处理</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="camera" data-title="机位"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg> 机位</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="sketch" data-title="草图"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg> 草图</div>
+        <div class="menu-divider"></div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="text" data-title="文本" data-content="记录你的灵感..."><svg class="svg-icon" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg> 文本</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="image" data-title="图片"><svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg> 图片</div>
+        <div class="menu-item" role="menuitem" data-action="add-node" data-type="preview" data-title="预览"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> 预览</div>
+    </div>
+
+    
+    <div id="img-context-menu" role="menu" aria-label="图片操作">
+        <div class="menu-item" role="menuitem" data-action="copy-img">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            复制图片
+        </div>
+        <div class="menu-item" role="menuitem" data-action="download-img">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            下载
+        </div>
+        <div class="menu-item" role="menuitem" data-action="decompose-layers">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            拆分图层
+        </div>
+        <div class="menu-item" role="menuitem" data-action="import-ps-img">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M7 15V9h3a2 2 0 0 1 0 4H7"/><path d="M14 15c1 0 2-.5 2-1.5s-.7-1-1.5-1.2c-.8-.2-1.5-.4-1.5-1.1 0-.8.9-1.2 1.8-1.2.8 0 1.5.3 1.7.7"/></svg>
+            导入PS
+        </div>
+        <div class="menu-item" role="menuitem" data-action="import-ps-to-doc">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M7 15V9h3a2 2 0 0 1 0 4H7"/><path d="M14 15c1 0 2-.5 2-1.5s-.7-1-1.5-1.2c-.8-.2-1.5-.4-1.5-1.1 0-.8.9-1.2 1.8-1.2.8 0 1.5.3 1.7.7"/><path d="m19 2 1 2 2 1-2 1-1 2-1-2-2-1 2-1Z"/></svg>
+            智能导入
+        </div>
+        <div class="menu-item" role="menuitem" data-action="regenerate-img">
+            <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            再次生成
+        </div>
+    </div>
+
+    <div id="canvas-container">
+        <div id="canvas-grid-bg"></div>
+        <canvas id="edges-layer"></canvas>
+        <div id="canvas-viewport">
+            <div id="selection-box"></div>
+            <div id="snap-guides"></div>
+        </div>
+    </div>
+    <div id="canvas-pan-shield" aria-hidden="true"></div>
+
+    <script src="js/core/constants.js?v=9.0"></script>
+    <script src="js/core/event-bus.js?v=9.0"></script>
+    <script src="js/core/utils.js?v=9.0"></script>
+    <script src="js/core/morph-engine.js"></script>
+    <script src="js/core/storage.js?v=9.0"></script>
+    <script src="js/core/native-bridge.js?v=9.0"></script>
+    <script src="js/core/config.js?v=9.0"></script>
+    <script src="js/services/configuration-backup.js?v=9.0"></script>
+    <script src="js/features/settings-form.js?v=9.0"></script>
+    <script src="js/features/app-notifications.js?v=9.0"></script>
+    <script src="js/core/directory-settings.js?v=9.0"></script>
+    <script src="js/core/custom-select.js?v=9.0"></script>
+    <script src="js/core/font-settings.js?v=9.0"></script>
+    <script src="js/render/node-registry.js?v=9.0"></script>
+    <script src="js/core/state.js?v=9.0"></script>
+    <script src="js/core/generation-history-store.js?v=9.0"></script>
+    <script src="js/features/history.js?v=9.0"></script>
+    <script src="js/features/prompt.js?v=9.0"></script>
+    <script src="js/features/images.js?v=9.0"></script>
+    <script src="js/features/photoshop-import.js?v=9.0"></script>
+    <script src="js/features/workspace-archive.js?v=9.0"></script>
+    <script src="js/features/kagyv.js?v=9.0"></script>
+    <script src="js/features/workspace-tabs.js?v=9.0"></script>
+    <script src="js/features/crop.js?v=9.0"></script>
+    <script src="js/features/image-processor.js?v=9.0"></script>
+    <script src="js/features/camera-angle.js?v=9.0"></script>
+    <script src="js/features/preview-split.js?v=9.0"></script>
+    <script src="js/features/preview-regenerate.js?v=9.0"></script>
+    <script src="js/features/lightbox.js?v=9.0"></script>
+    <script src="js/features/shortcuts.js?v=9.0"></script>
+    <script src="js/features/shortcut-tips.js?v=9.0"></script>
+    <script src="js/render/workspace-view.js?v=9.0"></script>
+    <script src="js/render/generation-view.js?v=9.0"></script>
+    <script src="js/services/local-agent.js?v=9.0"></script>
+    <script src="js/services/lovart.js?v=9.0"></script>
+    <script src="js/services/generation-runtime.js?v=9.0"></script>
+    <script src="js/services/api-providers.js?v=9.0"></script>
+    <script src="js/services/api-debug.js?v=9.0"></script>
+    <script src="js/services/api-transport.js?v=9.0"></script>
+    <script src="js/services/generation-requests.js?v=9.0"></script>
+    <script src="js/services/generation-results.js?v=9.0"></script>
+    <script src="js/features/generation-preview.js?v=9.0"></script>
+    <script src="js/services/generation-inputs.js?v=9.0"></script>
+    <script src="js/services/generation-scheduler.js?v=9.0"></script>
+    <script src="js/services/api.js?v=9.0"></script>
+    <script src="js/features/models.js?v=9.0"></script>
+    <script src="js/features/settings.js?v=9.0"></script>
+    <script src="js/services/webdav.js?v=9.0"></script>
+    <script src="js/services/gdrive.js?v=9.0"></script>
+    <script src="js/render/node-helpers.js?v=9.0"></script>
+    <script src="js/render/node-autosize.js?v=9.0"></script>
+    <script src="js/render/canvas-edge-layer.js?v=9.0"></script>
+    <script src="js/render/render-edges.js?v=9.0"></script>
+    <script src="js/render/generation-editor.js?v=9.0"></script>
+    <script src="js/render/render-nodes.js?v=9.0"></script>
+    <script src="js/render/node-ai-favorites.js?v=9.0"></script>
+    <script src="js/render/node-plugins.js?v=9.0"></script>
+    <script src="js/features/text-line-split.js?v=9.0"></script>
+    <script src="js/features/canvas-themes.js?v=9.0"></script>
+    <script src="js/features/dock-customizer.js?v=9.0"></script>
+    <script src="js/interaction/dom.js?v=9.0"></script>
+    <script src="js/interaction/canvas-navigator.js?v=9.0"></script>
+    <script src="js/interaction/interaction.js?v=9.0"></script>
+    <script src="js/interaction/touch-interaction.js?v=9.0"></script>
+    <script src="js/features/canvas-status.js?v=9.0"></script>
+    <script src="js/interaction/edge-gestures.js?v=9.0"></script>
+    <script src="js/interaction/events.js?v=9.0"></script>
+    <script src="js/interaction/drag-paste.js?v=9.0"></script>
+    <script src="js/features/external-image-import.js"></script>
+    <script src="js/features/sketch-pad.js?v=9.0"></script>
+    <script src="js/interaction/main.js"></script>
+    <script src="js/core/operation-log.js?v=9.0"></script>
+    <script src="js/features/debug-log-package.js?v=9.0"></script>
+    <script src="js/features/debug-monitor.js?v=9.0"></script>
+    <script src="js/features/mcp-bridge.js?v=9.0"></script>
+    <dialog id="update-summary" aria-labelledby="update-title">
+        <div class="modal-header"><h3 id="update-title"></h3></div>
+        <div class="update-content" id="update-changes"></div>
+        <form method="dialog" class="modal-footer"><button class="btn btn-primary" autofocus>知道了</button></form>
+    </dialog>
+    <script src="js/features/desktop-update.js"></script>
+</body>
+</html>

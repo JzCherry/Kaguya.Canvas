@@ -1,0 +1,333 @@
+
+
+
+
+let shortcutTipsContainer = null;
+let lastTipsHtml = '';
+let shortcutTipsRafId = null;
+
+
+
+
+function getShortcutTipsContainer() {
+    if (!shortcutTipsContainer) {
+        shortcutTipsContainer = document.getElementById('shortcut-tips-bar');
+    }
+    return shortcutTipsContainer;
+}
+
+
+
+
+function isShortcutTipsEnabled() {
+    return window.appSettings?.showShortcutTips !== false;
+}
+
+
+
+
+
+function isKeyCurrentlyPressed(keyName) {
+    if (!keyName) return false;
+    const lower = keyName.toLowerCase().trim();
+    if (lower === 'shift') return !!(state?.keys?.shift || window.pressedKeys?.has('Shift'));
+    if (lower === 'ctrl' || lower === 'control') return !!(state?.keys?.ctrl || window.pressedKeys?.has('Control'));
+    if (lower === 'alt') return !!(state?.keys?.alt || window.pressedKeys?.has('Alt'));
+    if (lower === 'space' || lower === '空格') return !!(window.pressedKeys?.has(' ') || window.pressedKeys?.has('Space'));
+    return false;
+}
+
+
+
+
+
+function renderKbdBadge(keys) {
+    const list = Array.isArray(keys) ? keys : [keys];
+    return list.map((k, index) => {
+        const isPressed = isKeyCurrentlyPressed(k);
+        const activeClass = isPressed ? ' active' : '';
+        const kbd = `<kbd class="tip-kbd${activeClass}">${escapeHtml(k)}</kbd>`;
+        return index > 0 ? `<span class="tip-plus">+</span>${kbd}` : kbd;
+    }).join('');
+}
+
+
+
+
+function detectCurrentInteractionTips() {
+
+    const elSketch = document.getElementById('sketch-pad-overlay');
+    if (elSketch && elSketch.classList.contains('show')) {
+        const isCrop = elSketch.classList.contains('sketch-tool-crop');
+        if (isCrop) {
+            const cropBox = elSketch.querySelector('.sketch-crop-box');
+            const hasActiveBox = cropBox && cropBox.style.display !== 'none';
+            if (hasActiveBox) {
+                return [
+                    { keys: ['Enter / 双击'], label: '确认裁剪' },
+                    { keys: ['四角外侧'], label: '拖动旋转 (Shift 15°)' },
+                    { keys: ['右键'], label: '旋转与镜像菜单' },
+                    { keys: ['Shift'], label: '等比缩放' },
+                    { keys: ['Esc'], label: '取消' }
+                ];
+            }
+            return [
+                { keys: ['拖拽'], label: '直接框选区域' },
+                { keys: ['Shift'], label: '等比框选' },
+                { keys: ['Esc'], label: '退出裁剪' }
+            ];
+        }
+        return [
+            { keys: ['C'], label: '裁剪' },
+            { keys: ['B / P / E'], label: '笔刷/铅笔/橡皮' },
+            { keys: ['Ctrl', 'Z / Y'], label: '撤销/重做' },
+            { keys: ['Space', '拖拽'], label: '平移' },
+            { keys: ['Ctrl', 'S'], label: '保存并关闭' },
+            { keys: ['Esc'], label: '退出' }
+        ];
+    }
+
+
+    const elLightbox = document.getElementById('lightbox');
+    if (elLightbox && elLightbox.classList.contains('show')) {
+        return [
+            { keys: ['←', '→'], label: '切换图片' },
+            { keys: ['Space'], label: '编辑草图' },
+            { keys: ['Esc'], label: '退出大图' }
+        ];
+    }
+
+
+    if (state?.interaction?.mode === 'drawing_edge') {
+        return [
+            { keys: ['拖拽'], label: '至目标端口完成连接' },
+            { keys: ['Esc'], label: '松开或按键取消' }
+        ];
+    }
+
+
+    if (window.hoveredCanvasEdge) {
+        return [
+            { keys: ['双击'], label: '切断连线' },
+            { keys: ['Ctrl', 'Shift', '点击'], label: '快速批量切断' }
+        ];
+    }
+
+
+    if (state?.interaction?.mode === 'selecting') {
+        return [
+            { keys: ['松开'], label: '完成框选' },
+            { keys: ['Shift'], label: '保持并加选' }
+        ];
+    }
+
+
+    if (state?.interaction?.mode === 'dragging_node') {
+        const isCloning = state?.interaction?.shouldCloneOnDrag || state?.keys?.alt;
+        if (isCloning) {
+            return [
+                { keys: ['Alt'], label: '拖动克隆中 (松开放置副本)' }
+            ];
+        }
+        return [
+            { keys: ['Alt'], label: '按住拖动复制副本' },
+            { keys: ['松开'], label: '放置节点' }
+        ];
+    }
+
+
+    const activeEl = document.activeElement;
+    if (activeEl && (
+        activeEl.closest('.node-ai-prompt') ||
+        activeEl.closest('.node-content-text') ||
+        activeEl.isContentEditable ||
+        activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA'
+    )) {
+        const isAiPrompt = activeEl.closest('.node-ai-prompt');
+        if (isAiPrompt) {
+            return [
+                { keys: ['Ctrl', 'Enter'], label: '立即生成' },
+                { keys: ['Ctrl/Alt+1~9'], label: '引用连线图' },
+                { keys: ['Esc'], label: '退出编辑' }
+            ];
+        }
+        return [
+            { keys: ['Ctrl', 'Enter'], label: '确认提交' },
+            { keys: ['Esc'], label: '退出编辑' }
+        ];
+    }
+
+
+    const selectedCount = state?.selectedNodes?.size || 0;
+    if (selectedCount >= 2) {
+        return [
+            { keys: ['Shift'], label: '按住节点拖动批量连线' },
+            { keys: ['Alt'], label: '拖动复制副本' },
+            { keys: ['Ctrl+G'], label: '编组' },
+            { keys: ['Ctrl', '点击'], label: '减选/反选' },
+            { keys: ['Del'], label: '删除' }
+        ];
+    }
+
+
+    if (selectedCount === 1) {
+        const selectedId = Array.from(state.selectedNodes)[0];
+        const node = (state.nodes || []).find(n => n.id === selectedId);
+
+        if (node?.type === 'group') {
+            return [
+                { keys: ['Ctrl', 'Shift', 'G'], label: '解散编组' },
+                { keys: ['双击'], label: '重命名编组' },
+                { keys: ['Del'], label: '删除' }
+            ];
+        }
+
+        if (node?.type === 'camera') {
+            return [
+                { keys: ['拖拽'], label: '3D视口旋转' },
+                { keys: ['Shift'], label: '调倾斜角 / 连线' },
+                { keys: ['Alt'], label: '拖动复制' },
+                { keys: ['Del'], label: '删除' }
+            ];
+        }
+
+        if (node?.type === 'sketch') {
+            return [
+                { keys: ['双击'], label: '进入画板' },
+                { keys: ['Shift'], label: '按住拖动连线' },
+                { keys: ['Alt'], label: '拖动复制' },
+                { keys: ['Del'], label: '删除' }
+            ];
+        }
+
+        if (['image', 'preview', 'compare', 'crop', 'stitch', 'imageProcessor'].includes(node?.type)) {
+            return [
+                { keys: ['Shift'], label: '按住拖动连线' },
+                { keys: ['Alt'], label: '拖动复制' },
+                { keys: ['Ctrl'], label: '加选' },
+                { keys: ['双击'], label: '大图查看' },
+                { keys: ['Del'], label: '删除' }
+            ];
+        }
+
+
+        return [
+            { keys: ['Shift'], label: '按住节点拖动连线' },
+            { keys: ['Alt'], label: '拖动复制' },
+            { keys: ['Ctrl'], label: '加选' },
+            { keys: ['Del'], label: '删除' }
+        ];
+    }
+
+
+    return [
+        { keys: ['空格', '拖拽'], label: '平移画布 (或鼠标中键)' },
+        { keys: ['滚轮'], label: '缩放' },
+        { keys: ['Ctrl', '拖拽'], label: '框选' },
+        { keys: ['右键'], label: '新建节点' }
+    ];
+}
+
+
+
+
+function updateShortcutTips() {
+    if (shortcutTipsRafId) {
+        cancelAnimationFrame(shortcutTipsRafId);
+    }
+    shortcutTipsRafId = requestAnimationFrame(() => {
+        shortcutTipsRafId = null;
+        renderShortcutTips();
+    });
+}
+
+
+
+
+function renderShortcutTips() {
+    const container = getShortcutTipsContainer();
+    if (!container) return;
+
+    if (!isShortcutTipsEnabled()) {
+        if (container.style.display !== 'none') {
+            container.style.display = 'none';
+            container.classList.remove('show');
+            lastTipsHtml = '';
+        }
+        return;
+    }
+
+    const tips = detectCurrentInteractionTips();
+    if (!tips || tips.length === 0) {
+        if (container.style.display !== 'none') {
+            container.style.display = 'none';
+            container.classList.remove('show');
+            lastTipsHtml = '';
+        }
+        return;
+    }
+
+    const itemsHtml = tips.map(tip => {
+        const kbdHtml = renderKbdBadge(tip.keys);
+        return `<span class="tip-item">${kbdHtml}<span class="tip-text">${escapeHtml(tip.label)}</span></span>`;
+    }).join('<span class="tip-sep">·</span>');
+
+    if (itemsHtml !== lastTipsHtml) {
+        container.innerHTML = itemsHtml;
+        lastTipsHtml = itemsHtml;
+    }
+
+    if (container.style.display !== 'flex') {
+        container.style.display = 'flex';
+
+        requestAnimationFrame(() => {
+            container.classList.add('show');
+        });
+    }
+}
+
+
+
+
+function initShortcutTips() {
+
+    window.addEventListener('keydown', () => {
+        if (isShortcutTipsEnabled()) updateShortcutTips();
+    }, { passive: true });
+
+    window.addEventListener('keyup', () => {
+        if (isShortcutTipsEnabled()) updateShortcutTips();
+    }, { passive: true });
+
+
+    document.addEventListener('focusin', () => {
+        if (isShortcutTipsEnabled()) updateShortcutTips();
+    }, { passive: true });
+
+    document.addEventListener('focusout', () => {
+        if (isShortcutTipsEnabled()) updateShortcutTips();
+    }, { passive: true });
+
+
+    if (window.CanvasBus && typeof window.CanvasBus.on === 'function') {
+        window.CanvasBus.on('node:selection-changed', () => {
+            if (isShortcutTipsEnabled()) updateShortcutTips();
+        });
+    } else {
+        const prevOnSelectionChange = window.onNodeSelectionChange;
+        window.onNodeSelectionChange = function () {
+            if (typeof prevOnSelectionChange === 'function') {
+                try { prevOnSelectionChange(); } catch (err) { console.error(err); }
+            }
+            if (isShortcutTipsEnabled()) updateShortcutTips();
+        };
+    }
+
+
+    updateShortcutTips();
+}
+
+
+window.initShortcutTips = initShortcutTips;
+window.updateShortcutTips = updateShortcutTips;

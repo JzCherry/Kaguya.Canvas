@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>加载图标流体过渡全链路优化 - 辉夜姬.Canvas</title>
+    <link rel="stylesheet" href="css/nodes.css">
+    <style>
+        :root {
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --border: #e2e8f0;
+            --text-main: #0f172a;
+            --text-sub: #64748b;
+            --icon-color: #000000;
+            --accent: #2563eb;
+            --accent-soft: rgba(37, 99, 235, 0.08);
+            --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+            --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+            --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: var(--bg);
+            color: var(--text-main);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 20px 80px;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        header {
+            text-align: center;
+            max-width: 760px;
+            margin-bottom: 32px;
+        }
+
+        .badge-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 12px;
+            background: #000000;
+            color: #ffffff;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            margin-bottom: 12px;
+        }
+
+        h1 {
+            font-size: 26px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            margin-bottom: 10px;
+        }
+
+        p.subtitle {
+            font-size: 14px;
+            line-height: 1.6;
+            color: var(--text-sub);
+        }
+
+        .container {
+            max-width: 960px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 28px;
+            box-shadow: 0 4px 24px -6px rgba(0, 0, 0, 0.05), 0 2px 6px -2px rgba(0, 0, 0, 0.02);
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+            border-bottom: 1px solid #f1f5f9;
+            padding-bottom: 16px;
+        }
+
+        .card-title {
+            font-size: 15px;
+            font-weight: 700;
+        }
+
+        .phase-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            background: #f1f5f9;
+            color: #334155;
+            transition: all 0.25s ease;
+        }
+        .phase-pill.active {
+            background: #000000;
+            color: #ffffff;
+        }
+        .phase-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #94a3b8;
+        }
+        .phase-pill.active .phase-dot {
+            background: #22c55e;
+            box-shadow: 0 0 6px #22c55e;
+        }
+
+
+        .stage-grid {
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 24px;
+            align-items: stretch;
+        }
+
+        .stage-box-macro {
+            background: #fafafa;
+            border: 1px dashed #cbd5e1;
+            border-radius: 16px;
+            height: 280px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stage-box-macro::before,
+        .stage-box-macro::after {
+            content: "";
+            position: absolute;
+            background: rgba(0,0,0,0.04);
+            pointer-events: none;
+        }
+        .stage-box-macro::before {
+            width: 100%;
+            height: 1px;
+            top: 50%;
+            left: 0;
+        }
+        .stage-box-macro::after {
+            height: 100%;
+            width: 1px;
+            left: 50%;
+            top: 0;
+        }
+
+        .macro-actor-wrapper {
+            transform: scale(8);
+            transform-origin: center center;
+            width: 24px;
+            height: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+
+        .context-column {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            justify-content: center;
+        }
+
+        .context-item {
+            padding: 16px;
+            border-radius: 14px;
+            background: #fafafa;
+            border: 1px solid #f1f5f9;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .context-info h4 {
+            font-size: 13px;
+            font-weight: 600;
+            margin-bottom: 3px;
+        }
+        .context-info p {
+            font-size: 11px;
+            color: var(--text-sub);
+        }
+
+        .context-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 14px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 999px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+        }
+        .context-pill-text {
+            font-size: 12px;
+            font-weight: 600;
+            color: #0f172a;
+        }
+
+
+
+
+
+        .kaguya-loader-circle-orig {
+            width: 18px;
+            aspect-ratio: 1;
+            border-radius: 50%;
+            border: 2.2px solid var(--icon-color);
+            box-sizing: border-box;
+            will-change: transform, clip-path;
+            animation:
+                orig-l20-1 0.8s infinite linear alternate,
+                orig-l20-2 1.6s infinite linear;
+        }
+        @keyframes orig-l20-1 {
+            0%    {clip-path: polygon(50% 50%, 0     0,    50% 0%,   50%   0%,   50%   0%,   50%   0%,   50%   0%)}
+            12.5% {clip-path: polygon(50% 50%, 0     0,    50% 0%,   100%  0%,   100%  0%,   100%  0%,   100%  0%)}
+            25%   {clip-path: polygon(50% 50%, 0     0,    50% 0%,   100%  0%,   100% 100%,  100% 100%,  100% 100%)}
+            50%   {clip-path: polygon(50% 50%, 0     0,    50% 0%,   100%  0%,   100% 100%,  50%  100%,  0%   100%)}
+            62.5% {clip-path: polygon(50% 50%, 100%  0,    100% 0%,  100%  0%,   100% 100%,  50%  100%,  0%   100%)}
+            75%   {clip-path: polygon(50% 50%, 100% 100%,  100% 100%, 100% 100%, 100% 100%,  50%  100%,  0%   100%)}
+            100%  {clip-path: polygon(50% 50%, 50%  100%,  50% 100%,  50%  100%, 50%  100%,  50%  100%,  0%   100%)}
+        }
+        @keyframes orig-l20-2 {
+            0%    {transform: scaleY(1)  rotate(0deg)}
+            49.99%{transform: scaleY(1)  rotate(135deg)}
+            50%   {transform: scaleY(-1) rotate(0deg)}
+            100%  {transform: scaleY(-1) rotate(-135deg)}
+        }
+
+        .kaguya-loader-blocks-orig {
+            width: 12px;
+            height: 18px;
+            position: relative;
+            flex-shrink: 0;
+        }
+        .kaguya-loader-blocks-orig::before,
+        .kaguya-loader-blocks-orig::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: var(--icon-color);
+            clip-path: polygon(0 0, 12px 0, 12px 12px, 5.5px 12px, 5.5px 6.5px, 0 6.5px);
+            transform-origin: 6px 9px;
+            animation: orig-sp7 2s infinite;
+            will-change: transform;
+        }
+        .kaguya-loader-blocks-orig::after {
+            --s: -1, -1;
+        }
+        @keyframes orig-sp7 {
+            0%,
+            10%  {transform: scale(var(--s, 1)) translate(0, 0)      rotate(0deg)}
+            33%  {transform: scale(var(--s, 1)) translate(0, -6px)   rotate(0deg)}
+            66%  {transform: scale(var(--s, 1)) translate(3px, -6px) rotate(-90deg)}
+            90%,
+            100% {transform: scale(var(--s, 1)) translate(3px, -3px) rotate(-90deg)}
+        }
+
+        .morph-host {
+            width: 24px;
+            height: 24px;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+
+        .controls-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+            margin-top: 20px;
+        }
+
+        button.btn-ctrl {
+            cursor: pointer;
+            padding: 10px 20px;
+            font-size: 13px;
+            font-weight: 600;
+            border-radius: 10px;
+            border: 1px solid transparent;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.15s ease;
+            user-select: none;
+        }
+
+        .btn-black {
+            background: #000000;
+            color: #ffffff;
+        }
+        .btn-black:hover {
+            background: #1e293b;
+            transform: translateY(-1px);
+        }
+        .btn-black:active {
+            transform: translateY(0);
+        }
+
+        .btn-outline {
+            background: #ffffff;
+            border-color: #cbd5e1;
+            color: #334155;
+        }
+        .btn-outline:hover {
+            background: #f8fafc;
+            border-color: #94a3b8;
+        }
+        .btn-outline.active {
+            background: #0f172a;
+            color: #ffffff;
+            border-color: #0f172a;
+        }
+
+        .scrubber-box {
+            flex: 1;
+            min-width: 240px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 8px 16px;
+            background: #fafafa;
+            border: 1px solid #f1f5f9;
+            border-radius: 12px;
+        }
+        .scrubber-label-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-sub);
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 5px;
+            border-radius: 3px;
+            background: #e2e8f0;
+            outline: none;
+            cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #000000;
+            cursor: ew-resize;
+        }
+
+
+        .fix-notice {
+            margin-top: 16px;
+            padding: 14px 16px;
+            background: #f1f5f9;
+            border-radius: 12px;
+            border-left: 3px solid #000;
+            font-size: 12px;
+            line-height: 1.5;
+            color: #334155;
+        }
+        .fix-notice b {
+            color: #0f172a;
+        }
+
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="badge-tag">方案 B 专属深度打磨 · 零闪烁相位对齐</div>
+        <h1>方案 B（旋转离心甩方）无缝接轨优化</h1>
+        <p class="subtitle">
+            针对此前<b>“快速合上又闪烁分开”</b>的缺陷，重构了交接时刻的几何相位。<br>
+            让甩方结束时的姿态，与生成中循环的起始姿态<b>达到 100% 像素级位置/咬合对齐</b>，彻底杜绝合缝二次弹开！
+        </p>
+    </header>
+
+    <div class="container">
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">方案 B 无缝接轨观察舱 (8x 特写 & 1:1 实景)</span>
+                <div class="phase-pill" id="phase-pill">
+                    <span class="phase-dot"></span>
+                    <span id="phase-text">阶段：原版提交中 (Submitting)</span>
+                </div>
+            </div>
+
+            <div class="stage-grid">
+                
+                <div class="stage-box-macro">
+                    <div class="macro-actor-wrapper">
+                        <div class="morph-host" id="macro-host"></div>
+                    </div>
+                    <div style="position: absolute; bottom: 12px; font-size: 11px; font-family: monospace; color: #64748b;" id="macro-telemetry">
+                        状态：画布原版提交中 (扇形开合 + 翻转)
+                    </div>
+                </div>
+
+                
+                <div class="context-column">
+                    <div class="context-item" style="border-left: 3px solid #000000;">
+                        <div class="context-info">
+                            <h4>方案 B 演变节点 (1:1 实景)</h4>
+                            <p id="ctx-pill-sub">旋转离心变方 ➔ 零跳动自然穿梭</p>
+                        </div>
+                        <div class="context-pill">
+                            <div class="morph-host" id="ctx-host-1x"></div>
+                            <span class="context-pill-text" id="ctx-pill-text">提交中...</span>
+                        </div>
+                    </div>
+
+                    <div class="context-item">
+                        <div class="context-info">
+                            <h4>画布原版：提交中</h4>
+                            <p>扇形雷达开合 + 翻转旋转</p>
+                        </div>
+                        <div class="context-pill">
+                            <div class="kaguya-loader-circle-orig"></div>
+                            <span class="context-pill-text" style="color: #64748b;">提交中</span>
+                        </div>
+                    </div>
+
+                    <div class="context-item">
+                        <div class="context-info">
+                            <h4>画布原版：生成中</h4>
+                            <p>交替折叠穿梭方块 (sp7 规范)</p>
+                        </div>
+                        <div class="context-pill">
+                            <div class="kaguya-loader-blocks-orig"></div>
+                            <span class="context-pill-text" style="color: #64748b;">生成中</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="controls-row">
+                <button class="btn-ctrl btn-black" id="btn-trigger">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                    </svg>
+                    开始方案 B 过渡
+                </button>
+
+                <button class="btn-ctrl btn-outline" id="btn-reset">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                        <path d="M3 3v5h5"></path>
+                    </svg>
+                    重置为提交中
+                </button>
+
+                <div style="display: flex; gap: 6px;">
+                    <button class="btn-ctrl btn-outline active" id="spd-1">1.0x 正常</button>
+                    <button class="btn-ctrl btn-outline" id="spd-03">0.3x 慢速</button>
+                    <button class="btn-ctrl btn-outline" id="spd-01">0.1x 逐帧</button>
+                </div>
+
+                <div class="scrubber-box">
+                    <div class="scrubber-label-row">
+                        <span>逐帧拉动审视交接点 (90%~100%)</span>
+                        <span id="scrubber-text">0%</span>
+                    </div>
+                    <input type="range" id="scrubber" min="0" max="100" value="0" step="0.5">
+                </div>
+            </div>
+
+            <div class="fix-notice">
+                <b>优化点排查解析：</b> 此前你在过渡末尾看到的“快速合上又闪烁开”，是因为过渡脚本在最后一刻（p=0.99）强行预先把两块方块拉开了 2px，而紧接着切入的生成中 CSS 动画（<code>orig-sp7</code>）其 0% 起始帧是<b>绝对闭合态（translate: 0 0）</b>，导致方块被瞬间拉回闭合又重新滑开！<br>
+                <b>本次根治方案：</b> 消除过渡末尾多余的预拉开，甩方旋转结束（180°）时<b>刚好完美咬合闭合（零位移）</b>，与生成中 CSS 动画的第 0 帧以 0 误差咬合，随后方块顺理成章、平滑向上下滑开，彻底根除闪烁！
+            </div>
+        </div>
+
+        
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">全链路声明式 GPU Keyframes 演练舱（重点验证：生成中 ➔ 下载中 过渡动效）</span>
+                <div class="phase-pill" id="live-phase-pill">
+                    <span class="phase-dot"></span>
+                    <span id="live-phase-text">当前阶段：生成中 (Generating)</span>
+                </div>
+            </div>
+
+            <div class="stage-grid">
+                
+                <div class="stage-box-macro">
+                    <div class="macro-actor-wrapper" id="live-macro-host">
+                        
+                    </div>
+                    <div style="position: absolute; bottom: 12px; font-size: 11px; font-family: monospace; color: #64748b;" id="live-macro-telemetry">
+                        硬件加速：GPU Compositor 独立合成层驱动 (transform, opacity, filter)
+                    </div>
+                </div>
+
+                
+                <div class="context-column">
+                    <div class="context-item" style="border-left: 3px solid #2563eb;">
+                        <div class="context-info">
+                            <h4>标准预览节点 (1:1 实景)</h4>
+                            <p id="live-ctx-desc">折叠穿梭方块 ➔ 水平展平解构 ➔ 胶囊回弹展开</p>
+                        </div>
+                        <div class="context-pill" style="min-width: 150px; min-height: 40px; justify-content: center;">
+                            <div id="live-ctx-host-std" style="width: 100%; display: flex; justify-content: center;"></div>
+                        </div>
+                    </div>
+
+                    <div class="context-item">
+                        <div class="context-info">
+                            <h4>单图悬停微型 Mini 尺寸 (1:1 实景)</h4>
+                            <p>微型规格等比例平滑自适应过渡</p>
+                        </div>
+                        <div class="context-pill" style="min-width: 150px; min-height: 40px; justify-content: center;">
+                            <div id="live-ctx-host-mini" style="width: 100%; display: flex; justify-content: center;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="controls-row">
+                <button class="btn-ctrl btn-black" id="btn-live-flow">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                    </svg>
+                    一键全链路自动演练 (提交 ➔ 生成 ➔ 下载)
+                </button>
+                <button class="btn-ctrl btn-outline" id="btn-set-submitting">1. 提交中</button>
+                <button class="btn-ctrl btn-outline active" id="btn-set-generating">2. 生成中 (甩方咬合)</button>
+                <button class="btn-ctrl btn-outline" id="btn-set-dl-prog">3. 下载中 (百分比展开)</button>
+                <button class="btn-ctrl btn-outline" id="btn-set-dl-indet">4. 下载中 (流式穿梭展开)</button>
+            </div>
+
+            <div class="fix-notice">
+                <b>【生成中 ➔ 下载中】过渡动效核心原理（Emil Kowalski / Apple Fluid 准则）：</b><br>
+                1. <b>几何拓扑空间对齐（Spatial Consistency）</b>：生成中双方块（12×18px）在完成退场瞬间，向水平方向展宽、纵向扁平压缩（<code>scale(1.4, 0.55)</code>），视觉尺寸融化为约 16.8×9.9px，配合 1.2px 亚像素微模糊优雅淡出；<br>
+                2. <b>同核无缝接管展开（Fluid Expansion）</b>：横向胶囊条（60×8px）在 0% 帧紧缩在同一核心位置（<code>scale(0.28, 1.5)</code>），起始视觉尺度严密吻合为 16.8×12px，与退场方块无缝重叠；在 420ms 内舒缓向外延展，并在 70% 处带有 <code>scale(1.02, 0.98)</code> 的微回弹自然停靠；<br>
+                3. <b>声明式 Keyframes 强制必触发</b>：采用纯 CSS GPU 独立合成层驱动，绝不依赖脆弱的 DOM 重绘，杜绝任何闪动与漏触发。
+            </div>
+        </div>
+    </div>
+
+    
+    <script>
+
+
+
+
+
+
+
+
+
+
+        const STATE = {
+            phase: 'submitting',
+            timeScale: 1.0,
+            elapsed: 0,
+            duration: 280,
+            lastTime: performance.now(),
+            animId: null
+        };
+
+        const macroHost = document.getElementById('macro-host');
+        const ctxHost1x = document.getElementById('ctx-host-1x');
+        const phasePill = document.getElementById('phase-pill');
+        const phaseText = document.getElementById('phase-text');
+        const pillText = document.getElementById('ctx-pill-text');
+        const telemetry = document.getElementById('macro-telemetry');
+        const scrubber = document.getElementById('scrubber');
+        const scrubberText = document.getElementById('scrubber-text');
+
+        function lerp(a, b, t) {
+            return a + (b - a) * t;
+        }
+
+        function easeInOutCubic(x) {
+            return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+        }
+
+        function easeOutCubic(x) {
+            return 1 - Math.pow(1 - x, 3);
+        }
+
+        function renderFrame(p) {
+            if (p <= 0) {
+                macroHost.innerHTML = `<div class="kaguya-loader-circle-orig"></div>`;
+                ctxHost1x.innerHTML = `<div class="kaguya-loader-circle-orig"></div>`;
+                phaseText.textContent = '阶段：画布原版提交中 (Submitting)';
+                phasePill.classList.remove('active');
+                pillText.textContent = '提交中...';
+                telemetry.textContent = '状态：画布原版提交中 (扇形开合 + 翻转)';
+                return;
+            }
+            if (p >= 1) {
+
+                macroHost.innerHTML = `<div class="kaguya-loader-blocks-orig"></div>`;
+                ctxHost1x.innerHTML = `<div class="kaguya-loader-blocks-orig"></div>`;
+                phaseText.textContent = '阶段：画布原版生成中 (Generating)';
+                phasePill.classList.add('active');
+                pillText.textContent = '生成中...';
+                telemetry.textContent = '状态：画布原版生成中 (交替折叠穿梭循环中)';
+                return;
+            }
+
+            phasePill.classList.add('active');
+            pillText.textContent = '准备中...';
+
+
+            const rot = lerp(0, 180, easeInOutCubic(p));
+
+
+
+            const innerHole = p < 0.4 ? lerp(6.0, 0, p / 0.4) : 0;
+
+
+            const halfW = lerp(9.0, 6.0, easeInOutCubic(p));
+
+            const halfH = 9.0;
+
+
+            const rx = lerp(9.0, 1.5, easeInOutCubic(p));
+
+
+            const html = `
+                <svg width="24" height="24" viewBox="0 0 24 24" style="transform: rotate(${rot}deg);">
+
+                    <rect x="${12 - halfW}" y="${12 - halfH}" width="${halfW * 2}" height="${halfH * 2}"
+                        rx="${rx}" fill="#000" />
+
+
+                    ${innerHole > 0.2 ? `
+                        <circle cx="12" cy="12" r="${innerHole}" fill="#ffffff" />
+                    ` : ''}
+                </svg>
+            `;
+            macroHost.innerHTML = html;
+            ctxHost1x.innerHTML = html;
+
+            telemetry.textContent = `方案B [甩方推进中]：旋转 ${Math.round(rot)}° | 外轮廓收直变方 (${Math.round(p * 100)}%)`;
+        }
+
+        renderFrame(0);
+
+        function tick(now) {
+            const dt = (now - STATE.lastTime) * STATE.timeScale;
+            STATE.lastTime = now;
+
+            if (STATE.phase === 'morphing') {
+                STATE.elapsed += dt;
+                const p = Math.min(1, STATE.elapsed / STATE.duration);
+                renderFrame(p);
+                scrubber.value = p * 100;
+                scrubberText.textContent = `${Math.round(p * 100)}%`;
+
+                if (p >= 1) {
+                    STATE.phase = 'generating';
+                    renderFrame(1);
+                }
+            }
+
+            STATE.animId = requestAnimationFrame(tick);
+        }
+
+        STATE.animId = requestAnimationFrame(tick);
+
+
+        document.getElementById('btn-trigger').addEventListener('click', () => {
+            STATE.phase = 'morphing';
+            STATE.elapsed = 0;
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            STATE.phase = 'submitting';
+            STATE.elapsed = 0;
+            renderFrame(0);
+            scrubber.value = 0;
+            scrubberText.textContent = '0%';
+        });
+
+        const speeds = [
+            { id: 'spd-1', s: 1.0 },
+            { id: 'spd-03', s: 0.3 },
+            { id: 'spd-01', s: 0.1 }
+        ];
+        speeds.forEach(item => {
+            document.getElementById(item.id).addEventListener('click', (e) => {
+                STATE.timeScale = item.s;
+                speeds.forEach(x => document.getElementById(x.id).classList.remove('active'));
+                e.currentTarget.classList.add('active');
+            });
+        });
+
+        scrubber.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            STATE.phase = 'manual';
+            renderFrame(val / 100);
+            scrubberText.textContent = `${Math.round(val)}%`;
+        });
+
+
+
+
+        const liveMacroHost = document.getElementById('live-macro-host');
+        const liveCtxStd = document.getElementById('live-ctx-host-std');
+        const liveCtxMini = document.getElementById('live-ctx-host-mini');
+        const livePhasePill = document.getElementById('live-phase-pill');
+        const livePhaseText = document.getElementById('live-phase-text');
+        const liveMacroTelemetry = document.getElementById('live-macro-telemetry');
+        const liveCtxDesc = document.getElementById('live-ctx-desc');
+
+        function createPreviewLoaderDOM(isMini = false, phase = 'generating', progress = '58%') {
+            const miniClass = isMini ? ' kaguya-preview-loader-mini' : '';
+            return `
+                <div class="kaguya-preview-loader${miniClass}" data-phase="${phase}">
+                    <div class="kaguya-loader-stage stage-waiting-submitting">
+                        <div class="kaguya-loader-circle"></div>
+                    </div>
+                    <div class="kaguya-loader-stage stage-generating">
+                        <div class="kaguya-loader-blocks-wrapper">
+                            <div class="kaguya-loader-blocks"></div>
+                        </div>
+                    </div>
+                    <div class="kaguya-loader-stage stage-downloading-indeterminate">
+                        <div class="kaguya-loader-bar-indeterminate"></div>
+                    </div>
+                    <div class="kaguya-loader-stage stage-downloading-progress" style="--progress: ${progress};">
+                        <div class="kaguya-loader-bar-progress"></div>
+                    </div>
+                </div>
+            `;
+        }
+
+
+        liveMacroHost.innerHTML = createPreviewLoaderDOM(false, 'generating');
+        liveCtxStd.innerHTML = createPreviewLoaderDOM(false, 'generating');
+        liveCtxMini.innerHTML = createPreviewLoaderDOM(true, 'generating');
+
+        function setLivePhase(phase, label, desc, tele) {
+            const loaders = [
+                liveMacroHost.querySelector('.kaguya-preview-loader'),
+                liveCtxStd.querySelector('.kaguya-preview-loader'),
+                liveCtxMini.querySelector('.kaguya-preview-loader')
+            ];
+            loaders.forEach(ldr => {
+                if (ldr) ldr.dataset.phase = phase;
+            });
+
+            livePhaseText.textContent = `当前阶段：${label}`;
+            liveCtxDesc.textContent = desc;
+            liveMacroTelemetry.textContent = tele;
+            livePhasePill.classList.add('active');
+
+            const btnMap = {
+                'submitting': 'btn-set-submitting',
+                'generating': 'btn-set-generating',
+                'downloading-progress': 'btn-set-dl-prog',
+                'downloading-indeterminate': 'btn-set-dl-indet'
+            };
+            ['btn-set-submitting', 'btn-set-generating', 'btn-set-dl-prog', 'btn-set-dl-indet'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.toggle('active', id === btnMap[phase]);
+            });
+        }
+
+        document.getElementById('btn-set-submitting').addEventListener('click', () => {
+            setLivePhase('submitting', '提交中 (Submitting)', '扇形雷达开合 + 翻转旋转中', '状态：等待与提交中 (圆环雷达切片开合)');
+        });
+
+        document.getElementById('btn-set-generating').addEventListener('click', () => {
+            setLivePhase('generating', '生成中 (Generating)', '离心甩方 ➔ 零闪烁咬合滑开', '状态：生成中 (声明式 Keyframes 离心甩方与折叠穿梭)');
+        });
+
+        document.getElementById('btn-set-dl-prog').addEventListener('click', () => {
+            setLivePhase('downloading-progress', '下载中 (百分比进度)', '双方块水平展平融化 ➔ 胶囊微回弹展开 (58%)', '状态：下载中 [百分比] (拓扑解构 320ms ➔ 胶囊流体展开 420ms)');
+        });
+
+        document.getElementById('btn-set-dl-indet').addEventListener('click', () => {
+            setLivePhase('downloading-indeterminate', '下载中 (流式穿梭进度)', '双方块水平展平融化 ➔ 胶囊微回弹展开 (往返穿梭)', '状态：下载中 [流式穿梭] (拓扑解构 320ms ➔ 胶囊流体展开 420ms)');
+        });
+
+        let flowTimer = null;
+        document.getElementById('btn-live-flow').addEventListener('click', () => {
+            if (flowTimer) clearTimeout(flowTimer);
+            setLivePhase('submitting', '提交中 (Submitting)', '扇形雷达开合 + 翻转旋转中', '流程 1/3：任务提交至远端服务器...');
+
+            flowTimer = setTimeout(() => {
+                setLivePhase('generating', '生成中 (Generating)', '离心甩方 ➔ 零闪烁咬合滑开', '流程 2/3：任务分发，触发 500ms 甩方咬合过渡进入生成中...');
+
+                flowTimer = setTimeout(() => {
+                    setLivePhase('downloading-progress', '下载中 (百分比进度)', '双方块水平展平融化 ➔ 胶囊微回弹展开 (58%)', '流程 3/3：生图完成，触发 420ms 胶囊流体展开过渡进入下载中！');
+                }, 1600);
+            }, 1200);
+        });
+    </script>
+</body>
+</html>
