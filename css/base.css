@@ -46,7 +46,7 @@
             --shadow-focus: 0 0 0 3px rgba(37, 99, 235, 0.16);
             --shadow-pill: 0 1px 2px rgba(15, 23, 42, 0.06);
             --control-height: 36px;
-            /* 动效工程设计令牌 (Emil Kowalski / Apple Design) */
+
             --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
             --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
             --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -69,11 +69,11 @@
 
         * { box-sizing: border-box; }
 
-        /* === Apple 连续曲率圆角体系 (Continuous Corner / Superellipse 1.5) ===
-           使用原生 CSS corner-shape: superellipse(1.5)（指数 p = 2^1.5 ≈ 2.83，贴近 Apple 真实连续曲率）：
-           - 相较 squircle (p=4, 1.84x)，superellipse(1.5) 保留 C2 连续曲率丝滑过渡，
-             同时将 45° 切深等效补偿收束至 1.35x，大幅缩短低斜率像素台阶翼区并消除 45° 拐角发涩紧绷；
-           - 同心嵌套内圆角遵循等距几何公式 R_in = R_out - 1.35 * padding，保证多层圆角严格等距。 */
+
+
+
+
+
         @supports (corner-shape: superellipse(1.5)) {
             :root {
                 --corner-shape: superellipse(1.5);
@@ -96,9 +96,9 @@
                 corner-shape: superellipse(1.5);
             }
 
-            /* 极少数功能性物理正圆保持标准圆弧：
-               - 涂鸦画笔与硬度实时光标圈需与 Canvas 真实圆形笔触 1:1 贴合
-               - 纯 CSS 边框旋转加载圈需保持正圆，避免旋转时出现四角偏心晃动 */
+
+
+
             .sketch-brush-cursor,
             .sketch-brush-cursor::before,
             .sketch-brush-cursor::after,
@@ -122,7 +122,7 @@
             user-select: none;
         }
 
-        /* 统一使用全局字体，清除所有衬线/无衬线及等宽字体的差异，确保画布及所有可见 UI 高级且一致 */
+
         *, *::before, *::after,
         body, html, input, select, textarea, button, .btn, .gd-btn, .settings-tab, .modal-header h3,
         .node, .node *, 
@@ -139,7 +139,7 @@
             font-family: var(--font-global) !important;
         }
 
-        /* 标题：使用 Semibold 字重，极富高级感 */
+
         h1, h2, h3, h4, h5, h6,
         .modal-header h3,
         .progress-title,
@@ -148,7 +148,7 @@
             font-weight: var(--font-weight-semibold);
         }
 
-        /* 交互按钮、页签等：使用 Medium 字重，提升交互视觉品质 */
+
         button,
         .btn,
         .gd-btn,
@@ -157,7 +157,7 @@
             font-weight: var(--font-weight-medium);
         }
 
-        /* === 全局 SVG 图标基础样式 (Morphicons 24x24 体系) === */
+
         .svg-icon {
             width: 1.1em; height: 1.1em;
             stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
@@ -200,10 +200,16 @@
             will-change: transform;
             contain: strict;
         }
+        #canvas-grid-bg > svg { display: none; }
+        #canvas-grid-bg.is-adaptive {
+            inset: 0 -180px -180px 0;
+            background-image: none;
+        }
+        #canvas-grid-bg.is-adaptive > svg { display: block; width: 100%; height: 100%; }
         #edges-layer { position: absolute; left: -360px; top: -360px; pointer-events: none; z-index: 1; transform-origin: 0 0; will-change: transform; }
         #canvas-viewport { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform-origin: 0 0; transform-style: flat; z-index: 2; will-change: auto; }
 
-        /* 缩放/平移/拖拽/离屏/低缩放期间冻结视口节点过渡与高频旋转动效，消除样式重算与 GPU 图层打断 */
+
         #canvas-viewport.is-zooming .node {
             transition: none !important;
         }
@@ -230,7 +236,7 @@
         .snap-guide.vertical { width: 0; border-left-width: 1px; }
         .snap-guide.horizontal { height: 0; border-top-width: 1px; }
 
-        /* Toast 提示：进出场只动 GPU 属性（transform/opacity），并用 transition 保证快速连发时可被中断重定向 */
+
         #toast { position: fixed; top: 30px; left: 50%; transform: translateX(-50%) translateY(calc(-100% - 46px)); background: rgba(16, 32, 51, 0.92); backdrop-filter: none; color: white; padding: 10px 20px; border-radius: 999px; font-size: 13px; font-weight: 550; z-index: 50000; opacity: 0; visibility: hidden; transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) ease, box-shadow var(--duration-normal) var(--ease-out); box-shadow: none; pointer-events: none; }
         #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; backdrop-filter: blur(12px); box-shadow: 0 16px 34px rgba(15,23,42,0.18); }
 
@@ -262,7 +268,7 @@
         .progress-card .progress-cancel-btn:hover,
         .progress-card .progress-skip-btn:hover { background: var(--surface-muted); border-color: var(--line-strong); }
 
-        /* ================== 全屏大图预览 (Lightbox) ================== */
+
         #lightbox {
             position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
             background: rgba(11, 15, 25, 0.98);
@@ -324,7 +330,7 @@
         .lb-btn:hover { background: rgba(51, 65, 85, 0.95); border-color: rgba(255,255,255,0.45); }
         .lb-btn:active { transform: scale(var(--press-scale)); }
 
-        /* 节点外全局浮层交互统一 */
+
         #import-progress-banner,
         .progress-card {
             border-color: var(--line);
@@ -389,7 +395,7 @@
             box-shadow: var(--shadow-focus);
         }
 
-        /* 灯箱双图对比模式（仅在双击对比节点且激活 lb-compare-active 时按需生效） */
+
         .lb-compare-name-tags {
             display: none;
             pointer-events: none;
@@ -530,7 +536,7 @@
             user-select: none;
         }
 
-        /* ================== 全局滚动条美化 ================== */
+
         ::-webkit-scrollbar {
             width: 8px;
             height: 8px;
@@ -548,9 +554,9 @@
             background-color: var(--scrollbar-thumb-hover);
         }
 
-        /* Morphicons Snappy 弹簧物理形变动画样式
-           起始 scale 保持在 0.92（而非近乎消失的 0.68）：真实世界里物体不会从无到有，
-           过小的起始值会让图标切换显得廉价跳脱 */
+
+
+
         .morph-icon-snappy,
         .svg-icon.morph-animating {
             animation: snappyMorphIn 0.28s var(--ease-out) forwards;
@@ -561,8 +567,8 @@
             100% { transform: scale(1) rotate(0deg); opacity: 1; }
         }
 
-        /* 交互微触感：按钮悬停与按压弹簧物理反馈
-           hover 形变仅在真实指针设备上启用，触屏点按不应留下粘滞的放大态 */
+
+
         @media (hover: hover) and (pointer: fine) {
             button:hover .svg-icon,
             .btn:hover .svg-icon,
@@ -580,11 +586,11 @@
             transform: scale(0.92);
         }
 
-        /* 动效工程无障碍降级保障
-           reduced-motion 的语义是「更少、更温和的动效」，不是「全部归零」。
-           这里关掉位移/缩放类的 keyframe 与 transform 过渡，
-           保留 opacity / 颜色 / 阴影等有助于理解状态变化的过渡（统一压到 120ms），
-           并保留加载转圈这类承载「正在处理」语义的动画。 */
+
+
+
+
+
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
                 animation-duration: 0.01ms !important;
@@ -594,11 +600,11 @@
                 transition-duration: 120ms !important;
                 transition-timing-function: ease !important;
             }
-            /* 加载指示必须继续转动，否则用户无法判断系统是否还在工作 */
+
             .spin, .spin-subtle {
                 animation: spin 1s linear infinite !important;
             }
-            /* 图标形变直接切换终态，不做弹跳 */
+
             .svg-icon.morph-animating,
             .morph-icon-snappy {
                 animation: none !important;
@@ -617,10 +623,10 @@
             }
         }
 
-        /* ==========================================================================
-           后台与休眠能效守护 (Background Power-Saving Guard)
-           当页面处于后台/遮挡/最小化时，全局冻结所有无限 CSS 关键帧动画，将 GPU 消耗降至 0%
-           ========================================================================== */
+
+
+
+
         html.is-canvas-background *,
         body.is-canvas-background * {
             animation-play-state: paused !important;

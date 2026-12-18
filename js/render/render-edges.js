@@ -1,4 +1,4 @@
-// === 连线渲染逻辑 ===
+
 function getPortCoords(nodeId, type) {
     const node = state.nodes.find(n => n.id === nodeId);
     if (!node) return {x: 0, y: 0};
@@ -97,7 +97,7 @@ function drawCircuitSvgPath(x1, y1, x2, y2, port1 = 'output', port2 = 'input', c
         const pAfter = points[i + 2];
 
         if (pAfter) {
-            // 给拐角加上 Q 贝塞尔圆角
+
             const dx1 = pNext.x - pCurrent.x;
             const dy1 = pNext.y - pCurrent.y;
             const len1 = Math.hypot(dx1, dy1);
@@ -145,7 +145,7 @@ function shouldRenderEdgeInViewport(start, end, rect) {
     );
 }
 
-// 边渲染节流：拖拽/resize 期间使用 RAF 合并
+
 let _edgesRAF = null;
 let _edgesPendingTempEnd = undefined;
 const _edgeNodesByIdMap = new Map();

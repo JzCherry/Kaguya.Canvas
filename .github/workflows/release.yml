@@ -2,78 +2,59 @@ name: Auto Build & Release
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      force_republish:
-        description: 'Force rebuild and republish if current version release already exists'
-        required: false
-        type: boolean
-        default: false
-      release_notes:
-        description: 'Optional custom changelog text (defaults to latest commit body)'
-        required: false
-        type: string
-        default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  KAGUYA_UPDATE_PUBLIC_KEY: ${{ vars.KAGUYA_UPDATE_PUBLIC_KEY }}
+
 jobs:
-  build-and-release:
+  build:
+    if: github.repository == 'JzCherry/Kaguya.Canvas' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      key_hash: ${{ steps.meta.outputs.key_hash }}
+      notes_hash: ${{ steps.meta.outputs.notes_hash }}
     defaults:
       run:
         shell: pwsh
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Check version & release status
+      - name: Check version
         id: meta
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FORCE_REPUBLISH: ${{ inputs.force_republish == true }}
         run: |
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $html = Get-Content -LiteralPath 'index.html' -Raw -Encoding UTF8
-          if ($html -notmatch '<title>[^<]*?v(\d+(?:\.\d+)*)</title>') {
-            throw 'Unable to parse version from index.html <title>.'
-          }
+          if ($html -cnotmatch '<title>[^<]*?[vV](\d+\.\d+)</title>') { throw 'Invalid version.' }
           $ver = $Matches[1]
-          $tag = "v$ver"
-          Write-Output "version=$ver" >> $env:GITHUB_OUTPUT
-          Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
-
-          $ErrorActionPreference = 'Continue'
-          $null = gh release view $tag 2>&1
-          $exists = if ($LASTEXITCODE -eq 0) { 'true' } else { 'false' }
-          $global:LASTEXITCODE = 0
-          $ErrorActionPreference = 'Stop'
-          Write-Output "release_exists=$exists" >> $env:GITHUB_OUTPUT
-
-          if ($exists -eq 'true' -and $env:FORCE_REPUBLISH -ne 'true') {
-            Write-Host "Release $tag already exists and force_republish is false. Skipping build."
-            Write-Output "should_release=false" >> $env:GITHUB_OUTPUT
-          } else {
-            Write-Host "Release $tag will be built and published."
-            Write-Output "should_release=true" >> $env:GITHUB_OUTPUT
+          $tags = @(git tag --list 'v*')
+          if ($LASTEXITCODE) { throw 'Cannot check release tags.' }
+          if ($tags -contains "v$ver") { exit 0 }
+          foreach ($tag in $tags) {
+            if ($tag -match '^v(\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$ver) { throw 'Version must increase.' }
           }
-          exit 0
+          $keyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Convert]::FromBase64String($env:KAGUYA_UPDATE_PUBLIC_KEY)))
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "key_hash=$keyHash" >> $env:GITHUB_OUTPUT
+          "notes_hash=$((Get-FileHash tools/update/history.json -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          "should_release=true" >> $env:GITHUB_OUTPUT
 
-      - name: Setup .NET 8 SDK
+      - name: Setup .NET 10 SDK
         if: steps.meta.outputs.should_release == 'true'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Build Lite & Full Windows executables
         if: steps.meta.outputs.should_release == 'true'
@@ -92,7 +73,7 @@ jobs:
 
           if (Test-Path -LiteralPath 'dist-exe') { Remove-Item -LiteralPath 'dist-exe' -Recurse -Force }
           Write-Host '==> Building Lite edition...'
-          pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/package-exe.ps1 -Edition Lite
+          pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/package-exe.ps1 -Edition Lite -RequireGoogleLogin -OfficialUpdate
           if ($LASTEXITCODE -ne 0) { throw 'Lite edition build failed.' }
           $liteSrc = Get-ChildItem -LiteralPath 'dist-exe' -Filter '*.exe' | Select-Object -First 1
           if (-not $liteSrc) { throw 'Lite exe output was not found.' }
@@ -101,41 +82,53 @@ jobs:
 
           if (Test-Path -LiteralPath 'dist-exe') { Remove-Item -LiteralPath 'dist-exe' -Recurse -Force }
           Write-Host '==> Building Full edition...'
-          pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/package-exe.ps1 -Edition Full
+          pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File tools/package-exe.ps1 -Edition Full -RequireGoogleLogin -OfficialUpdate
           if ($LASTEXITCODE -ne 0) { throw 'Full edition build failed.' }
           $fullSrc = Get-ChildItem -LiteralPath 'dist-exe' -Filter '*.exe' | Select-Object -First 1
           if (-not $fullSrc) { throw 'Full exe output was not found.' }
           $fullDest = Join-Path $stageDir "Kaguya.Canvas-v$ver-win-x64-Full.exe"
           Copy-Item -LiteralPath $fullSrc.FullName -Destination $fullDest -Force
 
-          $hashes = @(
-            "$((Get-FileHash -LiteralPath $liteDest -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $liteDest)",
-            "$((Get-FileHash -LiteralPath $fullDest -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $fullDest)"
-          )
-          $hashes | Set-Content -LiteralPath (Join-Path $stageDir 'SHA256SUMS.txt') -Encoding UTF8
-          Get-ChildItem -LiteralPath $stageDir | Format-Table Name, Length
-          exit 0
-
-      - name: Prepare Release notes
+      - uses: actions/upload-artifact@v4
         if: steps.meta.outputs.should_release == 'true'
+        with:
+          name: windows
+          path: release-assets
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: needs.build.outputs.version != ''
+    environment: release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: release-assets
+
+      - name: Sign update manifest and render reviewed notes
         env:
-          INPUT_NOTES: ${{ inputs.release_notes }}
+          KAGUYA_UPDATE_PRIVATE_KEY: ${{ secrets.KAGUYA_UPDATE_PRIVATE_KEY }}
+          BUILD_KEY_HASH: ${{ needs.build.outputs.key_hash }}
+          BUILD_NOTES_HASH: ${{ needs.build.outputs.notes_hash }}
         run: |
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $ver = '${{ steps.meta.outputs.version }}'
-          $notesBody = ($env:INPUT_NOTES ?? '').Trim()
-          if ([string]::IsNullOrWhiteSpace($notesBody)) {
-            $notesBody = (git log -1 --pretty=%b | Out-String).Trim()
-          }
-
-          $hasCustomBody = -not [string]::IsNullOrWhiteSpace($notesBody)
-          Write-Output "has_custom_body=$hasCustomBody" >> $env:GITHUB_OUTPUT
-
-          if (-not $hasCustomBody) {
-            $commitSubject = (git log -1 --pretty=%s | Out-String).Trim()
-            $notesBody = "- $commitSubject"
-          }
-
+          $ver = $env:VERSION
+          $keyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Convert]::FromBase64String($env:KAGUYA_UPDATE_PUBLIC_KEY)))
+          if ($keyHash -cne $env:BUILD_KEY_HASH) { throw 'Update public key changed.' }
+          if ((Get-FileHash tools/update/history.json -Algorithm SHA256).Hash -cne $env:BUILD_NOTES_HASH) { throw 'Release notes changed.' }
+          $notesBody = & ./tools/update/Sign.ps1 -Version $ver -Directory "$PWD/release-assets"
           $lines = @(
             "## 更新日志 (v$ver)"
             ""
@@ -145,8 +138,9 @@ jobs:
             ""
             "## 下载说明"
             ""
-            "- **完整版 (win-x64-Full.exe)**：内置运行环境，下载后可直接双击打开使用（推荐普通用户）。"
-            "- **轻量版 (win-x64-Lite.exe)**：体积更小，需本机已安装 [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)。"
+            "- **完整版 (win-x64-Full.exe)** 内置 .NET 10。只有 .NET 8 或不清楚电脑环境时，推荐下载此版。"
+            "- **轻量版 (win-x64-Lite.exe)** 需要 [Windows x64 的 .NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0/runtime)。"
+            "- 两版功能相同，都需要 WebView2。首次只需下载一个 EXE，之后可在设置中检查更新。"
             "- **网页在线版**：[https://canvas.115775.xyz](https://canvas.115775.xyz)"
             ""
             "> 本项目基于 GNU AGPL v3.0 协议完全免费开源。若你是付费购买的，请退款并举报。问题反馈 QQ：1157759406。"
@@ -154,39 +148,42 @@ jobs:
           ($lines -join "`n") | Set-Content -LiteralPath 'release-notes.md' -Encoding UTF8
           exit 0
 
-      - name: Publish GitHub Release
-        if: steps.meta.outputs.should_release == 'true'
+      - name: Publish complete GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $ver = '${{ steps.meta.outputs.version }}'
-          $tag = '${{ steps.meta.outputs.tag }}'
-          $exists = '${{ steps.meta.outputs.release_exists }}'
-          $hasCustomBody = '${{ steps.meta.outputs.has_custom_body }}'
-
-          if ($exists -eq 'true') {
-            Write-Host "Deleting existing release $tag before republishing..."
-            gh release delete $tag --yes --cleanup-tag
-          }
-
-          $liteFile = "release-assets/Kaguya.Canvas-v$ver-win-x64-Lite.exe#Kaguya.Canvas v$ver Lite (win-x64).exe"
-          $fullFile = "release-assets/Kaguya.Canvas-v$ver-win-x64-Full.exe#Kaguya.Canvas v$ver Full (win-x64).exe"
-          $sumFile = 'release-assets/SHA256SUMS.txt#SHA256SUMS.txt'
-
+          $ver = $env:VERSION
+          $tag = "v$ver"
           $argsList = @(
-            'release', 'create', $tag,
-            $fullFile,
-            $liteFile,
-            $sumFile,
-            '--target', 'main',
-            '--title', "辉夜姬.Canvas $tag",
+            'release', 'create', $tag, '--draft',
+            "release-assets/Kaguya.Canvas-v$ver-win-x64-Lite.exe",
+            "release-assets/Kaguya.Canvas-v$ver-win-x64-Full.exe",
+            'release-assets/SHA256SUMS.txt', 'release-assets/update.json',
+            '--target', $env:GITHUB_SHA, '--title', "辉夜姬.Canvas $tag",
             '--notes-file', 'release-notes.md'
           )
-          if ($hasCustomBody -ne 'true') {
-            $argsList += '--generate-notes'
+          gh @argsList
+          if ($LASTEXITCODE) { throw 'Draft creation failed.' }
+          $files = gh release view $tag --json assets --jq '.assets | length'
+          if ($LASTEXITCODE -or $files -ne '4') { throw 'Incomplete release.' }
+          gh release edit $tag --draft=false --latest=false
+          if ($LASTEXITCODE) { throw 'Publication failed.' }
+
+      - name: Verify anonymous downloads before switching latest
+        run: |
+          $tag = "v$env:VERSION"
+          foreach ($file in Get-ChildItem -LiteralPath release-assets -File) {
+            $uri = "https://github.com/JzCherry/Kaguya.Canvas/releases/download/$tag/$($file.Name)"
+            $target = Join-Path $env:RUNNER_TEMP $file.Name
+            Invoke-WebRequest -Uri $uri -OutFile $target -MaximumRetryCount 3 -RetryIntervalSec 5 -TimeoutSec 180
+            if ((Get-FileHash -LiteralPath $target).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+              throw 'Public asset mismatch.'
+            }
           }
 
-          gh @argsList
-          if ($LASTEXITCODE -ne 0) { throw "gh release create $tag failed." }
-          exit 0
+      - name: Activate verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "v$env:VERSION" --latest
+          if ($LASTEXITCODE) { throw 'Could not activate latest release.' }

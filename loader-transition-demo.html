@@ -128,7 +128,7 @@
             box-shadow: 0 0 6px #22c55e;
         }
 
-        /* 视窗栅格 */
+
         .stage-grid {
             display: grid;
             grid-template-columns: 1.2fr 1fr;
@@ -179,7 +179,7 @@
             justify-content: center;
         }
 
-        /* 1:1 实景 */
+
         .context-column {
             display: flex;
             flex-direction: column;
@@ -223,9 +223,9 @@
             color: #0f172a;
         }
 
-        /* ==========================================================================
-           原版图标定义
-           ========================================================================== */
+
+
+
 
         .kaguya-loader-circle-orig {
             width: 18px;
@@ -292,7 +292,7 @@
             justify-content: center;
         }
 
-        /* 控制栏 */
+
         .controls-row {
             display: flex;
             flex-wrap: wrap;
@@ -378,7 +378,7 @@
             cursor: ew-resize;
         }
 
-        /* 说明条 */
+
         .fix-notice {
             margin-top: 16px;
             padding: 14px 16px;
@@ -417,7 +417,7 @@
             </div>
 
             <div class="stage-grid">
-                <!-- 8x 特写 -->
+                
                 <div class="stage-box-macro">
                     <div class="macro-actor-wrapper">
                         <div class="morph-host" id="macro-host"></div>
@@ -427,7 +427,7 @@
                     </div>
                 </div>
 
-                <!-- 1:1 实景 -->
+                
                 <div class="context-column">
                     <div class="context-item" style="border-left: 3px solid #000000;">
                         <div class="context-info">
@@ -501,7 +501,7 @@
             </div>
         </div>
 
-        <!-- 第二张卡片：真实画布 GPU 声明式 Keyframes 全链路演练舱（含 生成中 ➔ 下载中） -->
+        
         <div class="card">
             <div class="card-header">
                 <span class="card-title">全链路声明式 GPU Keyframes 演练舱（重点验证：生成中 ➔ 下载中 过渡动效）</span>
@@ -512,17 +512,17 @@
             </div>
 
             <div class="stage-grid">
-                <!-- 8x 特写 -->
+                
                 <div class="stage-box-macro">
                     <div class="macro-actor-wrapper" id="live-macro-host">
-                        <!-- 动态注入 live preview loader -->
+                        
                     </div>
                     <div style="position: absolute; bottom: 12px; font-size: 11px; font-family: monospace; color: #64748b;" id="live-macro-telemetry">
                         硬件加速：GPU Compositor 独立合成层驱动 (transform, opacity, filter)
                     </div>
                 </div>
 
-                <!-- 1:1 实景 -->
+                
                 <div class="context-column">
                     <div class="context-item" style="border-left: 3px solid #2563eb;">
                         <div class="context-info">
@@ -568,20 +568,20 @@
         </div>
     </div>
 
-    <!-- 逻辑调度 -->
+    
     <script>
-        /**
-         * 方案 B 零闪烁无缝接轨引擎
-         * 
-         * 动效拆解 (总时长 280ms):
-         * 1. 0% ~ 30%: 圆环顺时针旋转，同时内孔收缩填实；
-         * 2. 30% ~ 85%: 借离心力将外圆周平滑拉伸变方 (12x18 矩形)，旋转顺畅加速至 180°；
-         * 3. 85% ~ 100%: 旋转精确制动锁定在 180° (与 0° 几何等效)，两块阶梯方块【零间隙咬合合体】；
-         * 4. 100% 瞬间: 原版 orig-sp7 从 0% 闭合态顺理成章地接管滑开，消除任何反向跳跃！
-         */
+
+
+
+
+
+
+
+
+
 
         const STATE = {
-            phase: 'submitting', // submitting -> morphing -> generating -> manual
+            phase: 'submitting',
             timeScale: 1.0,
             elapsed: 0,
             duration: 280,
@@ -621,7 +621,7 @@
                 return;
             }
             if (p >= 1) {
-                // 100% 接管：挂载原版生成中 (sp7 循环)
+
                 macroHost.innerHTML = `<div class="kaguya-loader-blocks-orig"></div>`;
                 ctxHost1x.innerHTML = `<div class="kaguya-loader-blocks-orig"></div>`;
                 phaseText.textContent = '阶段：画布原版生成中 (Generating)';
@@ -634,29 +634,29 @@
             phasePill.classList.add('active');
             pillText.textContent = '准备中...';
 
-            // 旋转 0° -> 180°
+
             const rot = lerp(0, 180, easeInOutCubic(p));
 
-            // 外形变形控制：
-            // p 从 0 到 0.4：内孔迅速收拢填实
+
+
             const innerHole = p < 0.4 ? lerp(6.0, 0, p / 0.4) : 0;
 
-            // 矩形半宽：从 9px (圆直径18) 变为 6px (宽12)
+
             const halfW = lerp(9.0, 6.0, easeInOutCubic(p));
-            // 矩形半高：保持 9px (高18)
+
             const halfH = 9.0;
 
-            // 圆角半径：从 9px (正圆) 平滑衰减为 1.5px (微圆角方块)
+
             const rx = lerp(9.0, 1.5, easeInOutCubic(p));
 
-            // 【关键根治】：严禁在过渡末尾产生预先位移 splitDist，全程保持 0，以确保与原版 sp7 第 0 帧 100% 贴合
+
             const html = `
                 <svg width="24" height="24" viewBox="0 0 24 24" style="transform: rotate(${rot}deg);">
-                    <!-- 整体外形平滑变方实体 (带连续衰减圆角，浑然一体无拼接痕迹) -->
+
                     <rect x="${12 - halfW}" y="${12 - halfH}" width="${halfW * 2}" height="${halfH * 2}"
                         rx="${rx}" fill="#000" />
 
-                    <!-- 内孔向心收拢镂空 (仅在前半段存在) -->
+
                     ${innerHole > 0.2 ? `
                         <circle cx="12" cy="12" r="${innerHole}" fill="#ffffff" />
                     ` : ''}
@@ -692,7 +692,7 @@
 
         STATE.animId = requestAnimationFrame(tick);
 
-        // 交互
+
         document.getElementById('btn-trigger').addEventListener('click', () => {
             STATE.phase = 'morphing';
             STATE.elapsed = 0;
@@ -726,9 +726,9 @@
             scrubberText.textContent = `${Math.round(val)}%`;
         });
 
-        // =========================================================================
-        // 第二张卡片：真实画布 GPU Keyframes 全链路演练调度
-        // =========================================================================
+
+
+
         const liveMacroHost = document.getElementById('live-macro-host');
         const liveCtxStd = document.getElementById('live-ctx-host-std');
         const liveCtxMini = document.getElementById('live-ctx-host-mini');
@@ -759,7 +759,7 @@
             `;
         }
 
-        // 初始化挂载
+
         liveMacroHost.innerHTML = createPreviewLoaderDOM(false, 'generating');
         liveCtxStd.innerHTML = createPreviewLoaderDOM(false, 'generating');
         liveCtxMini.innerHTML = createPreviewLoaderDOM(true, 'generating');

@@ -1,4 +1,4 @@
-// === 快捷键自定义 ===
+
 (function() {
     const STORAGE_KEY = 'sys_shortcuts';
     const RECORDING_CLASS = 'shortcut-recording';
@@ -18,7 +18,7 @@
         { id: 'saveAs', group: 'canvas', name: '另存为画布', desc: '将当前画布保存为新文件', defaultKeys: 'Ctrl+Shift+S', run: () => saveWorkspaceAs() },
         { id: 'open', group: 'canvas', name: '导入画布', desc: '打开本地 .kagyv 文件', defaultKeys: 'Ctrl+O', run: () => openKagyvFile() },
         { id: 'selectAll', group: 'canvas', name: '全选节点', desc: '选中当前画布里的所有节点', defaultKeys: 'Ctrl+A', run: () => selectAllCanvasNodes() },
-        { id: 'copyImage', group: 'image', name: '复制选中图片', desc: '复制选中节点中的首张图片，并保留节点粘贴内容', defaultKeys: 'Ctrl+C', run: () => copySelectedContent() },
+        { id: 'copyImage', group: 'image', name: '复制选中图片', desc: '复制图片到其他应用，同一窗口粘贴完整节点。跨窗口请右键复制选中节点', defaultKeys: 'Ctrl+C', run: () => copySelectedContent() },
         { id: 'download', group: 'image', name: '下载选中图片', desc: '下载选中节点中的图片结果', defaultKeys: 'Ctrl+J', run: () => downloadSelectedNodesImages() },
         { id: 'importPs', group: 'image', name: '导入 PS', desc: '把选中图片导入 Photoshop', defaultKeys: 'Alt+S', run: () => importSelectedNodesImagesToPhotoshop() },
         { id: 'generateAI', group: 'generate', name: '发送生成', desc: '对当前提示词或选中的绘图节点发送生成', defaultKeys: 'Alt+S', run: () => generateAINodesFromPromptOrSelection() },
@@ -156,15 +156,17 @@
         return map;
     }
 
-    function saveShortcutMap(map) {
+    function serializeShortcutMap(map) {
         const next = {};
         SHORTCUT_ACTIONS.forEach(action => {
             const value = normalizeShortcutLabel(map && map[action.id] !== undefined ? map[action.id] : action.defaultKeys);
             if (value !== normalizeShortcutLabel(action.defaultKeys)) next[action.id] = value;
         });
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        window.shortcutSettingsDraft = {};
-        window.appSettings.shortcuts = getShortcutMap();
+        return JSON.stringify(next);
+    }
+
+    function saveShortcutMap(map) {
+        return commitShortcutPreferences(map);
     }
 
     function normalizeShortcutLabel(value) {
@@ -246,7 +248,7 @@
         if (shouldIgnore) {
             const isCtrl = event.ctrlKey || event.metaKey;
             const key = event.key ? event.key.toLowerCase() : '';
-            // Ctrl+S / Ctrl+Shift+S 在任何界面输入框内均允许触发画布保存，杜绝浏览器默认另存为干扰
+
             if (isCtrl && key === 's') {
                 return false;
             }
@@ -301,7 +303,7 @@
         const input = event.currentTarget || event.target;
         if (!input) return;
         
-        // 仅处理中键 (1)、侧键后退 (3)、侧键前进 (4)
+
         if (event.button !== 1 && event.button !== 3 && event.button !== 4) return;
         
         event.preventDefault();
@@ -325,32 +327,15 @@
     }
 
     function copySelectedContent() {
-        if (state.selectedNodes.size > 0) {
-            const nodesToCopy = new Set(state.selectedNodes);
-            state.selectedNodes.forEach(id => {
-                const node = state.nodes.find(n => n.id === id);
-                if (node && node.type === 'group') {
-                    state.nodes.forEach(n => {
-                        if (n.groupId === node.id) {
-                            nodesToCopy.add(n.id);
-                        }
-                    });
-                }
-            });
-            state.clipboard.nodes = Array.from(nodesToCopy);
-            state.clipboard.pasteCount = 0;
-            state.clipboard.lastPasteMouse = null;
-            state.clipboard.lastCopyToken = {
-                time: Date.now(),
-                nodeIds: Array.from(nodesToCopy),
-                hasBlurred: false
-            };
-            showToast('已选中内容放入剪贴板');
-            copySelectedNodesFirstImage();
-            if (typeof window.copySelectedNodesPackage === 'function') {
-                try { window.copySelectedNodesPackage(Array.from(nodesToCopy), { silent: true }); } catch (e) {}
-            }
+        if (!state.selectedNodes.size) return;
+        const imageItems = getSelectedImageDownloadItems({ forClipboard: true });
+        if (!imageItems.length) {
+            window.copySelectedNodesPackage();
+            return;
         }
+        const isCurrent = canvasCopySession.begin(true);
+        copyImagesToClipboard(imageItems, isCurrent);
+        window.copySelectedNodesPackage(null, { internal: true, isCurrent });
     }
 
     function generateSelectedAINodes() {
@@ -367,8 +352,10 @@
             }
             return false;
         }
-        nodes.forEach(node => generateAIImage(node.id));
-        showToast(`已开始生成 ${nodes.length} 个绘图节点`);
+        Promise.all(nodes.map(node => startCanvasNodeTask(node.id).started)).then(results => {
+            const count = results.filter(Boolean).length;
+            if (count) showToast(`已开始生成 ${count} 个绘图节点`);
+        });
         return true;
     }
 
@@ -380,8 +367,9 @@
             if (nodeId) {
                 const node = state.nodes.find(n => n.id === nodeId && n.type === 'ai');
                 if (node) {
-                    generateAIImage(nodeId);
-                    showToast('已发送当前提示词生成');
+                    startCanvasNodeTask(nodeId).started.then(ok => {
+                        if (ok) showToast('已发送当前提示词生成');
+                    });
                     return true;
                 }
             }
@@ -426,87 +414,57 @@
             return false;
         }
 
-        let previewCount = 0;
-        let aiCount = 0;
-
-        previewNodes.forEach(node => {
-            if (typeof regenerateAllPreviewNode === 'function' && regenerateAllPreviewNode(node.id)) {
-                previewCount++;
-            }
+        const attempts = previewNodes.map(node => {
+            const starts = [];
+            regenerateAllPreviewNode(node.id, starts);
+            return Promise.all(starts).then(results => results.some(Boolean));
         });
-
-        aiNodes.forEach(node => {
-            if (typeof generateAIImage === 'function') {
-                generateAIImage(node.id);
-                aiCount++;
-            }
-        });
-
-        if (previewCount > 0 || aiCount > 0) {
+        const drawings = aiNodes.map(node => startCanvasNodeTask(node.id).started);
+        Promise.all([...attempts, ...drawings]).then(results => {
+            const previewCount = results.slice(0, attempts.length).filter(Boolean).length;
+            const aiCount = results.slice(attempts.length).filter(Boolean).length;
             const msgs = [];
-            if (previewCount > 0) msgs.push(`重试了 ${previewCount} 个预览节点`);
-            if (aiCount > 0) msgs.push(`重绘了 ${aiCount} 个绘图节点`);
-            showToast(`已开始：${msgs.join('，')}`);
-            return true;
-        }
+            if (previewCount) msgs.push(`重试 ${previewCount} 个预览节点`);
+            if (aiCount) msgs.push(`重绘 ${aiCount} 个绘图节点`);
+            if (msgs.length) showToast(`已开始${msgs.join('，')}`);
+        });
+        return true;
+    }
 
-        return false;
+
+    function runLightboxImageAction(action, label) {
+        if (!window.elLightbox?.classList.contains('show')) {
+            showToast('请先打开全屏预览');
+            return false;
+        }
+        const entry = window.getCurrentLightboxEntry?.();
+        const url = entry?.url || entry?.baseImageUrl || entry?.thumbUrl;
+        if (!url) {
+            showToast(`当前预览没有可${label}的图片`);
+            return false;
+        }
+        if (entry.imageRef && !window.getWorkspaceImageResource?.(entry.imageRef) && url === entry.thumbUrl) {
+            showToast('无法读取原图，请检查图片来源后重试');
+            return false;
+        }
+        if (typeof action !== 'function') {
+            showToast(`${label}功能未加载`);
+            return false;
+        }
+        action([{ url, imageRef: entry.imageRef, filename: window.getCurrentLightboxFilename() }]);
+        return true;
     }
 
     function lightboxCopyImage() {
-        if (!window.elLightbox || !window.elLightbox.classList.contains('show')) {
-            showToast('请先打开全屏预览');
-            return false;
-        }
-        const url = typeof getCurrentLightboxUrl === 'function' ? getCurrentLightboxUrl() : '';
-        if (!url) {
-            showToast('当前预览没有可复制的图片');
-            return false;
-        }
-        if (typeof copyImageToClipboard === 'function') {
-            copyImageToClipboard(url);
-            return true;
-        }
-        showToast('复制功能未加载');
-        return false;
+        return runLightboxImageAction(window.copyImagesToClipboard, '复制');
     }
 
     function lightboxDownloadImage() {
-        if (!window.elLightbox || !window.elLightbox.classList.contains('show')) {
-            showToast('请先打开全屏预览');
-            return false;
-        }
-        const url = typeof getCurrentLightboxUrl === 'function' ? getCurrentLightboxUrl() : '';
-        const filename = typeof getCurrentLightboxFilename === 'function' ? getCurrentLightboxFilename() : `AI_Gen_${Date.now()}.png`;
-        if (!url) {
-            showToast('当前预览没有可下载的图片');
-            return false;
-        }
-        if (typeof doDownloadTask === 'function') {
-            doDownloadTask(url, filename);
-            return true;
-        }
-        showToast('下载功能未加载');
-        return false;
+        return runLightboxImageAction(window.downloadImageItems, '下载');
     }
 
     function lightboxImportPs() {
-        if (!window.elLightbox || !window.elLightbox.classList.contains('show')) {
-            showToast('请先打开全屏预览');
-            return false;
-        }
-        const url = typeof getCurrentLightboxUrl === 'function' ? getCurrentLightboxUrl() : '';
-        const filename = typeof getCurrentLightboxFilename === 'function' ? getCurrentLightboxFilename() : `AI_Gen_${Date.now()}.png`;
-        if (!url) {
-            showToast('当前预览没有可导入的图片');
-            return false;
-        }
-        if (typeof importImagesToPhotoshop === 'function') {
-            importImagesToPhotoshop([{ url, filename }]);
-            return true;
-        }
-        showToast('PS 导入功能未加载');
-        return false;
+        return runLightboxImageAction(window.importImagesToPhotoshop, '导入');
     }
 
     function lightboxRegeneratePreview() {
@@ -524,12 +482,10 @@
                 if (typeof closeLightbox === 'function') {
                     closeLightbox();
                 }
-                const ok = regeneratePreviewNode(entry.nodeId, { replaceResultIndex: entry.resultIndex });
-                if (ok) {
-                    showToast('已开始重新生成当前图片');
-                    return true;
-                }
-                return false;
+                const starts = [];
+                const ok = regeneratePreviewNode(entry.nodeId, { replaceResultIndex: entry.resultIndex, starts });
+                starts[0]?.then(started => { if (started) showToast('已开始重新生成当前图片'); });
+                return ok;
             }
         }
         showToast('当前图片不支持重新生成');
@@ -547,19 +503,19 @@
         const isLightboxOpen = window.elLightbox && window.elLightbox.classList.contains('show');
 
         if (isLightboxOpen) {
-            // 在全屏大图预览打开时，匹配到任何已注册的快捷键，都应该被直接拦截阻断，防止其穿透到后台画布导致撤销/保存/重做等误操作
+
             event.preventDefault();
             event.stopPropagation();
             if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
 
-            // 过滤出全屏大图预览下允许执行的代理动作、文件保存动作或全屏专属动作
+
             const allowedActions = matchedActions.filter(action => {
                 const isProxyable = ['copyImage', 'download', 'importPs', 'regeneratePreview', 'save', 'saveAs', 'closeTab'].includes(action.id);
                 const isLightboxGroup = action.group === 'lightbox';
                 return isProxyable || isLightboxGroup;
             });
 
-            // 针对允许的大图操作，在此处进行去重，防止相同底层逻辑被并发多次调用导致浏览器写剪切板或下载等被安全拦截
+
             const executedOps = new Set();
             allowedActions.forEach(action => {
                 if (action.id === 'copyImage' || action.id === 'lbCopy') {
@@ -614,7 +570,7 @@
             return true;
         }
 
-        // 普通画布状态下的执行逻辑
+
         event.preventDefault();
         if (event.repeat && matchedActions.some(action => action.id === 'save' || action.id === 'saveAs' || action.id === 'open')) {
             return true;
@@ -657,7 +613,7 @@
             }
         });
 
-        // 1. 高亮输入框
+
         inputs.forEach(input => {
             const actionId = input.dataset.shortcutAction;
             const isDup = conflictActionIds.has(actionId);
@@ -671,7 +627,7 @@
             }
         });
 
-        // 2. 高亮整行并展示具体的冲突动作信息
+
         const rows = document.querySelectorAll('.shortcut-row[data-shortcut-action]');
         rows.forEach(row => {
             const actionId = row.dataset.shortcutAction;
@@ -698,7 +654,7 @@
             }
         });
 
-        // 3. 左侧二级分类标记有冲突的分类
+
         const categoryBtns = document.querySelectorAll('[data-shortcut-group]');
         categoryBtns.forEach(btn => {
             const groupId = btn.dataset.shortcutGroup;
@@ -711,7 +667,7 @@
             }
         });
 
-        // 4. 顶部警告框详细提示
+
         const warning = document.getElementById('shortcut-duplicate-warning');
         if (warning) {
             if (duplicateGroups.length > 0) {
@@ -897,6 +853,7 @@
     window.SHORTCUT_GROUPS = SHORTCUT_GROUPS;
     window.SHORTCUT_ACTIONS = SHORTCUT_ACTIONS;
     window.getShortcutMap = getShortcutMap;
+    window.serializeShortcutMap = serializeShortcutMap;
     window.saveShortcutMap = saveShortcutMap;
     window.renderShortcutSettings = renderShortcutSettings;
     window.readShortcutSettingsFromForm = readShortcutSettingsFromForm;
@@ -918,31 +875,18 @@
             return;
         }
 
-        // 收集所有要打组的非 group 节点，以及旧组内的子节点
-        const targetNodes = [];
-        state.selectedNodes.forEach(id => {
-            const node = state.nodes.find(n => n.id === id);
-            if (!node) return;
-            if (node.type === 'group') {
-                // 如果选中的是组，把组内所有的子节点抓过来
-                state.nodes.forEach(n => {
-                    if (n.groupId === node.id && !targetNodes.includes(n)) {
-                        targetNodes.push(n);
-                    }
-                });
-            } else {
-                if (!targetNodes.includes(node)) {
-                    targetNodes.push(node);
-                }
-            }
-        });
+        const selectedGroups = new Set(state.nodes
+            .filter(node => node.type === 'group' && state.selectedNodes.has(node.id))
+            .map(node => node.id));
+        const targetNodes = state.nodes.filter(node => node.type !== 'group' &&
+            (state.selectedNodes.has(node.id) || selectedGroups.has(node.groupId)));
 
         if (targetNodes.length === 0) {
             showToast('没有可编组的节点');
             return;
         }
 
-        // 计算包围盒
+
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         targetNodes.forEach(n => {
             minX = Math.min(minX, n.x);
@@ -968,46 +912,19 @@
             title: '新建分组'
         };
 
-        // 解散原本被整组选中的旧空组（因为它们的子节点全被收编了）
-        const oldGroupIds = new Set();
-        state.selectedNodes.forEach(id => {
-            const node = state.nodes.find(n => n.id === id);
-            if (node && node.type === 'group') oldGroupIds.add(id);
-        });
 
-        // 给子节点重新赋予 groupId
-        targetNodes.forEach(node => {
-            node.groupId = groupId;
-        });
+        const previousGroups = new Set(targetNodes.map(node => node.groupId).filter(Boolean));
+        for (const node of targetNodes) node.groupId = groupId;
+        for (const node of state.nodes) previousGroups.delete(node.groupId);
+        const removedGroupIds = new Set([...selectedGroups, ...previousGroups]);
+        removeCanvasGraphNodes(state, removedGroupIds);
+    insertCanvasGraph([newGroup], [], { selection: [groupId], prepend: true });
 
-        // 移除被吞掉的旧组节点与没有任何子节点的悬空空组
-        const orphanedGroupIds = new Set();
-        state.nodes.forEach(n => {
-            if (n.type === 'group' && !oldGroupIds.has(n.id) && !state.nodes.some(child => child.groupId === n.id)) {
-                orphanedGroupIds.add(n.id);
-            }
-        });
-        const removedGroupIds = new Set([...oldGroupIds, ...orphanedGroupIds]);
-        state.nodes = state.nodes.filter(n => !removedGroupIds.has(n.id));
 
-        removedGroupIds.forEach(id => {
-            state.dirtyNodes?.delete(id);
-            document.getElementById(id)?.remove();
-        });
-
-        // 将新组放入 state.nodes 开头
-        state.nodes.unshift(newGroup);
-
-        // 选中这个新创建的组
-        state.selectedNodes.clear();
-        state.selectedNodes.add(groupId);
-
-        // 刷新渲染与历史
         if (typeof markNodesDirtyByIds === 'function') {
             markNodesDirtyByIds([groupId, ...targetNodes.map(n => n.id)]);
         }
-        if (typeof renderNodes === 'function') renderNodes();
-        if (typeof recordHistory === 'function') recordHistory({ topologyChanged: true, label: '编组节点' });
+        commitCanvasEdit({ topologyChanged: true, label: '编组节点' });
         showToast('编组成功');
     }
 
@@ -1017,7 +934,7 @@
             return;
         }
 
-        // 收集所有要解散的 groupId
+
         const groupIdsToUngroup = new Set();
         state.selectedNodes.forEach(id => {
             const node = state.nodes.find(n => n.id === id);
@@ -1034,44 +951,19 @@
             return;
         }
 
-        // 收集受影响子节点以在解组后选中它们
-        const childrenToSelect = [];
-        state.nodes.forEach(n => {
-            if (n.groupId && groupIdsToUngroup.has(n.groupId)) {
-                childrenToSelect.push(n.id);
-                delete n.groupId; // 解除编组
-            }
-        });
+        const { detached: childrenToSelect } = removeCanvasGraphNodes(state, groupIdsToUngroup);
 
-        // 删除组节点本身
-        state.nodes = state.nodes.filter(n => !groupIdsToUngroup.has(n.id));
-        groupIdsToUngroup.forEach(id => {
-            state.dirtyNodes?.delete(id);
-            const el = document.getElementById(id);
-            if (typeof window.disconnectNodeAutoSize === 'function') {
-                window.disconnectNodeAutoSize(el, id);
-            }
-            el?.remove();
-        });
 
-        // 选中所有的子节点
         state.selectedNodes.clear();
         childrenToSelect.forEach(id => state.selectedNodes.add(id));
 
-        // 刷新渲染与历史
+
         if (typeof markNodesDirtyByIds === 'function') {
             markNodesDirtyByIds(childrenToSelect);
         }
-        if (typeof renderNodes === 'function') renderNodes();
-        if (typeof recordHistory === 'function') recordHistory({ topologyChanged: true, label: '解除编组' });
+        commitCanvasEdit({ topologyChanged: true, label: '解除编组' });
         showToast('解除编组成功');
     }
-
-    window.addEventListener('blur', () => {
-        if (state && state.clipboard && state.clipboard.lastCopyToken) {
-            state.clipboard.lastCopyToken.hasBlurred = true;
-        }
-    });
 
     window.appSettings = window.appSettings || {};
     window.appSettings.shortcuts = getShortcutMap();

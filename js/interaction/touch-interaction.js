@@ -1,25 +1,25 @@
 (function() {
-    // Detect mobile device
+
     const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
         || (window.matchMedia && window.matchMedia("(max-width: 768px)").matches && ('ontouchstart' in window || navigator.maxTouchPoints > 0));
 
     if (!isMobileDevice) return;
 
-    // Apply mobile configurations
+
     document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.add('touch-mode');
         
-        // Prevent default zoom & scaling at the HTML/viewport level
+
         const meta = document.querySelector('meta[name="viewport"]');
         if (meta) {
             meta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
         }
 
-        // Setup touch events
+
         initTouchListeners();
     });
 
-    // Inject touch-optimized styles
+
     const styles = `
         body.touch-mode {
             overflow: hidden !important;
@@ -37,7 +37,7 @@
             user-select: text !important;
             -webkit-user-select: text !important;
         }
-        /* Connection ports touch optimization */
+
         body.touch-mode .port {
             width: 14px !important;
             height: 14px !important;
@@ -52,7 +52,7 @@
             bottom: -15px !important;
             z-index: 10 !important;
         }
-        /* Resize handles touch optimization */
+
         body.touch-mode .node-resize-handle {
             width: 22px !important;
             height: 22px !important;
@@ -63,7 +63,7 @@
             inset: -8px !important;
             z-index: 10 !important;
         }
-        /* Dock and controls touch optimization */
+
         body.touch-mode #dock-bar {
             height: 48px !important;
             padding: 6px 10px !important;
@@ -78,7 +78,7 @@
             padding: 12px 18px !important;
             font-size: 15px !important;
         }
-        /* Scrollable areas in touch mode */
+
         body.touch-mode .sidebar-list {
             overflow-y: auto !important;
             -webkit-overflow-scrolling: touch !important;
@@ -107,7 +107,7 @@
 
         const target = touch.target;
 
-        // Close dropdowns, context menus and align panel when tapping outside
+
         if (!target.closest('.model-selector') && !target.closest('.ms-dropdown')) {
             document.querySelectorAll('.ms-dropdown.show').forEach(el => {
                 el.classList.remove('show');
@@ -122,7 +122,7 @@
             if (window.alignPanel) window.alignPanel.style.display = 'none';
         }
 
-        // Ignore typing, form controls, links and custom interactive elements inside nodes
+
         const isInteractive = target.closest('button') || 
             target.closest('select') || 
             target.closest('input') || 
@@ -147,7 +147,7 @@
 
         const isBlankCanvas = target === window.container || target === window.viewport || target === window.edgesLayer;
 
-        // Double tap on blank canvas to trigger context menu
+
         if (isBlankCanvas && e.touches.length === 1) {
             const now = Date.now();
             if (now - lastTapTime < 300) {
@@ -159,7 +159,7 @@
             lastTapTime = now;
         }
 
-        // 2-Finger Pinch Zoom & Pan
+
         if (e.touches.length === 2) {
             e.preventDefault();
             const touch1 = e.touches[0];
@@ -177,7 +177,7 @@
             return;
         }
 
-        // 1-Finger Gestures
+
         if (e.touches.length === 1) {
             const portEl = target.closest('.port');
             const resizeHandle = target.closest('.node-resize-handle');
@@ -199,7 +199,7 @@
                 e.preventDefault();
                 const node = state.nodes.find(n => n.id === nodeEl.id);
                 if (node) {
-                    // Update selection
+
                     if (!state.selectedNodes.has(node.id)) {
                         state.selectedNodes.clear();
                         state.selectedNodes.add(node.id);
@@ -240,7 +240,7 @@
     function onTouchMove(e) {
         if (state.interaction.mode === 'idle') return;
 
-        // 2-Finger Pinch Zoom & Pan
+
         if (state.interaction.mode === 'pinching' && e.touches.length === 2) {
             e.preventDefault();
             const touch1 = e.touches[0];
@@ -284,7 +284,7 @@
             return;
         }
 
-        // 1-Finger Drag Operations
+
         if (e.touches.length === 1) {
             const touch = e.touches[0];
             if (['resizing', 'dragging_node', 'drawing_edge', 'panning'].includes(state.interaction.mode)) {
@@ -302,8 +302,8 @@
     function onTouchEnd(e) {
         if (state.interaction.mode === 'pinching') {
             state.interaction.mode = 'idle';
-            // 与滚轮缩放收尾保持一致：清除 is-zooming 态、同步 --zoom-scale 并触发重栅格化，
-            // 否则双指缩放结束后视口会停留在低清渲染状态
+
+
             if (typeof window.scheduleWheelZoomMaintenanceFlush === 'function') {
                 window.scheduleWheelZoomMaintenanceFlush();
             } else {
@@ -324,7 +324,7 @@
         const touch = e.changedTouches ? e.changedTouches[0] : null;
         if (touch) {
             e.preventDefault();
-            // Find the element under the release touch coordinate to process the drop target
+
             const dropTarget = (typeof document.elementFromPoint === 'function' && typeof touch.clientX === 'number')
                 ? (document.elementFromPoint(touch.clientX, touch.clientY) || document.body)
                 : document.body;

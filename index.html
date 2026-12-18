@@ -3,16 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>辉夜姬.Canvas v8.83</title>
+    <title>辉夜姬.Canvas v9.0</title>
     <link rel="icon" type="image/webp" href="assets/app-icon.webp">
-    <link rel="stylesheet" href="css/base.css?v=8.70">
-    <link rel="stylesheet" href="css/canvas-ui.css?v=8.72">
-    <link rel="stylesheet" href="css/dock-customizer.css?v=8.68">
-    <link rel="stylesheet" href="css/nodes.css?v=8.59">
-    <link rel="stylesheet" href="css/sketch-pad.css?v=7.91">
-    <link rel="stylesheet" href="css/modals.css?v=7.93">
-    <link rel="stylesheet" href="css/debug-monitor.css?v=8.62">
-    <link rel="stylesheet" href="css/canvas-themes.css?v=8.80">
+    <link rel="stylesheet" href="css/base.css?v=9.0">
+    <link rel="stylesheet" href="css/canvas-ui.css?v=9.0">
+    <link rel="stylesheet" href="css/dock-customizer.css?v=9.0">
+    <link rel="stylesheet" href="css/nodes.css?v=9.0">
+    <link rel="stylesheet" href="css/sketch-pad.css?v=9.0">
+    <link rel="stylesheet" href="css/modals.css?v=9.0">
+    <link rel="stylesheet" href="css/debug-monitor.css?v=9.0">
+    <link rel="stylesheet" href="css/canvas-themes.css?v=9.0">
 </head>
 <body>
 
@@ -116,7 +116,7 @@
                     当前画布中有 <strong id="save-generating-count" style="color: var(--accent);">0</strong> 个节点正在生成图片。
                 </p>
                 <p style="margin: 8px 0 0 0; line-height: 1.5; color: var(--text-soft); font-size: 12px;">
-                    继续保存将直接保存当前已知内容，忽略还在生成的节点（不会等待下载）；取消保存将保留当前画布。
+                    保存不会等待生成结束。已有任务编号会随工程保存，重开后可用本机配置手动查询。没有编号的结果无法自动取回。
                 </p>
             </div>
             <div class="modal-footer" style="padding: 12px 24px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line);">
@@ -127,10 +127,10 @@
     </div>
     <input type="file" id="kagyv-file-input" accept=".kagyv" style="display:none;" />
 
-    <!-- 左侧靠近自动唤出感应区 -->
+    
     <div id="history-edge-trigger" class="history-edge-trigger" aria-hidden="true" title="鼠标悬停唤出历史记录"></div>
 
-    <!-- === 左侧历史记录侧边栏 === -->
+    
     <div id="history-sidebar">
         <div class="sidebar-header">
             <h3><svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> 生成历史</h3>
@@ -152,10 +152,10 @@
                 <input type="number" id="cfg-max-history-images" style="width: 64px; height: 24px; padding: 0 8px; font-size: 11px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text);" min="0" max="5000" value="300" title="可保存的最大历史记录张数 (0-5000)">
                 <span style="font-size: 11px; color: var(--text-soft); white-space: nowrap;">张</span>
             </div>
-            <button class="btn btn-cancel" id="btn-clear-generation-history" style="font-size: 11px; padding: 0 10px; height: 24px; color: var(--danger); border-color: var(--line); border-radius: var(--radius-sm); cursor: pointer;" onclick="clearGenerationHistoryWithLocalFolder()">清除历史</button>
+            <button class="btn btn-cancel" id="btn-clear-generation-history" style="font-size: 11px; padding: 0 10px; height: 24px; color: var(--danger); border-color: var(--line); border-radius: var(--radius-sm); cursor: pointer;" onclick="clearGenerationHistory()">清除历史</button>
         </div>
         <div class="sidebar-list" id="history-list">
-            <!-- 历史列表动态渲染 -->
+            
         </div>
         <div class="history-resize-handle" title="拖动调整历史栏宽度"></div>
     </div>
@@ -164,7 +164,7 @@
         <div id="navigator-map" class="navigator-map"></div>
     </div>
 
-    <!-- === Dock 栏 === -->
+    
     <div id="dock-bar">
         <button class="dock-btn" id="dock-btn-history" onclick="toggleHistorySidebar()" oncontextmenu="handleHistoryDockContextMenu(event)" title="历史记录 (右键切换显示模式)">
             <span class="dock-icon">
@@ -179,7 +179,7 @@
             <span class="dock-label">导航</span>
         </button>
         <div class="dock-divider"></div>
-        <button class="dock-btn" onclick="openModal('settings-modal', null, event)">
+        <button id="canvas-settings-entry" class="dock-btn" onclick="openModal('settings-modal', null, event)">
             <span class="dock-icon">
                 <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             </span>
@@ -225,7 +225,7 @@
         </button>
     </div>
 
-    <!-- === 设置弹窗 === -->
+    
     <div id="settings-modal" class="modal-overlay" role="dialog" aria-modal="true">
         <div class="modal-card settings-modal-card">
             <div class="modal-header">
@@ -235,16 +235,58 @@
             <div class="modal-body">
                 <div class="settings-tabs">
                     <button class="settings-tab active" data-settings-tab="api" onclick="switchSettingsTab('api')">API 与模型</button>
+                    <button hidden class="settings-tab" data-settings-tab="agent" onclick="switchSettingsTab('agent')">本地 Agent（CLI）</button>
                     <button class="settings-tab" data-settings-tab="storage" onclick="switchSettingsTab('storage')">存储与备份</button>
                     <button class="settings-tab" data-settings-tab="shortcuts" onclick="switchSettingsTab('shortcuts')">快捷键</button>
                     <button class="settings-tab" data-settings-tab="other" onclick="switchSettingsTab('other')">其他设置</button>
                     <button class="settings-tab" data-settings-tab="font" onclick="switchSettingsTab('font')">字体设置</button>
                     <button class="settings-tab" data-settings-tab="mcp" onclick="switchSettingsTab('mcp')">MCP 服务</button>
+                    <button hidden class="settings-tab" data-settings-tab="update" onclick="switchSettingsTab('update')">程序更新</button>
                 </div>
                 <div class="settings-content-area">
+                <div class="settings-panel" data-settings-panel="update">
+                    <section class="settings-group-card">
+                        <div class="settings-group-header">
+                            <span class="settings-group-title" id="update-version"></span>
+                            <button class="btn btn-cancel" data-update="check">检查更新</button>
+                        </div>
+                        <div class="settings-group-item">
+                            <label class="settings-group-main" for="update-auto">
+                                <span class="settings-item-title">自动检查更新</span>
+                                <span class="settings-item-desc">每天向 GitHub 查询一次新版，由你决定是否下载。</span>
+                            </label>
+                            <input type="checkbox" id="update-auto">
+                        </div>
+                    </section>
+                    <section class="settings-group-card update-content">
+                        <strong id="update-status" role="status"></strong>
+                        <p class="settings-item-desc" id="update-message"></p>
+                        <progress hidden id="update-progress" aria-label="下载进度"></progress>
+                        <div id="update-notes"></div>
+                        <div class="update-actions">
+                            <button class="btn btn-primary" data-update="download">下载新版</button>
+                            <button class="btn btn-cancel" data-update="later">稍后</button>
+                            <button class="btn btn-cancel" data-update="pause">暂停</button>
+                            <button class="btn btn-primary" data-update="resume">继续下载</button>
+                            <button class="btn btn-primary" data-update="open">打开新版</button>
+                            <button class="btn btn-cancel" data-update="folder">打开所在文件夹</button>
+                            <button class="btn btn-cancel" data-update="cancel">取消更新</button>
+                        </div>
+                    </section>
+                    <details class="settings-group-card update-content"><summary>查看历史版本</summary><div id="update-history"></div></details>
+                    <div class="settings-group-card">
+                        <div class="settings-group-item">
+                            <div class="settings-group-main">
+                                <span class="settings-item-title">桌面快捷方式</span>
+                                <p class="settings-item-desc">更新成功后自动指向新版，保留你修改过的名称。</p>
+                            </div>
+                            <button class="btn btn-cancel" id="update-shortcut">创建快捷方式</button>
+                        </div>
+                    </div>
+                </div>
                 <div class="settings-panel active" data-settings-panel="api">
 
-                <!-- API 连接配置卡片 -->
+                
                 <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 12px;">
                         <div>
@@ -307,7 +349,7 @@
                     </div>
                 </div>
 
-                <!-- 配置记忆卡片 -->
+                
                 <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 12px;">
                         <div>
@@ -318,12 +360,12 @@
                     </div>
                     <div style="display:flex; gap:8px; margin-bottom:10px;">
                         <input type="text" id="api-memory-name" class="form-control" placeholder="预设方案名称 (如: 测试环境/个人Key)" style="flex:1;">
-                        <button class="btn btn-primary" style="padding:8px 14px; flex-shrink:0; font-size:12px;" onclick="saveApiMemory()">保存当前预设</button>
+                        <button class="btn btn-primary" style="padding:8px 14px; flex-shrink:0; font-size:12px;" onclick="runListEdit(saveApiMemory)">保存当前预设</button>
                     </div>
                     <div id="api-memory-list" style="display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto; background:var(--surface-soft); border-radius:var(--radius-sm); padding:6px; border:1px solid var(--line);"></div>
                 </div>
 
-                <!-- 参考图上传配置卡片 -->
+                
                 <div style="background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px; margin-bottom: 10px;">
                     <div style="margin-bottom: 12px;">
                         <span style="font-size:13px; font-weight:600; color:var(--text);">参考图上传配置</span>
@@ -352,7 +394,7 @@
                     <div id="cfg-comfly-fields" class="form-group" style="display:none; margin-bottom:0;">
                         <label>Comfly API KEY</label>
                         <div style="position: relative; flex: 1;">
-                            <input type="password" id="cfg-comfly-apikey" class="form-control" placeholder="输入 Comfly 专属 API Key (留空则默认使用全局 API 密钥)" style="width: 100%; padding-right: 35px;">
+                            <input type="password" id="cfg-comfly-apikey" class="form-control" placeholder="输入 Comfly 专属 API Key，仅相同地址可用全局密钥" style="width: 100%; padding-right: 35px;">
                             <span style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; color: #94a3b8; display:flex; align-items:center;" onclick="toggleComflyApiKeyVisibility()">
                                 <svg id="toggle-comfly-pwd-icon" class="svg-icon" viewBox="0 0 24 24" style="width:1.2em; height:1.2em;">
                                     <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>
@@ -363,7 +405,7 @@
                     </div>
                 </div>
 
-                <!-- 模型与分类管理现代化卡片 -->
+                
                 <div class="model-manager-card">
                     <div class="model-card-header">
                         <div class="model-card-title-wrap">
@@ -378,7 +420,7 @@
                         </div>
                     </div>
 
-                    <!-- 可折叠的模型添加/编辑表单 (默认收起，还视窗于模型列表) -->
+                    
                     <div id="model-form-collapsible" class="model-form-collapsible collapsed">
                         <div class="model-form-card-inner">
                             <div class="model-form-header-badge">
@@ -386,7 +428,7 @@
                                 <span style="font-size:11px; color:var(--text-soft);">输入 API 请求标识与别名，选填参数可点击高级配置</span>
                             </div>
 
-                            <!-- 基础字段双列网格 -->
+                            
                             <div class="model-form-grid">
                                 <div class="model-field">
                                     <div class="model-field-header">
@@ -412,7 +454,7 @@
                                     <input type="text" id="new-model-source" class="form-control" placeholder="例如: apilio、comfly、自定义">
                                 </div>
 
-                                <!-- 独立分类面板 (占满整行) -->
+                                
                                 <div class="model-field full-width">
                                     <div class="model-cat-section">
                                         <div class="model-field-header">
@@ -428,7 +470,7 @@
                                 </div>
                             </div>
 
-                            <!-- 高级参数渐进折叠面板 (接口协议、绘图参数、独立 Key / Base URL) -->
+                            
                             <div class="model-advanced-toggle-bar" onclick="toggleModelAdvancedSettings()">
                                 <div class="model-advanced-toggle-left">
                                     <svg class="svg-icon model-advanced-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -451,7 +493,7 @@
                                         </select>
                                     </div>
 
-                                    <!-- 绘图模型参数设置面板 -->
+                                    
                                     <div class="model-field full-width" id="model-drawing-params-container">
                                         <div class="model-drawing-params-section">
                                             <div class="model-field-header">
@@ -469,32 +511,32 @@
                                     <div class="model-field">
                                         <div class="model-field-header">
                                             <label class="model-field-label" for="new-model-key">独立 API KEY</label>
-                                            <span class="model-field-hint">选填 / 留空用全局</span>
+                                            <span class="model-field-hint">同一服务可留空</span>
                                         </div>
-                                        <input type="password" id="new-model-key" class="form-control" placeholder="留空则复用全局 API KEY">
+                                        <input type="password" id="new-model-key" class="form-control" placeholder="同一地址可跨协议使用全局密钥">
                                     </div>
                                     <div class="model-field">
                                         <div class="model-field-header">
                                             <label class="model-field-label" for="new-model-baseurl">独立 BASE URL</label>
                                             <span class="model-field-hint">选填 / 留空用全局</span>
                                         </div>
-                                        <input type="text" id="new-model-baseurl" class="form-control" placeholder="留空则复用全局 BASE URL">
+                                        <input type="text" id="new-model-baseurl" class="form-control" placeholder="使用独立密钥时请填写服务地址">
                                     </div>
                                 </div>
                             </div>
 
-                            <!-- 表单底部操作栏 -->
+                            
                             <div class="model-form-actions-footer">
                                 <button type="button" class="btn btn-cancel" onclick="cancelCustomModelEdit()">取消 / 收起</button>
-                                <button type="button" id="custom-model-submit-btn" class="btn btn-primary" onclick="saveCustomModelForm()">添加模型</button>
+                                <button type="button" id="custom-model-submit-btn" class="btn btn-primary" onclick="runListEdit(saveCustomModelForm)">添加模型</button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- 分类快速筛选胶囊栏 (轻量水平滑动) -->
+                    
                     <div id="model-category-filter-bar" class="model-cat-filter-bar"></div>
 
-                    <!-- 列表工具栏：全选、批量操作与搜索 -->
+                    
                     <div class="model-list-header">
                         <div class="model-list-header-left">
                             <label class="model-select-all-wrap" title="全选当前列表中的模型">
@@ -520,11 +562,30 @@
                         <input type="text" id="model-list-search" class="form-control" placeholder="🔍 搜索模型/备注/来源..." style="width:170px; height:28px; font-size:11.5px; padding:3px 8px;" oninput="renderCustomModelList()">
                     </div>
 
-                    <!-- 扩大可视高度的模型列表 -->
+                    
                     <div id="custom-model-list"></div>
                 </div>
 
 
+                </div>
+                <div class="settings-panel" data-settings-panel="agent">
+                    <p id="agent-help">先安装并登录对应的命令行工具（CLI），启用后可在节点中选择，无需画布 API Key。测试连接会发送一条简短请求。所选服务会收到提示词和参考图，测试和创作可能消耗账号额度。</p>
+                    <template id="agent-card-template">
+                    <section class="agent-card">
+                    <div class="agent-head">
+                    <div class="agent-identity"><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="m7 9 3 3-3 3M13 15h4"/></svg><h4 id="agent-label"></h4></div>
+                    <div class="agent-ops"><label for="agent-on">启用</label>
+                    <label class="toggle-switch"><input type="checkbox" id="agent-on" role="switch"><span class="toggle-slider"></span></label></div>
+                    <p id="agent-intro"></p>
+                    </div>
+                    <div class="agent-line" aria-live="polite">
+                    <div><span>安装状态</span><div id="agent-install" class="agent-state"><i></i><span>未检测</span></div></div>
+                    <div><span>登录状态</span><div id="agent-login" class="agent-state"><i></i><span>未检测</span></div></div>
+                    <div><span>连接状态</span><div id="agent-connection" class="agent-state"><i></i><span>未测试</span></div></div>
+                    <button class="btn btn-cancel" id="agent-test" type="button" aria-describedby="agent-help">测试连接</button>
+                    </div>
+                    </section>
+                    </template>
                 </div>
                 <div class="settings-panel" data-settings-panel="storage">
                     <div style="font-size: 12px; color: var(--text-soft); margin-bottom: 12px; display:flex; align-items:center; gap:6px;">
@@ -532,7 +593,7 @@
                         <span>所有核心配置与操作数据均安全保存在本地。</span>
                     </div>
 
-                    <!-- 画布存储总览卡片 -->
+                    
                     <div id="storage-overview-card" class="storage-overview-card">
                         <div class="storage-header-row">
                             <div>
@@ -548,16 +609,16 @@
                             </button>
                         </div>
 
-                        <!-- 视觉分段进度条 -->
+                        
                         <div id="storage-meter-bar" class="storage-meter-bar">
                             <div class="storage-meter-seg" style="width: 100%; background: var(--line);"></div>
                         </div>
 
-                        <!-- 颜色图例 -->
+                        
                         <div id="storage-meter-legend" class="storage-meter-legend"></div>
                     </div>
 
-                    <!-- 历史文件定时清理卡片 -->
+                    
                     <div id="storage-retention-card" class="storage-overview-card">
                         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 6px;">
                             <div style="display:flex; align-items:center; gap:6px;">
@@ -566,7 +627,7 @@
                             </div>
                             <span id="storage-clean-mode-badge" style="font-size:11px; padding:2px 8px; border-radius:var(--radius-sm); background:rgba(59,130,246,0.08); color:var(--accent); border:1px solid rgba(59,130,246,0.2);">默认 7 天</span>
                         </div>
-                        <p style="font-size:11.5px; color:var(--text-soft); margin:0 0 8px 0;">设定历史生成大图与临时文件的最长保留期限。画布开启运行时时间一到自动清理多余文件；当前画布正在使用的节点受保护绝不误删。</p>
+                        <p style="font-size:11.5px; color:var(--text-soft); margin:0 0 8px 0;">定期移除过期记录和已登记的闲置图片缓存。手动清理会跳过最近一分钟写入的图片。保留画布和撤销记录正在使用的图片，以及无法确认来源的文件。</p>
                         
                         <div class="storage-retention-control">
                             <span class="storage-retention-label">清理周期：</span>
@@ -590,7 +651,7 @@
                         </div>
                     </div>
 
-                    <!-- 分类存储明细卡片 -->
+                    
                     <div class="storage-overview-card">
                         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px;">
                             <div>
@@ -600,11 +661,11 @@
                             <span style="font-size:11px; color:var(--text-muted);" id="storage-detail-summary-count">--</span>
                         </div>
                         <div id="storage-category-list" class="storage-category-list">
-                            <!-- 动态由 refreshStorageBreakdownUI 填充 -->
+                            
                         </div>
                     </div>
 
-                    <!-- 自动下载卡片 -->
+                    
                     <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
                         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 6px;">
                             <span style="font-size:13px; font-weight:650; color:var(--text);">自动下载</span>
@@ -631,7 +692,7 @@
                         <p style="font-size: 11px; color: var(--text-muted); margin: 8px 0 0 0;">有参考图时默认沿用参考图文件名；若同名冲突，则自动追加后缀 <code>_1</code>、<code>_2</code>...</p>
                     </div>
 
-                    <!-- 本地目录卡片 -->
+                    
                     <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
                         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 10px;">
                             <div>
@@ -651,7 +712,7 @@
                                     <input type="text" id="cfg-main-data-directory" class="form-control" style="flex:1; min-width:0;" placeholder="默认：%AppData%\\Kaguya.Canvas">
                                     <button class="gd-btn" style="flex-shrink:0;" onclick="chooseNativeDownloadDirectory('cfg-main-data-directory')">选择</button>
                                     <button class="gd-btn" style="flex-shrink:0;" onclick="openConfiguredDirectory('mainDataDirectory')">打开</button>
-                                    <button class="gd-btn" style="flex-shrink:0; color: var(--accent); border-color: var(--accent-soft);" onclick="migrateAppDirectory('mainDataDirectory')">迁移数据</button>
+                                    <button class="gd-btn" style="flex-shrink:0; color: var(--accent); border-color: var(--accent-soft);" onclick="migrateAppDirectory('mainDataDirectory')">确认更改</button>
                                 </div>
                             </div>
                             <div>
@@ -664,20 +725,20 @@
                                     <input type="text" id="cfg-temp-directory" class="form-control" style="flex:1; min-width:0;" placeholder="默认：系统 Temp\\Kaguya.Canvas">
                                     <button class="gd-btn" style="flex-shrink:0;" onclick="chooseNativeDownloadDirectory('cfg-temp-directory')">选择</button>
                                     <button class="gd-btn" style="flex-shrink:0;" onclick="openConfiguredDirectory('tempDirectory')">打开</button>
-                                    <button class="gd-btn" style="flex-shrink:0; color: var(--accent); border-color: var(--accent-soft);" onclick="migrateAppDirectory('tempDirectory')">迁移数据</button>
+                                    <button class="gd-btn" style="flex-shrink:0; color: var(--accent); border-color: var(--accent-soft);" onclick="migrateAppDirectory('tempDirectory')">确认更改</button>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- 云同步配置卡片 -->
+                    
                     <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; margin-bottom: 14px;">
                         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px;">
                             <div>
                                 <span style="font-size:13px; font-weight:650; color:var(--text);">云端数据同步</span>
-                                <p style="font-size:11.5px; color:var(--text-soft); margin:2px 0 0 0;">将所有配置安全备份至云端，以便在多台设备间同步</p>
+                                <p style="font-size:11.5px; color:var(--text-soft); margin:2px 0 0 0;">云备份含接口、模型、图床和 MCP 密钥，含接口记忆、余额查询凭据和 WebDAV 账号密码。文件未另加密，请勿分享。不含本机路径、生成历史和最近文件。</p>
                             </div>
-                            <span id="gd-status" style="font-size:11px; color:var(--text-muted);">
+                            <span id="gd-status" style="font-size:11px; color:var(--text-muted); white-space:nowrap; margin-left:8px;">
                                 <span class="gd-status-dot disconnected"></span>未连接
                             </span>
                         </div>
@@ -703,8 +764,8 @@
                             </div>
                             <div style="margin-top:8px;">
                                 <label style="font-size:11px; color:var(--text-soft); display:inline-flex; align-items:center; gap:6px; cursor:pointer; user-select:none;">
-                                    <input type="checkbox" id="cfg-gdrive-auto-backup" onchange="toggleGDriveAutoBackup(this.checked)" style="width:14px; height:14px; accent-color:var(--accent);">
-                                    <span>关闭设置时自动备份至 Google Drive（保留每天最新备份，自动清理超 15 天旧文件）</span>
+                                    <input type="checkbox" id="cfg-gdrive-auto-backup" disabled onchange="toggleGDriveAutoBackup(this.checked)" style="width:14px; height:14px; accent-color:var(--accent);">
+                                    <span><span id="gd-auto-backup-note"></span>关闭设置时自动备份到当前 Google 账号（当天全留，跨日备份成功后，前 14 个备份日各留最新一份。北京时间早 8 点分日）</span>
                                 </label>
                             </div>
                             <p style="font-size:10px; color:var(--text-muted); margin:4px 0 0 0;" id="gd-last-sync"></p>
@@ -724,18 +785,18 @@
                         <p style="font-size:10px; color:var(--text-muted); margin:6px 0 0 0;">温馨提示：若在网页版使用 WebDAV 备份，请确保您的 WebDAV 服务器已允许跨域资源共享 (CORS)。</p>
                     </div>
 
-                    <!-- 配置备份卡片 -->
+                    
                     <div style="background: var(--surface-strong); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px;">
                         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                             <div>
                                 <span style="font-size:13px; font-weight:650; color:var(--text);">配置备份与恢复</span>
-                                <p style="font-size:11.5px; color:var(--text-soft); margin:3px 0 0 0;">手动将当前的接口配置和节点布局导出备份，或从备份文件导入还原</p>
+                                <p style="font-size:11.5px; color:var(--text-soft); margin:3px 0 0 0;">普通导出不含画布、密钥、密码和本机路径。从文件导入只恢复设置、模型和收藏。</p>
                             </div>
                             <div style="display:flex; gap: 8px; flex-wrap:wrap;">
                                 <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px;" onclick="importConfig()">导入配置</button>
                                 <button class="btn btn-primary" style="font-size: 12px; padding: 6px 12px;" onclick="exportConfig()">导出备份</button>
-                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px; color: #ef4444; border-color: #fecaca;" onclick="clearLocalConfig()">清空本地配置</button>
-                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px; color: #ef4444; border-color: #fecaca;" onclick="clearLocalCache()">清空本地缓存</button>
+                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px; color: #ef4444; border-color: #fecaca;" onclick="clearLocalConfig()">恢复出厂设置</button>
+                                <button class="btn btn-cancel" style="font-size: 12px; padding: 6px 12px; color: #ef4444; border-color: #fecaca;" onclick="clearGenerationHistory()">清除历史记录</button>
                             </div>
                         </div>
                     </div>
@@ -744,7 +805,7 @@
                     <div id="shortcut-settings-root"></div>
                 </div>
                 <div class="settings-panel" data-settings-panel="other">
-                    <!-- 分组 1: 画布与视口交互 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -833,7 +894,7 @@
                         </div>
                     </div>
 
-                    <!-- 分组 2: 生成与流程控制 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -919,7 +980,7 @@
                         </div>
                     </div>
 
-                    <!-- 分组 3: 图像与导入处理 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -974,7 +1035,7 @@
                         </div>
                     </div>
 
-                    <!-- 分组 4: 系统与性能诊断 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -1000,13 +1061,25 @@
                             </div>
                             <div class="settings-group-item">
                                 <div class="settings-group-main">
-                                    <span class="settings-item-title">调试模式</span>
-                                    <p class="settings-item-desc">开启后，将在画布角落展示性能监控面板，并实时记录渲染耗时、API 响应、错误信息、卡顿长任务以及本地通信日志。</p>
+                                    <span class="settings-item-title">运行日志</span>
+                                    <p class="settings-item-desc">仅在本机记录关键操作和故障，最多保留 3 天、10 MB。关闭后停止新增，仍可导出已有记录。</p>
                                 </div>
                                 <div class="settings-group-action" style="display:flex; align-items:center; gap:8px;">
-                                    <button class="btn btn-cancel" type="button" style="font-size:11.5px; padding:5px 10px;" onclick="exportPerformanceDiagnostic()">导出诊断包</button>
+                                    <button class="btn btn-cancel" type="button" id="export-operation-log" title="导出本机运行记录和诊断摘要，不含图片、提示词、文件名和密钥">导出日志包</button>
                                     <label class="toggle-switch">
-                                        <input type="checkbox" id="cfg-debug-mode">
+                                        <input type="checkbox" id="cfg-operation-logging" aria-label="运行日志" checked>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">调试模式</span>
+                                    <p class="settings-item-desc">显示性能监控面板，部分生图和上传请求需要逐次确认。日常排查无需开启。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="cfg-debug-mode" aria-label="调试模式">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
@@ -1016,12 +1089,12 @@
                 </div>
 
                 <div class="settings-panel" data-settings-panel="font">
-                    <!-- 隐藏原先的单一字体配置元素以确保向下兼容 -->
+                    
                     <input type="hidden" id="cfg-font-source" value="system">
                     <input type="hidden" id="cfg-font-family" value="Microsoft YaHei">
                     <input type="hidden" id="cfg-font-file-path" value="">
 
-                    <!-- 中文字体配置卡片 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -1034,7 +1107,7 @@
                         </div>
                         
                         <div class="settings-group-list">
-                            <!-- 中文字体来源行 -->
+                            
                             <div class="settings-group-item">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">中文字体来源方式</span>
@@ -1049,7 +1122,7 @@
                                 </div>
                             </div>
 
-                            <!-- 中文系统字体选择行 -->
+                            
                             <div id="group-font-system-zh" class="settings-group-item">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">选择系统中文字体</span>
@@ -1068,7 +1141,7 @@
                                 </div>
                             </div>
 
-                            <!-- 中文本地文件选择行 -->
+                            
                             <div id="group-font-file-zh" class="settings-group-item" style="display: none;">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">选择本地中文字体文件</span>
@@ -1082,7 +1155,7 @@
                         </div>
                     </div>
 
-                    <!-- 英文字体配置卡片 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -1095,7 +1168,7 @@
                         </div>
                         
                         <div class="settings-group-list">
-                            <!-- 英文字体来源行 -->
+                            
                             <div class="settings-group-item">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">英文字体来源方式</span>
@@ -1110,7 +1183,7 @@
                                 </div>
                             </div>
 
-                            <!-- 英文系统字体选择行 -->
+                            
                             <div id="group-font-system-en" class="settings-group-item">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">选择系统英文字体</span>
@@ -1129,7 +1202,7 @@
                                 </div>
                             </div>
 
-                            <!-- 英文本地文件选择行 -->
+                            
                             <div id="group-font-file-en" class="settings-group-item" style="display: none;">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">选择本地英文字体文件</span>
@@ -1143,7 +1216,7 @@
                         </div>
                     </div>
 
-                    <!-- 全局字重与预览卡片 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -1156,7 +1229,7 @@
                         </div>
                         
                         <div class="settings-group-list">
-                            <!-- 全局基础字重行 -->
+                            
                             <div class="settings-group-item" style="padding: 14px 0;">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">全局基础字重 (基准粗细)</span>
@@ -1177,7 +1250,7 @@
                                 </div>
                             </div>
 
-                            <!-- 实时效果预览区 -->
+                            
                             <div style="padding: 14px 0 12px 0;">
                                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px;">
                                     <span style="font-size: 12px; font-weight: 650; color: var(--text-soft); letter-spacing: 0.02em;">多层级字体效果实时对照</span>
@@ -1203,7 +1276,7 @@
                 </div>
 
                 <div class="settings-panel" data-settings-panel="mcp">
-                    <!-- MCP 本地服务配置卡片 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -1283,7 +1356,7 @@
                         </div>
                     </div>
 
-                    <!-- MCP 独立操作记录卡片 -->
+                    
                     <div class="settings-group-card">
                         <div class="settings-group-header">
                             <div class="settings-group-header-left">
@@ -1309,7 +1382,7 @@
         </div>
     </div>
 
-    <!-- Google Drive 云端备份文件管理弹窗 -->
+    
     <div id="modal-gdrive-files" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10500;">
         <div class="modal-card" style="max-width: 680px; width: 92%; max-height: 85vh; display: flex; flex-direction: column;">
             <div class="modal-header">
@@ -1322,7 +1395,7 @@
                 </button>
             </div>
             <div style="padding: 10px 20px 4px 20px; font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;">
-                <span>已连接账号与云端文件清单（保留每天最新备份，最多保存 15 天）</span>
+                <span>已连接账号与云端文件清单（当天全留，跨日备份成功后，前 14 个备份日各留最新一份。北京时间早 8 点分日）</span>
                 <button class="gd-btn" onclick="refreshGDriveFilesList()" style="font-size: 11px; padding: 3px 8px;">
                     <svg class="svg-icon" style="width:0.85em; height:0.85em;" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg> 刷新列表
                 </button>
@@ -1336,7 +1409,7 @@
         </div>
     </div>
 
-    <!-- 启动时恢复上一次画布确认弹窗 -->
+    
     <div id="startup-restore-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10800;">
         <div class="modal-card startup-restore-confirm-card">
             <div class="modal-header startup-restore-confirm-header">
@@ -1370,7 +1443,7 @@
         </div>
     </div>
 
-    <!-- 全局自定义确认弹窗 -->
+    
     <div id="global-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 11000;">
         <div class="modal-card global-confirm-card">
             <div class="modal-header global-confirm-header">
@@ -1383,16 +1456,16 @@
                 </button>
             </div>
             <div class="modal-body global-confirm-body">
-                <p id="global-confirm-message" style="white-space: pre-wrap; line-height: 1.6; margin: 0;"></p>
+                <p id="global-confirm-message" style="overflow-wrap:anywhere; white-space: pre-wrap; line-height: 1.6; margin: 0;"></p>
             </div>
-            <div class="modal-footer global-confirm-footer">
+            <div class="modal-footer global-confirm-footer" style="flex-wrap:wrap;">
                 <button class="btn btn-cancel" id="global-confirm-cancel-btn" type="button">取消<span class="kbd-hint">N</span></button>
                 <button class="btn btn-primary" id="global-confirm-ok-btn" type="button">确定<span class="kbd-hint">Y</span></button>
             </div>
         </div>
     </div>
 
-    <!-- 图片等量替换确认弹窗 -->
+    
     <div id="image-replace-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true">
         <div class="modal-card image-replace-confirm-card">
             <div class="modal-header">
@@ -1417,7 +1490,7 @@
         </div>
     </div>
 
-    <!-- 调试模式请求二次确认弹窗 -->
+    
     <div id="debug-request-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10000;">
         <div class="modal-card debug-request-confirm-card">
             <div class="modal-header debug-request-confirm-header">
@@ -1452,7 +1525,7 @@
         </div>
     </div>
 
-    <!-- API 模型同步与导入弹窗 -->
+    
     <div id="api-model-sync-modal" class="modal-overlay" role="dialog" aria-modal="true" style="z-index: 10600;">
         <div class="modal-card api-sync-modal-card">
             <div class="modal-header api-sync-modal-header">
@@ -1513,7 +1586,7 @@
                 </div>
                 <div class="api-sync-footer-actions">
                     <button type="button" class="btn btn-cancel" onclick="closeApiModelSyncModal()">取消</button>
-                    <button type="button" class="btn btn-primary" id="api-sync-import-btn" onclick="importSelectedApiModels()">导入所选模型 (0)</button>
+                    <button type="button" class="btn btn-primary" id="api-sync-import-btn" onclick="runListEdit(importSelectedApiModels)">导入所选模型 (0)</button>
                 </div>
             </div>
         </div>
@@ -1625,7 +1698,7 @@
                             <div class="help-shortcut-list">
                                 <div class="help-shortcut-item"><span class="help-kbd">原图不怕丢</span><span>复制或拖入的本地图片，画布会在后台自动做物理缓存备份。即使你删除了电脑上的原始图片，画布大图与 PS 导入也绝不失效。</span></div>
                                 <div class="help-shortcut-item"><span class="help-kbd">自动保存防崩</span><span>开启自动保存后，即使电脑意外断电，再次打开也能最大程度恢复到最后一次的连线与生成状态。</span></div>
-                                <div class="help-shortcut-item"><span class="help-kbd">标签与云备份</span><span>顶部标签栏支持像浏览器一样极速新建、切换多块画布；可在设置中配好 WebDAV 自动同步到您的个人云盘。</span></div>
+                                <div class="help-shortcut-item"><span class="help-kbd">标签与云备份</span><span>顶部标签栏可新建、切换画布。WebDAV 可手动备份和恢复配置，Google Drive 可在关闭设置时自动备份。本机按账号记住开关，新账号需单独开启。云备份包含密钥和密码，请勿分享。</span></div>
                             </div>
                         </div>
 
@@ -1643,11 +1716,11 @@
         </div>
     </div>
 
-    <!-- === 大图预览 (Lightbox 核心工具性能版) === -->
+    
     <div id="lightbox">
         <button class="lb-close" onclick="closeLightbox()"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
         <button class="lb-nav lb-prev" onclick="navLightbox(-1)"><svg class="svg-icon" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button>
-        <!-- 对比模式专用图片名铭牌：平时隐藏，位于图片外侧左上方与右上方，绝不遮挡画面 -->
+        
         <div class="lb-compare-name-tags" id="lb-compare-name-tags">
             <div class="lb-compare-tag" id="lb-compare-name-left"></div>
             <div class="lb-compare-tag" id="lb-compare-name-right"></div>
@@ -1739,7 +1812,7 @@
         </button>
     </div>
 
-    <!-- === 选中节点专属右键菜单 === -->
+    
     <div id="selection-context-menu" role="menu" aria-label="选中节点操作">
         <div class="menu-item" role="menuitem" data-action="copy-nodes">
             <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
@@ -1751,7 +1824,7 @@
         </div>
     </div>
 
-    <!-- === 生图与花费统计明细浮层 === -->
+    
     <div id="status-gen-stats-popover" class="status-stats-popover" role="dialog" aria-label="生图与花费统计明细" aria-hidden="true"></div>
 
     <div id="align-panel">
@@ -1778,12 +1851,12 @@
         <button class="align-btn" data-align="smart" title="智能整理"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 7h6"/><path d="M14 7h6"/><path d="M10 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z"/><path d="M4 17h10"/><path d="M18 17h2"/><path d="M14 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z"/></svg></button>
     </div>
 
-    <!-- 标签页历史记录下拉菜单 -->
+    
     <div id="canvas-tab-history-menu">
         <div id="canvas-tab-history-list"></div>
     </div>
 
-    <!-- Dock 历史记录模式右键菜单 -->
+    
     <div id="dock-history-context-menu" class="dock-history-context-menu" role="menu" aria-label="历史记录模式">
         <div class="menu-item" role="menuitem" data-mode="pinned">
             <svg class="svg-icon" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
@@ -1802,7 +1875,7 @@
         </div>
     </div>
 
-    <!-- 画布主右键菜单 -->
+    
     <div id="context-menu" role="menu" aria-label="新建节点">
         <div class="menu-item" role="menuitem" data-action="add-node" data-type="ai" data-title="绘图"><svg class="svg-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg> 绘图</div>
         <div class="menu-item" role="menuitem" data-action="add-node" data-type="parallel" data-title="并行"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 9v6"/><path d="M9 6h6"/></svg> 并行</div>
@@ -1820,7 +1893,7 @@
         <div class="menu-item" role="menuitem" data-action="add-node" data-type="preview" data-title="预览"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> 预览</div>
     </div>
 
-    <!-- === 图片专属右键菜单 === -->
+    
     <div id="img-context-menu" role="menu" aria-label="图片操作">
         <div class="menu-item" role="menuitem" data-action="copy-img">
             <svg class="svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
@@ -1858,58 +1931,86 @@
     </div>
     <div id="canvas-pan-shield" aria-hidden="true"></div>
 
-    <script src="js/core/constants.js"></script>
-    <script src="js/core/event-bus.js"></script>
-    <script src="js/core/utils.js"></script>
+    <script src="js/core/constants.js?v=9.0"></script>
+    <script src="js/core/event-bus.js?v=9.0"></script>
+    <script src="js/core/utils.js?v=9.0"></script>
     <script src="js/core/morph-engine.js"></script>
-    <script src="js/core/storage.js"></script>
-    <script src="js/core/config.js?v=7.95"></script>
-    <script src="js/render/node-registry.js"></script>
-    <script src="js/core/state.js?v=8.60"></script>
-    <script src="js/features/history.js?v=8.49"></script>
-    <script src="js/features/prompt.js?v=8.69"></script>
-    <script src="js/features/images.js?v=8.81"></script>
-    <script src="js/features/workspace-archive.js"></script>
-    <script src="js/features/kagyv.js"></script>
-    <script src="js/features/workspace-tabs.js?v=7.91"></script>
-    <script src="js/features/crop.js"></script>
-    <script src="js/features/image-processor.js?v=8.50"></script>
-    <script src="js/features/camera-angle.js"></script>
-    <script src="js/features/preview-split.js"></script>
-    <script src="js/features/preview-regenerate.js"></script>
-    <script src="js/features/lightbox.js?v=8.72"></script>
-    <script src="js/features/shortcuts.js?v=7.96"></script>
-    <script src="js/features/shortcut-tips.js?v=7.91"></script>
-    <script src="js/services/api-debug.js?v=8.22"></script>
-    <script src="js/services/api-providers.js?v=8.82"></script>
-    <script src="js/services/api-transport.js?v=8.50"></script>
-    <script src="js/services/api.js?v=8.74"></script>
-    <script src="js/features/models.js?v=5.12"></script>
-    <script src="js/features/settings.js"></script>
-    <script src="js/services/webdav.js"></script>
-    <script src="js/services/gdrive.js"></script>
-    <script src="js/render/node-helpers.js?v=5.63"></script>
-    <script src="js/render/node-autosize.js?v=8.73"></script>
-    <script src="js/render/canvas-edge-layer.js?v=8.64"></script>
-    <script src="js/render/render-edges.js?v=8.61"></script>
-    <script src="js/render/render-nodes.js?v=8.76"></script>
-    <script src="js/render/node-ai-favorites.js?v=8.69"></script>
-    <script src="js/render/node-plugins.js?v=8.22"></script>
-    <script src="js/features/text-line-split.js"></script>
-    <script src="js/features/canvas-themes.js?v=8.55"></script>
-    <script src="js/features/dock-customizer.js?v=8.81"></script>
-    <script src="js/interaction/dom.js?v=8.82"></script>
-    <script src="js/interaction/canvas-navigator.js?v=8.64"></script>
-    <script src="js/interaction/interaction.js?v=8.70"></script>
-    <script src="js/interaction/touch-interaction.js?v=8.60"></script>
-    <script src="js/features/canvas-status.js?v=8.68"></script>
-    <script src="js/interaction/edge-gestures.js"></script>
-    <script src="js/interaction/events.js?v=8.67"></script>
-    <script src="js/interaction/drag-paste.js?v=8.75"></script>
+    <script src="js/core/storage.js?v=9.0"></script>
+    <script src="js/core/native-bridge.js?v=9.0"></script>
+    <script src="js/core/config.js?v=9.0"></script>
+    <script src="js/services/configuration-backup.js?v=9.0"></script>
+    <script src="js/features/settings-form.js?v=9.0"></script>
+    <script src="js/features/app-notifications.js?v=9.0"></script>
+    <script src="js/core/directory-settings.js?v=9.0"></script>
+    <script src="js/core/custom-select.js?v=9.0"></script>
+    <script src="js/core/font-settings.js?v=9.0"></script>
+    <script src="js/render/node-registry.js?v=9.0"></script>
+    <script src="js/core/state.js?v=9.0"></script>
+    <script src="js/core/generation-history-store.js?v=9.0"></script>
+    <script src="js/features/history.js?v=9.0"></script>
+    <script src="js/features/prompt.js?v=9.0"></script>
+    <script src="js/features/images.js?v=9.0"></script>
+    <script src="js/features/photoshop-import.js?v=9.0"></script>
+    <script src="js/features/workspace-archive.js?v=9.0"></script>
+    <script src="js/features/kagyv.js?v=9.0"></script>
+    <script src="js/features/workspace-tabs.js?v=9.0"></script>
+    <script src="js/features/crop.js?v=9.0"></script>
+    <script src="js/features/image-processor.js?v=9.0"></script>
+    <script src="js/features/camera-angle.js?v=9.0"></script>
+    <script src="js/features/preview-split.js?v=9.0"></script>
+    <script src="js/features/preview-regenerate.js?v=9.0"></script>
+    <script src="js/features/lightbox.js?v=9.0"></script>
+    <script src="js/features/shortcuts.js?v=9.0"></script>
+    <script src="js/features/shortcut-tips.js?v=9.0"></script>
+    <script src="js/render/workspace-view.js?v=9.0"></script>
+    <script src="js/render/generation-view.js?v=9.0"></script>
+    <script src="js/services/local-agent.js?v=9.0"></script>
+    <script src="js/services/lovart.js?v=9.0"></script>
+    <script src="js/services/generation-runtime.js?v=9.0"></script>
+    <script src="js/services/api-providers.js?v=9.0"></script>
+    <script src="js/services/api-debug.js?v=9.0"></script>
+    <script src="js/services/api-transport.js?v=9.0"></script>
+    <script src="js/services/generation-requests.js?v=9.0"></script>
+    <script src="js/services/generation-results.js?v=9.0"></script>
+    <script src="js/features/generation-preview.js?v=9.0"></script>
+    <script src="js/services/generation-inputs.js?v=9.0"></script>
+    <script src="js/services/generation-scheduler.js?v=9.0"></script>
+    <script src="js/services/api.js?v=9.0"></script>
+    <script src="js/features/models.js?v=9.0"></script>
+    <script src="js/features/settings.js?v=9.0"></script>
+    <script src="js/services/webdav.js?v=9.0"></script>
+    <script src="js/services/gdrive.js?v=9.0"></script>
+    <script src="js/render/node-helpers.js?v=9.0"></script>
+    <script src="js/render/node-autosize.js?v=9.0"></script>
+    <script src="js/render/canvas-edge-layer.js?v=9.0"></script>
+    <script src="js/render/render-edges.js?v=9.0"></script>
+    <script src="js/render/generation-editor.js?v=9.0"></script>
+    <script src="js/render/render-nodes.js?v=9.0"></script>
+    <script src="js/render/node-ai-favorites.js?v=9.0"></script>
+    <script src="js/render/node-plugins.js?v=9.0"></script>
+    <script src="js/features/text-line-split.js?v=9.0"></script>
+    <script src="js/features/canvas-themes.js?v=9.0"></script>
+    <script src="js/features/dock-customizer.js?v=9.0"></script>
+    <script src="js/interaction/dom.js?v=9.0"></script>
+    <script src="js/interaction/canvas-navigator.js?v=9.0"></script>
+    <script src="js/interaction/interaction.js?v=9.0"></script>
+    <script src="js/interaction/touch-interaction.js?v=9.0"></script>
+    <script src="js/features/canvas-status.js?v=9.0"></script>
+    <script src="js/interaction/edge-gestures.js?v=9.0"></script>
+    <script src="js/interaction/events.js?v=9.0"></script>
+    <script src="js/interaction/drag-paste.js?v=9.0"></script>
     <script src="js/features/external-image-import.js"></script>
-    <script src="js/features/sketch-pad.js?v=6.44"></script>
+    <script src="js/features/sketch-pad.js?v=9.0"></script>
     <script src="js/interaction/main.js"></script>
-    <script src="js/features/debug-monitor.js?v=8.64"></script>
-    <script src="js/features/mcp-bridge.js?v=8.83"></script>
+    <script src="js/core/operation-log.js?v=9.0"></script>
+    <script src="js/features/debug-log-package.js?v=9.0"></script>
+    <script src="js/features/debug-monitor.js?v=9.0"></script>
+    <script src="js/features/mcp-bridge.js?v=9.0"></script>
+    <dialog id="update-summary" aria-labelledby="update-title">
+        <div class="modal-header"><h3 id="update-title"></h3></div>
+        <div class="update-content" id="update-changes"></div>
+        <form method="dialog" class="modal-footer"><button class="btn btn-primary" autofocus>知道了</button></form>
+    </dialog>
+    <script src="js/features/desktop-update.js"></script>
 </body>
 </html>

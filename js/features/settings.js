@@ -1,53 +1,144 @@
-// === 配置管理 ===
-        function exportConfig() {
-            const config = {
-                aiConfig: aiConfig,
-                storageConfig: storageConfig,
-                appSettings: appSettings,
-                canvasTheme: localStorage.getItem('kaguya_canvas_theme_v1') || 'kaguya',
-                coldgridThemeSettings: typeof getColdgridThemeSettings === 'function' ? getColdgridThemeSettings() : JSON.parse(localStorage.getItem('kaguya_coldgrid_theme_settings_v1') || '{}'),
-                customModels: typeof getCustomModels === 'function' ? getCustomModels() : [],
-                favoriteModels: typeof getFavoriteModels === 'function' ? getFavoriteModels() : [],
-                favoriteAIParams: typeof getFavoriteAIParams === 'function' ? getFavoriteAIParams() : [],
-                favoritePrompts: typeof getFavoritePrompts === 'function' ? getFavoritePrompts() : [],
-                favoriteReversePrompts: typeof getFavoriteReversePrompts === 'function' ? getFavoriteReversePrompts() : [],
-                nodePresets: typeof getNodePresets === 'function' ? getNodePresets() : []
-            };
-            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(config, null, 2));
+
+        async function exportConfig() {
+            let json;
+            try { json = JSON.stringify(collectFullConfig(), null, 2); }
+            catch (error) { showToast('导出失败，' + error.message); return; }
+
+            if (window.nativeBridge?.isAvailable()) {
+
+                try {
+                    const saved = await window.nativeBridge.request('exportConfigBackup', { configJson: json });
+                    if (!/^canvas_ai_config(?:_[1-9]\d*)?\.json$/.test(saved?.name || '')) {
+                        throw new Error('缺少备份回执');
+                    }
+                    showToast('配置备份已保存到下载目录：' + saved.name);
+                } catch {
+                    showToast('未确认配置备份已保存，请先检查下载目录再重试');
+                }
+                return;
+            }
+
             const a = document.createElement('a');
-            a.setAttribute("href", dataStr);
+            a.setAttribute("href", "data:text/json;charset=utf-8," + encodeURIComponent(json));
             a.setAttribute("download", "canvas_ai_config.json");
             document.body.appendChild(a);
             a.click();
             a.remove();
-            showToast("配置文件已生成并下载");
+            showToast("已请求下载配置备份，请在浏览器中确认");
+        }
+        function reloadAfterConfigChange(message, delay, factory = false) {
+            showToast(message, factory ? delay : undefined);
+            setTimeout(() => {
+                if (window.hasUnsavedWorkspaces?.() || window.canvasDirty || (factory && factoryResetBusy())) {
+                    showToast(factory ? '已暂停刷新，请等任务结束并保存画布后手动刷新。' : '还有画布未保存，已暂停刷新。请保存后手动刷新。', 5000);
+                    return;
+                }
+                location.reload();
+            }, delay);
+        }
+
+        function factorySettingsChanges() {
+            const preferences = new Set(['chat_model', 'cached_api_models', 'history_sidebar_width',
+                'canvas_array_align_columns', 'canvas_tabs_hidden', 'canvas_status_collapsed', 'sketch_pad_prefs_v2']);
+            const changes = new Map();
+            for (const key of Object.keys(localStorage)) {
+
+                if (key === historyKey || key === GEN_STATS_KEY || key === configRevisionKey) continue;
+                if (/^(ai_|sys_|kaguya[_.]|canvas\.localAgent\.)/.test(key) || preferences.has(key)) changes.set(key, null);
+            }
+            return changes;
+        }
+
+        function factoryResetBusy() {
+            let busy = window.isWorkspaceFileBusy?.() || window.isCanvasClipboardPending?.() || !!window.photoshopImportCancelHandler;
+            window.canvasTabs?.forEachWorkspaceSnapshot(tab => {
+                if (tab.nodes?.some(node => node.isGenerating || node.activeGenerationStarts?.length)) busy = true;
+            });
+            return !!busy;
         }
 
         async function clearLocalConfig() {
-            if (!await showCustomConfirm('⚠️ 确定要清空并重置所有本地配置吗？\n\n此操作将永久删除本机保存的全部 API 密钥、自定义模型配置及本地路径设置。云端备份的数据将不受影响。\n\n此操作不可撤销，请谨慎操作！', '清空配置确认')) return;
-            const keys = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const k = localStorage.key(i);
-                if (k && (k.indexOf('ai_') === 0 || k.indexOf('sys_') === 0 || k.indexOf('kaguya_') === 0) && k !== 'sys_gdrive_was_connected' && k !== 'ai_generation_history') {
-                    keys.push(k);
-                }
+            if (clearingHistory || storageCleanupPending || !driveSession) {
+                showToast('正在清理或切换账号，请稍后再试');
+                return;
             }
-            keys.forEach(k => localStorage.removeItem(k));
-            forcePersistConfig();
-            showToast('本地配置已清空，即将刷新页面');
-            setTimeout(() => location.reload(), 1000);
-        }
+            const revision = configRevision;
+            const confirm = '请先保存需要的画布和图片。将清空本机设置、密钥、收藏、历史、统计和最近打开记录，退出本机 Google 账号，清理临时文件和缓存，重启后使用默认目录。\n\n保留工程、原图、手动及自动下载的图片、云端备份、正在使用或来源不明的文件。此操作不可撤销。';
+            if (!await showCustomConfirm(confirm, '恢复出厂设置')) return;
+            if (clearingHistory || storageCleanupPending || !driveSession) {
+                showToast('正在清理或切换账号，请稍后再试');
+                return;
+            }
+            clearingHistory = storageCleanupPending = true;
+            try {
+                const path = window.getConfiguredDirectoryPath('tempDirectory');
+                const main = window.getConfiguredDirectoryPath('mainDataDirectory');
+                try {
+                    commitConfiguration(factorySettingsChanges(), revision, { factory: true });
+                } catch (error) {
+                    showToast('清空失败，' + error.message);
+                    return;
+                }
+                showToast('正在恢复出厂设置，请勿关闭画布', 15000);
+                const failed = [];
+                async function clearPart(name, action) {
+                    try {
+                        if (await action() !== false) return true;
+                    } catch {   }
+                    failed.push(name);
+                    return false;
+                }
+                const cleared = await clearPart('生成历史', async () => {
+                    await prepareHistoryClear();
+                    await clearConfirmedHistory();
+                });
+                await clearPart('生成统计', () => window.resetCanvasGenStats('factory'));
+                await clearPart('操作记录', async () => {
+                    await window.operationLog.clear();
+                    window.refreshOperationHistoryIfVisible?.();
+                });
+                await clearPart('最近打开记录', () => window.canvasTabs.clearRecentHandles());
+                let freed = '', restart = false;
+                await clearPart('桌面设置或 Google 登录', async () => {
 
-        async function clearLocalCache() {
-            if (!await showCustomConfirm('⚠️ 确定要清除本地生成的临时缓存吗？\n\n此操作将清空本机已生成的历史大图缓存、临时缩略图记录以及剪贴板临时文件。这不会清空您的 API 密钥、模型及存储配置，也不会影响您当前画布上的已有节点。\n\n清理后，历史图片节点可能需要重新加载。是否继续？', '清除缓存确认')) return;
-            localStorage.removeItem('ai_generation_history');
-            window.globalHistory = [];
-            if (typeof renderHistoryList === 'function') renderHistoryList();
-            if (typeof forcePersistConfig === 'function') forcePersistConfig();
-            showToast('本地缓存已清空');
+                    let protectPaths = [];
+                    let cleanImages = cleared && !!window.canvasTabs?.forEachWorkspaceSnapshot;
+                    try {
+                        if (cleanImages) protectPaths = factoryImageProtection();
+                    } catch { cleanImages = false; }
+                    const result = await resetDesktopData({ main, path, cleanImages, busy: factoryResetBusy(), protectPaths });
+                    if (!result) return;
+                    restart = result.restartRequired !== false;
+                    if (!result.settingsReset) failed.push('默认目录');
+                    if (!result.googleCleared) failed.push('Google 登录');
+                    if (result.updateReset === false) failed.push('更新偏好');
+                    if (result.tempDirectory && result.tempDirectory !== path) {
+                        window.__KAGUYA_TEMP_DIR__ = storageConfig.tempDirectory = result.tempDirectory;
+                        observedSettings.storageConfig.tempDirectory = result.tempDirectory;
+                        window.refreshAppDirectoryInfo?.();
+                    }
+                    if (result.failedCount || !cleanImages) failed.push('部分缓存');
+                    freed = '，已释放 ' + window.formatStorageBytes(result.freedBytes) + '，保留在用和来源不明的文件';
+                });
+                if (failed.length) {
+                    showToast('部分项目未清除（' + failed.join('、') + '）' + freed + '。请稍后重试', 10000);
+                    return;
+                }
+                const message = '已恢复出厂设置' + freed;
+                if (restart || factoryResetBusy() || window.hasUnsavedWorkspaces?.() || window.canvasDirty) {
+                    showToast(message + '。请保存画布后重新打开应用', 10000);
+                } else {
+                    reloadAfterConfigChange(message, 4000, true);
+                }
+            } finally {
+                clearingHistory = storageCleanupPending = false;
+            }
         }
 
         function importConfig() {
+            if (!flushPendingSettings()) return;
+            const revision = configRevision;
+            const before = captureRestoreSettings();
             const input = document.createElement('input');
             input.type = 'file';
             input.accept = '.json';
@@ -55,62 +146,13 @@
                 const file = e.target.files[0];
                 if (!file) return;
                 const reader = new FileReader();
-                reader.onload = ev => {
+                reader.onload = async ev => {
                     try {
                         const config = JSON.parse(ev.target.result);
-                        if (config.aiConfig) {
-                            Object.assign(aiConfig, config.aiConfig);
-                            persistAiConfigValues(aiConfig);
-                        }
-                        if (config.storageConfig) {
-                            localStorage.setItem('sys_path_cache', config.storageConfig.cachePath || '');
-                            storageConfig.cachePath = config.storageConfig.cachePath || '';
-                            localStorage.setItem('sys_auto_download', String(!!config.storageConfig.autoDownload));
-                            storageConfig.autoDownload = !!config.storageConfig.autoDownload;
-                            localStorage.setItem('sys_manual_download_path', config.storageConfig.manualDownloadPath || '');
-                            storageConfig.manualDownloadPath = config.storageConfig.manualDownloadPath || '';
-                            localStorage.setItem('sys_auto_download_path', config.storageConfig.autoDownloadPath || '');
-                            storageConfig.autoDownloadPath = config.storageConfig.autoDownloadPath || '';
-                            const restoredTempDirectory = config.storageConfig.tempDirectory || config.storageConfig.photoshopCachePath || '';
-                            localStorage.setItem('sys_main_data_directory', config.storageConfig.mainDataDirectory || '');
-                            storageConfig.mainDataDirectory = config.storageConfig.mainDataDirectory || '';
-                            localStorage.setItem('sys_temp_directory', restoredTempDirectory);
-                            storageConfig.tempDirectory = restoredTempDirectory;
-                            if (config.storageConfig.mode) {
-                                localStorage.setItem('sys_storage_mode', config.storageConfig.mode);
-                                storageConfig.mode = config.storageConfig.mode;
-                            }
-                            ['webdavUrl','webdavUser','webdavPass','webdavFile'].forEach(k => {
-                                if (config.storageConfig[k] !== undefined) storageConfig[k] = config.storageConfig[k];
-                            });
-                            localStorage.setItem('sys_webdav_url', storageConfig.webdavUrl || '');
-                            localStorage.setItem('sys_webdav_user', storageConfig.webdavUser || '');
-                            localStorage.setItem('sys_webdav_pass', storageConfig.webdavPass || '');
-                            localStorage.setItem('sys_webdav_file', storageConfig.webdavFile || 'kaguyav-canvas-config-v2.json');
-                        }
-                        if (config.appSettings) {
-                            Object.assign(appSettings, config.appSettings);
-                            persistAppSettings();
-                        }
-                        if (config.canvasTheme) {
-                            localStorage.setItem('kaguya_canvas_theme_v1', config.canvasTheme);
-                            if (typeof applyCanvasTheme === 'function') {
-                                applyCanvasTheme(config.canvasTheme, { persist: true, toast: false });
-                            }
-                        }
-                        if (config.coldgridThemeSettings) {
-                            localStorage.setItem('kaguya_coldgrid_theme_settings_v1', typeof config.coldgridThemeSettings === 'string' ? config.coldgridThemeSettings : JSON.stringify(config.coldgridThemeSettings));
-                        }
-                        if (config.customModels && typeof saveCustomModels === 'function') saveCustomModels(config.customModels);
-                        if (config.favoriteModels && typeof saveFavoriteModels === 'function') saveFavoriteModels(config.favoriteModels);
-                        if (config.favoriteAIParams && typeof saveFavoriteAIParams === 'function') saveFavoriteAIParams(config.favoriteAIParams);
-                        if (config.favoritePrompts && typeof saveFavoritePrompts === 'function') saveFavoritePrompts(config.favoritePrompts);
-                        if (config.favoriteReversePrompts && typeof saveFavoriteReversePrompts === 'function') saveFavoriteReversePrompts(config.favoriteReversePrompts);
-                        if (config.nodePresets && typeof saveNodePresets === 'function') saveNodePresets(config.nodePresets);
-                        showToast("配置导入成功，请刷新页面应用");
-                        setTimeout(() => location.reload(), 1500);
+                        await finishConfigurationRestore(config, revision, before);
+                        reloadAfterConfigChange('配置已导入', 1500);
                     } catch (err) {
-                        showToast("配置文件解析失败");
+                        showToast(err instanceof SyntaxError ? '配置文件解析失败' : '导入失败，' + err.message);
                     }
                 };
                 reader.readAsText(file);
@@ -185,62 +227,10 @@
             return fallback || 'api';
         }
 
-        function fillApiSettingsForm() {
-            const apiTypeEl = document.getElementById('cfg-apitype');
-            const apiKeyEl = document.getElementById('cfg-apikey');
-            const baseUrlEl = document.getElementById('cfg-baseurl');
-            const memoryNameInput = document.getElementById('api-memory-name');
-            const defaultModelSelect = document.getElementById('cfg-default-model');
-            const newApiUserIdEl = document.getElementById('cfg-new-api-user-id');
-            const newApiSystemTokenEl = document.getElementById('cfg-new-api-system-token');
-            if (apiTypeEl) {
-                apiTypeEl.value = aiConfig.apiType;
-                if (typeof syncCustomSelect === 'function') syncCustomSelect(apiTypeEl);
-            }
-            if (apiKeyEl) apiKeyEl.value = aiConfig.apiKey;
-            if (baseUrlEl) baseUrlEl.value = aiConfig.baseUrl;
-            if (newApiUserIdEl) newApiUserIdEl.value = aiConfig.newApiUserId || localStorage.getItem('sys_new_api_user_id') || '';
-            if (newApiSystemTokenEl) newApiSystemTokenEl.value = aiConfig.newApiSystemToken || localStorage.getItem('sys_new_api_system_token') || '';
-            if (memoryNameInput) memoryNameInput.value = '';
-            if (defaultModelSelect) defaultModelSelect.innerHTML = generateModelSelectHTML(aiConfig.defaultModel);
-            renderModelCategoryTags();
-            renderDrawingParamTags();
-            renderModelCategoryFilterBar();
-            renderCustomModelList();
-            toggleCustomModelForm(false);
-            refreshApiMemoryList();
-            if (typeof syncCustomSelect === 'function' && defaultModelSelect) {
-                syncCustomSelect(defaultModelSelect);
-            }
-        }
-
-        function fillStorageSettingsForm() {
-            const cacheEl = document.getElementById('cfg-path-cache');
-            const autoEl = document.getElementById('cfg-auto-download');
-            const manualDownloadPath = document.getElementById('cfg-manual-download-path');
-            const autoDownloadPath = document.getElementById('cfg-auto-download-path');
-            const mainDataDirectory = document.getElementById('cfg-main-data-directory');
-            const tempDirectory = document.getElementById('cfg-temp-directory');
-            const webdavUrl = document.getElementById('cfg-webdav-url');
-            const webdavUser = document.getElementById('cfg-webdav-user');
-            const webdavPass = document.getElementById('cfg-webdav-pass');
-            const webdavFile = document.getElementById('cfg-webdav-file');
-            if (cacheEl) cacheEl.value = storageConfig.cachePath;
-            if (autoEl) autoEl.checked = !!storageConfig.autoDownload;
-            if (manualDownloadPath) manualDownloadPath.value = storageConfig.manualDownloadPath || '';
-            if (autoDownloadPath) autoDownloadPath.value = storageConfig.autoDownloadPath || '';
-            if (mainDataDirectory) mainDataDirectory.value = storageConfig.mainDataDirectory || '';
-            if (tempDirectory) tempDirectory.value = storageConfig.tempDirectory || '';
-            if (typeof refreshAppDirectoryInfo === 'function') refreshAppDirectoryInfo();
-            if (webdavUrl) webdavUrl.value = storageConfig.webdavUrl || '';
-            if (webdavUser) webdavUser.value = storageConfig.webdavUser || '';
-            if (webdavPass) webdavPass.value = storageConfig.webdavPass || '';
-            if (webdavFile) webdavFile.value = storageConfig.webdavFile || 'kaguyav-canvas-config-v2.json';
-            if (typeof updateGDriveUI === 'function') updateGDriveUI();
-        }
-
+        let pendingSettingsPanels = null;
         function fillSettingsForms(activeTab = 'api') {
-            // 优先立即填充当前激活 Tab
+            syncConfiguration();
+
             if (activeTab === 'api' || !activeTab) {
                 fillApiSettingsForm();
             } else if (activeTab === 'storage') {
@@ -249,11 +239,17 @@
                 fillAppSettingsForm();
             }
 
-            // 非活动面板延迟在微任务/下一帧轻量填充，避免阻塞弹窗即时弹出
-            requestAnimationFrame(() => {
+
+            const fillRemaining = () => {
+                if (pendingSettingsPanels !== fillRemaining) return;
+                pendingSettingsPanels = null;
                 if (activeTab !== 'api') fillApiSettingsForm();
                 if (activeTab !== 'storage') fillStorageSettingsForm();
                 if (activeTab !== 'other') fillAppSettingsForm();
+            };
+            pendingSettingsPanels = fillRemaining;
+            requestAnimationFrame(() => {
+                fillRemaining();
                 if (activeTab === 'font' && typeof initSystemFontsList === 'function') {
                     initSystemFontsList();
                 }
@@ -271,7 +267,99 @@
             if (testBtn) testBtn.style.display = tab === 'api' ? 'inline-flex' : 'none';
         }
 
+
+        const localAgentSettings = (() => {
+            const rows = new Map();
+
+            function syncEnabled(c) {
+                const row = rows.get(c);
+                row.on.checked = localAgent.enabled(c.id);
+                if (!row.on.checked) localAgent.stopAll(c.id);
+                for (const node of state.nodes) {
+                    if (node.type === 'ai' || node.type === 'chat') markNodeDirty(node.id);
+                }
+                renderNodes();
+            }
+
+            function status(element, value, kind = '') {
+                element.dataset.state = kind;
+                element.querySelector('span').textContent = value;
+            }
+            async function inspectRow(c, test = false) {
+                const row = rows.get(c);
+                if (row.probe) {
+                    if (test) row.probe.abort();
+                    return;
+                }
+                const controller = new AbortController();
+                row.probe = controller;
+                row.on.checked = localAgent.enabled(c.id);
+                row.test.textContent = '取消检测';
+                status(row.install, '检测中…');
+                status(row.login, '检测中…');
+                status(row.connection, test ? '测试中…' : '未测试');
+                try {
+                    const info = await localAgent.probe(c, test ? 'test' : 'status', controller.signal);
+                    status(row.install, info.installed ? '已安装' : '未找到', info.installed ? 'ok' : 'bad');
+                    status(row.login, info.signedIn ? '已登录' : !info.installed ? '未检测'
+                        : info.signedIn == null ? '请测试连接' : '请先登录', info.signedIn ? 'ok' : '');
+                    if (test) status(row.connection, info.connected ? '已连接' : '不可用', info.connected ? 'ok' : 'bad');
+                } catch (error) {
+                    status(row.install, '未确认');
+                    status(row.login, '未确认');
+                    status(row.connection, controller.signal.aborted ? '已取消' : '检测失败', 'bad');
+                    if (!controller.signal.aborted) showToast(c.name + ' · ' + error.message);
+                } finally {
+                    row.test.textContent = '测试连接';
+                    row.probe = null;
+                }
+            }
+
+            function init() {
+                if (!window.nativeBridge?.isAvailable()) return;
+                document.querySelector('[data-settings-tab="agent"]').hidden = false;
+                const template = document.getElementById('agent-card-template');
+                for (const c of localAgent.clients) {
+                    const card = template.content.firstElementChild.cloneNode(true);
+                    const prefix = c.key === 'codex' ? 'agent-' : 'agent-' + c.key + '-';
+                    const row = {};
+                    card.dataset.agent = c.key;
+                    for (const item of card.querySelectorAll('[id]')) {
+                        const field = item.id.slice('agent-'.length);
+                        item.id = prefix + field;
+                        row[field] = item;
+                    }
+                    card.setAttribute('aria-labelledby', row.label.id);
+                    card.querySelector('label[for]').htmlFor = row.on.id;
+                    row.on.setAttribute('aria-label', '启用 ' + c.name);
+                    row.on.setAttribute('aria-describedby', row.intro.id);
+                    row.label.textContent = c.name;
+                    row.intro.textContent = (c.draw ? '对话、反推、绘图' : c.vision ? '对话、反推' : '文字对话')
+                        + ' · 使用本机 ' + c.login + ' 登录';
+                    rows.set(c, row);
+                    row.on.checked = localAgent.enabled(c.id);
+                    row.on.addEventListener('change', () => {
+                        try { localStorage.setItem(c.preference, row.on.checked ? '1' : '0'); }
+                        catch { showToast('本地 Agent 设置未能保存'); }
+                        syncEnabled(c);
+                    });
+                    row.test.onclick = () => inspectRow(c, true);
+                    template.before(card);
+                }
+                window.addEventListener('storage', e => {
+                    for (const c of rows.keys()) if (e.key === c.preference || e.key == null) syncEnabled(c);
+                });
+                window.addEventListener('pagehide', () => {
+                    for (const row of rows.values()) row.probe?.abort();
+                    localAgent.stopAll();
+                });
+            }
+            document.addEventListener('DOMContentLoaded', init, { once: true });
+            return { inspect: () => { for (const c of rows.keys()) inspectRow(c); } };
+        })();
+
         function refreshSettingsPanel(tab) {
+            if (tab === 'agent' && window.nativeBridge?.isAvailable()) localAgentSettings.inspect();
             if (tab === 'shortcuts' && typeof renderShortcutSettings === 'function') {
                 renderShortcutSettings();
             }
@@ -282,9 +370,7 @@
                 refreshMcpSettingsUI();
             }
             if (tab === 'storage') {
-                if (typeof refreshAppDirectoryInfo === 'function') {
-                    refreshAppDirectoryInfo();
-                }
+                void window.loadGDriveStatus?.(true);
                 if (typeof refreshStorageBreakdownUI === 'function') {
                     refreshStorageBreakdownUI();
                 }
@@ -292,6 +378,7 @@
         }
 
         function switchSettingsTab(tab) {
+            pendingSettingsPanels?.();
             const nextTab = tab || 'api';
             document.querySelectorAll('[data-settings-tab]').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.settingsTab === nextTab);
@@ -306,7 +393,7 @@
         function toggleDebugMode(explicitNext) {
             if (window.debugMonitor && typeof window.debugMonitor.toggle === 'function') {
                 const next = explicitNext !== undefined ? !!explicitNext : !window.debugMonitor.getState().enabled;
-                window.debugMonitor.setEnabled(next);
+                if (!window.debugMonitor.setEnabled(next)) return window.debugMonitor.getState().enabled;
                 if (typeof showToast === 'function') {
                     showToast(next ? '⚡ 已进入调试模式' : '已退出调试模式');
                 }
@@ -314,8 +401,7 @@
             }
             const current = !!(window.appSettings && window.appSettings.debugMode);
             const next = explicitNext !== undefined ? !!explicitNext : !current;
-            if (window.appSettings) window.appSettings.debugMode = next;
-            localStorage.setItem('sys_debug_mode', String(next));
+            if (!commitAppPreference('debugMode', next)) return current;
             if (typeof syncDebugModeClass === 'function') syncDebugModeClass();
             if (typeof showToast === 'function') {
                 showToast(next ? '⚡ 已进入调试模式' : '已退出调试模式');
@@ -334,7 +420,7 @@
             const modal = document.getElementById(modalId);
             if (!modal) return;
 
-            // 优先立即拉起弹窗 UI，消除视觉延迟与掉帧感知
+
             modal.style.display = 'flex';
             requestAnimationFrame(() => modal.classList.add('show'));
 
@@ -345,13 +431,41 @@
             }
         }
 
-        function closeModal(id) {
+        let confirmingDiscard = false;
+        let formRevision = 0;
+        async function closeModal(id) {
             const modalId = getSettingsModalId(id);
             const modal = document.getElementById(modalId);
             if (!modal) return;
+            let discarded = false;
+            if (modalId === 'settings-modal') {
+                if (confirmingDiscard) return;
+                if (!flushPendingSettings()) {
+                    if (!window._settingsSaveFailed) return;
+                    const revision = formRevision;
+                    confirmingDiscard = true;
+                    let choice;
+                    try {
+                        choice = await showCustomConfirm(
+                            '有些修改没能保存。可以返回检查，也可以放弃未保存的修改并关闭。已保存的设置会保留，这次不会自动备份。',
+                            '设置未保存', '返回检查', '放弃并关闭');
+                    } finally { confirmingDiscard = false; }
+                    if (choice !== 'alternate' || formRevision !== revision || !window._settingsSaveFailed) return;
+                    if (!syncConfiguration()) return;
+                    const saved = readLocalConfiguration();
+                    clearTimeout(window._settingsSaveTimeout);
+                    window._settingsSaveTimeout = null;
+                    window._settingsSaveFailed = false;
+                    window.shortcutSettingsDraft = {};
+                    for (const [group, values] of Object.entries(saved)) Object.assign(window[group], values);
+                    pendingSettingsPanels = null;
+                    CanvasBus.emit(CanvasEvents.SETTINGS_REPLACED);
+                    discarded = true;
+                }
+            }
             modal.classList.remove('show');
-            setTimeout(() => modal.style.display = 'none', 200);
-            if (modalId === 'settings-modal' && typeof gdriveRunAutoBackup === 'function') {
+            setTimeout(() => { if (!modal.classList.contains('show')) modal.style.display = 'none'; }, 200);
+            if (!discarded && modalId === 'settings-modal' && typeof gdriveRunAutoBackup === 'function') {
                 gdriveRunAutoBackup(true);
             }
         }
@@ -390,17 +504,28 @@
             });
         });
 
-        // === API 连接验证逻辑 ===
+
         async function testApiConnection() {
+            if (!syncConfiguration()) return;
+            checkServiceDraft('api');
             const apiType = document.getElementById('cfg-apitype').value;
             const globalKey = document.getElementById('cfg-apikey').value.trim();
             let baseUrl = document.getElementById('cfg-baseurl').value.trim();
             const testModel = document.getElementById('cfg-default-model').value || aiConfig.defaultModel;
-            const modelConfig = getEffectiveApiConfig(testModel, { apiType, apiKey: globalKey, baseUrl });
-            baseUrl = modelConfig.baseUrl;
+            const enteredUrl = baseUrl;
+            const current = () => document.getElementById('cfg-apitype').value === apiType &&
+                document.getElementById('cfg-apikey').value.trim() === globalKey &&
+                document.getElementById('cfg-baseurl').value.trim() === enteredUrl &&
+                (document.getElementById('cfg-default-model').value || aiConfig.defaultModel) === testModel;
 
-            const testKey = modelConfig.apiKey;
-            if (!testKey) { showToast("⚠️ 请先输入 API KEY 以便测试"); return; }
+            const modelConfig = getEffectiveApiConfig(testModel, { apiType, apiKey: globalKey, baseUrl });
+            const sameService = modelConfig.apiKey === globalKey &&
+                canUseGlobalModelKey(modelConfig.baseUrl, modelConfig.apiType, enteredUrl, apiType);
+            const protocol = sameService ? modelConfig.apiType : apiType;
+            if (sameService) baseUrl = modelConfig.baseUrl;
+            const testKey = globalKey;
+            if (!testKey) { showToast("请先填写要验证的 API KEY"); return; }
+            if (!baseUrl) { showToast('请先填写要验证的接口地址'); return; }
             if (!baseUrl.startsWith('http')) baseUrl = 'https://' + baseUrl;
             if (baseUrl.endsWith('/')) baseUrl = baseUrl.slice(0, -1);
 
@@ -408,7 +533,7 @@
             try {
                 let endpoint;
                 let headers = { 'Content-Type': 'application/json' };
-                if (modelConfig.apiType === 'gemini') {
+                if (protocol === 'gemini') {
                     endpoint = normalizeMookoGeminiBaseUrl(baseUrl) || stripComflyApiPath(baseUrl);
                     if (!endpoint.endsWith('/v1beta')) endpoint += '/v1beta';
                     endpoint += '/models';
@@ -427,7 +552,8 @@
                 }
 
                 let data = await fetchAIResult(endpoint, { method: 'GET', headers, timeoutMs: 30000 });
-                if (data.error && modelConfig.apiType === 'gemini') {
+                if (!current()) return;
+                if (data.error && protocol === 'gemini') {
                     headers = { 'Content-Type': 'application/json', 'x-goog-api-key': testKey };
                     data = await fetchAIResult(endpoint, { method: 'GET', headers, timeoutMs: 30000 });
                 }
@@ -436,13 +562,18 @@
                     throw new Error(data.error?.message || data.error);
                 }
                 const models = Array.isArray(data.data) ? data.data : (Array.isArray(data.models) ? data.models : []);
-                showToast(`✅ 接口连接测试成功！已成功读取并同步了 ${models.length || 0} 个模型。`);
+                if (!current()) return;
+                if (!Array.isArray(data.data) && !Array.isArray(data.models)) {
+                    showToast('接口有响应，但没有返回可识别的模型列表', 'warning');
+                    return;
+                }
+                showToast(models.length ? `连接成功，读取到 ${models.length} 个模型。点击“同步模型”可导入` : '连接成功，模型列表为空', 'success');
             } catch (err) {
-                showToast("❌ 接口连接测试失败: " + (err.message || "请检查网络或代理 URL"));
+                if (current()) showToast('连接验证失败，请检查接口地址、密钥和网络', 'warning');
             }
         }
 
-        // === 模型分类标签管理 ===
+
         let currentSelectedModelCategories = new Set(['图片']);
 
         function renderModelCategoryTags(selectedList = null) {
@@ -485,6 +616,8 @@
 
         async function deleteModelCategory(category, event) {
             if (event) event.stopPropagation();
+            if (!syncConfiguration()) return;
+            const revision = configRevision;
             const cleanCat = String(category || '').trim();
             if (!cleanCat || cleanCat === '图片' || cleanCat === '对话') {
                 showToast('核心分类（图片/对话）不能删除');
@@ -493,12 +626,12 @@
             const confirmed = typeof showCustomConfirm === 'function'
                 ? await showCustomConfirm(`确定要删除分类「${cleanCat}」吗？\n（删除后该分类将从分类选择池中移除）`, '删除分类确认')
                 : confirm(`确定要删除分类「${cleanCat}」吗？`);
-            if (!confirmed) return;
+            if (!confirmed || !await configurationUnchangedAfterDialog(revision)) return;
 
             let allCategories = typeof getModelCategories === 'function' ? getModelCategories() : [];
             allCategories = allCategories.filter(c => c !== cleanCat);
             if (typeof saveModelCategories === 'function') {
-                saveModelCategories(allCategories);
+                if (!saveModelCategories(allCategories)) return false;
             }
 
             if (currentSelectedModelCategories.has(cleanCat)) {
@@ -510,7 +643,6 @@
 
             renderModelCategoryTags(Array.from(currentSelectedModelCategories));
             showToast(`✅ 已删除分类: ${cleanCat}`);
-            if (typeof forcePersistConfig === 'function') forcePersistConfig();
         }
 
         function addNewCategoryFromInput() {
@@ -524,7 +656,7 @@
             const existing = typeof getModelCategories === 'function' ? getModelCategories() : [];
             if (!existing.includes(newCat)) {
                 existing.push(newCat);
-                if (typeof saveModelCategories === 'function') saveModelCategories(existing);
+                if (!saveModelCategories(existing)) return false;
             }
             currentSelectedModelCategories.add(newCat);
             input.value = '';
@@ -532,7 +664,7 @@
             showToast(`已添加分类: ${newCat}`);
         }
 
-        // === 绘图模型参数设置管理 ===
+
         let currentSelectedDrawingParams = new Set(['ratio', 'size', 'count']);
 
         function renderDrawingParamTags(selectedList = null) {
@@ -576,7 +708,7 @@
             if (currentSelectedDrawingParams.has(key)) {
                 currentSelectedDrawingParams.delete(key);
             } else {
-                // "比例、尺寸" 与 "分辨率" 二选一互斥联动
+
                 if (key === 'resolution') {
                     currentSelectedDrawingParams.delete('ratio');
                     currentSelectedDrawingParams.delete('size');
@@ -588,7 +720,7 @@
             renderDrawingParamTags(Array.from(currentSelectedDrawingParams));
         }
 
-        // === 模型列表多选与批量操作管理 ===
+
         window.selectedModelRefs = new Set();
 
         function updateBatchActionBar(totalCount, selectedCount) {
@@ -652,8 +784,33 @@
             renderCustomModelList();
         };
 
+
+        function snapshotModelTargets(selected, models = getCustomModels()) {
+            return JSON.stringify(models.filter(model => model && selected.has(getCustomModelRefFromItem(model))));
+        }
+
+        function captureModelBatch() {
+            const revision = configRevision;
+            const selected = new Set(window.selectedModelRefs);
+            const targetRefs = Array.from(selected);
+            const before = snapshotModelTargets(selected);
+            return {
+                targetRefs,
+                count: selected.size,
+                async isCurrent() {
+                    if (!await configurationUnchangedAfterDialog(revision)) return false;
+                    if (selected.size === window.selectedModelRefs.size &&
+                        targetRefs.every(ref => window.selectedModelRefs.has(ref)) && before === snapshotModelTargets(selected)) return true;
+                    showToast('选中的模型已发生变化，已取消本次操作');
+                    return false;
+                }
+            };
+        }
+
         window.batchDeleteModels = async function() {
-            const count = window.selectedModelRefs.size;
+            if (!syncConfiguration()) return;
+            const batch = captureModelBatch();
+            const { targetRefs, count } = batch;
             if (count === 0) {
                 showToast('请先勾选要删除的模型');
                 return;
@@ -661,41 +818,39 @@
             const confirmed = typeof showCustomConfirm === 'function'
                 ? await showCustomConfirm(`确定要批量删除选中的 ${count} 个模型吗？`, '批量删除确认')
                 : confirm(`确定要批量删除选中的 ${count} 个模型吗？`);
-            if (!confirmed) return;
+            if (!confirmed || !await batch.isCurrent()) return;
 
             let models = getCustomModels();
-            const targetRefs = Array.from(window.selectedModelRefs);
             models = models.filter(m => !targetRefs.includes(getCustomModelRefFromItem(m)));
-            saveCustomModels(models);
-
-            if (Array.isArray(window.API_MODELS)) {
-                window.API_MODELS = window.API_MODELS.filter(m => !targetRefs.includes(m.id) && !targetRefs.includes(m.modelId));
-                try {
-                    localStorage.setItem('cached_api_models', JSON.stringify(window.API_MODELS));
-                } catch(e) {}
-            }
+            const nextCache = Array.isArray(window.API_MODELS)
+                ? window.API_MODELS.filter(m => !targetRefs.includes(m.id) && !targetRefs.includes(m.modelId))
+                : null;
+            const records = [[configListKeys.customModels, models]];
+            if (nextCache) records.push(['cached_api_models', nextCache]);
+            if (!saveConfigurationRecords(records)) return false;
+            if (nextCache) window.API_MODELS = nextCache;
 
             window.selectedModelRefs.clear();
             refreshModelViews();
             showToast(`✅ 已成功批量删除 ${count} 个模型`);
-            forcePersistConfig();
         };
 
         window.batchEditCategories = async function() {
-            const count = window.selectedModelRefs.size;
+            if (!syncConfiguration()) return;
+            const batch = captureModelBatch();
+            const { targetRefs, count } = batch;
             if (count === 0) {
                 showToast('请先勾选要修改分类的模型');
                 return;
             }
             const input = prompt(`为选中的 ${count} 个模型设置分类（多个分类请用逗号或空格隔开，例如：图片, Flux, 二次元）：`);
-            if (input === null) return;
+            if (input === null || !await batch.isCurrent()) return;
             const newCats = input.split(/[,，/| ]+/).map(c => c.trim()).filter(Boolean);
             if (newCats.length === 0) {
                 showToast('分类名称不能为空');
                 return;
             }
 
-            const targetRefs = Array.from(window.selectedModelRefs);
             let customModels = getCustomModels();
             const allModels = typeof getAllModels === 'function' ? getAllModels() : [];
             
@@ -714,33 +869,29 @@
                     }
                 }
             });
-            saveCustomModels(customModels);
-
-            // 同时记录到已知分类列表
-            const allCatStore = typeof getModelCategories === 'function' ? getModelCategories() : [];
-            const updatedAllCats = Array.from(new Set([...allCatStore, ...newCats]));
-            if (typeof saveModelCategories === 'function') saveModelCategories(updatedAllCats);
+            const updatedAllCats = Array.from(new Set([...getModelCategories(), ...newCats]));
+            if (!saveConfigurationRecords([[configListKeys.customModels, customModels], ['ai_model_categories', updatedAllCats]])) return false;
 
             refreshModelViews();
             showToast(`✅ 已为选中的 ${count} 个模型同步更新分类`);
-            forcePersistConfig();
         };
 
         window.batchEditSource = async function() {
-            const count = window.selectedModelRefs.size;
+            if (!syncConfiguration()) return;
+            const batch = captureModelBatch();
+            const { targetRefs, count } = batch;
             if (count === 0) {
                 showToast('请先勾选要修改来源的模型');
                 return;
             }
             const newSource = prompt(`请输入新的来源渠道名称（例如：apilio、comfly、自定义）：`);
-            if (newSource === null) return;
+            if (newSource === null || !await batch.isCurrent()) return;
             const cleanSource = newSource.trim();
             if (!cleanSource) {
                 showToast('来源名称不能为空');
                 return;
             }
 
-            const targetRefs = Array.from(window.selectedModelRefs);
             let customModels = getCustomModels();
             const allModels = typeof getAllModels === 'function' ? getAllModels() : [];
             
@@ -756,21 +907,22 @@
                     }
                 }
             });
-            saveCustomModels(customModels);
+            if (!saveCustomModels(customModels)) return false;
 
             refreshModelViews();
             showToast(`✅ 已将选中的 ${count} 个模型来源更新为「${cleanSource}」`);
-            forcePersistConfig();
         };
 
         window.batchEditDrawingParams = async function() {
-            const count = window.selectedModelRefs.size;
+            if (!syncConfiguration()) return;
+            const batch = captureModelBatch();
+            const { targetRefs, count } = batch;
             if (count === 0) {
                 showToast('请先勾选要修改绘图参数的模型');
                 return;
             }
             const input = prompt(`为选中的 ${count} 个模型设置启用的绘图参数（多个参数请用逗号或空格隔开）：\n可选参数：比例, 尺寸, 分辨率, 数量, 模式, 质量, 格式, 背景\n注意：“比例/尺寸” 与 “分辨率” 互斥`, '比例, 尺寸, 数量');
-            if (input === null) return;
+            if (input === null || !await batch.isCurrent()) return;
             const trimmed = input.trim();
             if (!trimmed) {
                 showToast('参数设置不能为空');
@@ -797,7 +949,6 @@
             }
             selectedKeys = typeof normalizeDrawingParams === 'function' ? normalizeDrawingParams(selectedKeys) : selectedKeys;
 
-            const targetRefs = Array.from(window.selectedModelRefs);
             let customModels = getCustomModels();
             const allModels = typeof getAllModels === 'function' ? getAllModels() : [];
             
@@ -813,14 +964,13 @@
                     }
                 }
             });
-            saveCustomModels(customModels);
+            if (!saveCustomModels(customModels)) return false;
 
             refreshModelViews();
             showToast(`✅ 已为选中的 ${count} 个模型更新绘图参数`);
-            forcePersistConfig();
         };
 
-        // === 模型分类快速筛选与视图联动 ===
+
         window.currentModelCategoryFilter = 'all';
 
         function renderModelCategoryFilterBar() {
@@ -867,7 +1017,7 @@
             renderCustomModelList();
         };
 
-        // === 可折叠表单与渐进式高级配置控制 ===
+
         window.toggleCustomModelForm = function(forceOpen) {
             const collapsible = document.getElementById('model-form-collapsible');
             const toggleBtn = document.getElementById('btn-toggle-model-form');
@@ -917,7 +1067,7 @@
             }
 
             const filtered = allModels.filter(m => {
-                // 1. 分类筛选
+
                 if (catFilter !== 'all') {
                     if (catFilter === '图片') {
                         const matchImage = typeof isModelMatchUsage === 'function' ? isModelMatchUsage(m, 'image') : (Array.isArray(m.categories) && m.categories.includes('图片'));
@@ -930,7 +1080,7 @@
                         if (!cats.includes(catFilter)) return false;
                     }
                 }
-                // 2. 搜索框关键词过滤
+
                 if (!searchKw) return true;
                 const matchNote = String(m.note || '').toLowerCase().includes(searchKw);
                 const matchName = String(m.name || '').toLowerCase().includes(searchKw);
@@ -1024,7 +1174,10 @@
             return typeof getCustomModelRealId === 'function' ? getCustomModelRealId(model) : (model?.modelId || model?.id || '');
         }
 
+        let editingModelSnapshot = null;
+
         function resetCustomModelForm() {
+            editingModelSnapshot = null;
             const idInput = document.getElementById('new-model-id');
             const noteInput = document.getElementById('new-model-note');
             const sourceInput = document.getElementById('new-model-source');
@@ -1046,6 +1199,7 @@
                 apiTypeInput.value = 'openai';
                 if (typeof syncCustomSelect === 'function') syncCustomSelect(apiTypeInput);
             }
+            checkServiceDraft('model', true);
             if (editingInput) editingInput.value = '';
             if (submitBtn) submitBtn.textContent = '添加模型';
             if (modeTitle) modeTitle.textContent = '✨ 添加自定义模型';
@@ -1069,6 +1223,7 @@
         }
 
         function saveCustomModelForm() {
+            if (!syncConfiguration()) return false;
             const idInput = document.getElementById('new-model-id');
             const noteInput = document.getElementById('new-model-note');
             const sourceInput = document.getElementById('new-model-source');
@@ -1087,8 +1242,10 @@
                     ? (typeof inferModelSource === 'function' ? inferModelSource(baseUrlInput.value.trim(), '自定义') : '自定义')
                     : '自定义';
             }
+            checkServiceDraft('model');
             const apiKey = keyInput.value.trim();
             const baseUrl = baseUrlInput.value.trim();
+            if (apiKey && !baseUrl) { showToast('请为独立密钥填写服务地址'); return; }
             const apiType = apiTypeInput.value || 'openai';
             const editingId = editingInput ? editingInput.value.trim() : '';
 
@@ -1105,11 +1262,16 @@
                 : Array.from(currentSelectedDrawingParams);
             
             const models = getCustomModels();
+            let nextRef = editingId;
             if (editingId) {
+                if (editingModelSnapshot !== snapshotModelTargets(new Set([editingId]), models)) {
+                    showToast('该模型已被修改或删除，请重新打开模型核对后再保存');
+                    return false;
+                }
                 const modelIndex = models.findIndex(m => getCustomModelRefFromItem(m) === editingId);
                 const previousModel = modelIndex >= 0 ? models[modelIndex] : (getAllModels().find(m => m.id === editingId) || {});
                 const uid = previousModel.uid || (modelIndex >= 0 ? editingId : createCustomModelUid(models));
-                const nextRef = uid;
+                nextRef = uid;
                 const nextModel = { id: modelId, modelId, uid, name, note, source, categories, group, drawingParams, type, apiType, apiKey, baseUrl };
                 
                 if (modelIndex >= 0) {
@@ -1117,42 +1279,41 @@
                 } else {
                     models.push(nextModel);
                 }
-                
-                if (editingId !== nextRef) {
-                    if (aiConfig.defaultModel === editingId) aiConfig.defaultModel = nextRef;
-                    if (localStorage.getItem('ai_model') === editingId) localStorage.setItem('ai_model', nextRef);
-                    state.nodes.forEach(node => {
-                        if (node.model === editingId) node.model = nextRef;
-                        if (node.reverseModel === editingId) node.reverseModel = nextRef;
-                    });
-                    const lastParams = getLastAIParams();
-                    if (lastParams.model === editingId) lastParams.model = nextRef;
-                    if (lastParams.reverseModel === editingId) lastParams.reverseModel = nextRef;
-                    localStorage.setItem('ai_last_params', JSON.stringify(lastParams));
-                    const favs = getFavoriteModels().map(modelRef => modelRef === editingId ? nextRef : modelRef);
-                    saveFavoriteModels(Array.from(new Set(favs)));
-                    persistAiConfigValues(aiConfig);
-                }
             } else {
                 const uid = createCustomModelUid(models);
                 const nextModel = { id: modelId, modelId, uid, name, note, source, categories, group, drawingParams, type, apiType, apiKey, baseUrl };
                 models.push(nextModel);
             }
-            saveCustomModels(models);
+            if (editingId && editingId !== nextRef) {
+                const lastParams = { ...getLastAIParams() };
+                if (lastParams.model === editingId) lastParams.model = nextRef;
+                if (lastParams.reverseModel === editingId) lastParams.reverseModel = nextRef;
+                const favs = getFavoriteModels().map(ref => ref === editingId ? nextRef : ref);
+                const fields = [];
+                if (aiConfig.defaultModel === editingId) fields.push([AI_CONFIG_STORAGE_KEYS.defaultModel, nextRef]);
+                if (localStorage.getItem('ai_model') === editingId) fields.push(['ai_model', nextRef]);
+                if (!saveConfigurationRecords([[configListKeys.customModels, models],
+                    ['ai_last_params', lastParams], [configListKeys.favoriteModels, [...new Set(favs)]]], fields)) return false;
+                if (aiConfig.defaultModel === editingId) aiConfig.defaultModel = nextRef;
+                state.nodes.forEach(node => {
+                    if (node.model === editingId) node.model = nextRef;
+                    if (node.reverseModel === editingId) node.reverseModel = nextRef;
+                });
+            } else if (!saveCustomModels(models)) return false;
             
             resetCustomModelForm();
             toggleCustomModelForm(false);
             showToast(editingId ? '模型配置已更新' : '模型添加成功');
             refreshModelViews();
-            forcePersistConfig();
         }
 
         function editCustomModel(id) {
+            if (!syncConfiguration()) return;
             const all = typeof getAllModels === 'function' ? getAllModels() : [];
             const model = all.find(m => getCustomModelRefFromItem(m) === id || m.id === id);
             if (!model) return;
             
-            // 展开添加/编辑表单
+
             toggleCustomModelForm(true);
 
             const idInput = document.getElementById('new-model-id');
@@ -1171,13 +1332,18 @@
             if (idInput) idInput.value = getCustomModelRealIdFromItem(model) || '';
             if (noteInput) noteInput.value = model.note || '';
             if (sourceInput) sourceInput.value = model.source || '';
-            if (keyInput) keyInput.value = model.apiKey || '';
+            if (keyInput) {
+                keyInput.value = model.apiKey || '';
+                if (model.apiKey && !model.baseUrl) showToast('旧模型的独立密钥没有绑定服务，请填写地址并重新输入密钥');
+            }
             if (baseUrlInput) baseUrlInput.value = model.baseUrl || '';
             if (apiTypeInput) {
                 apiTypeInput.value = model.apiType || 'openai';
                 if (typeof syncCustomSelect === 'function') syncCustomSelect(apiTypeInput);
             }
+            checkServiceDraft('model', true);
             if (editingInput) editingInput.value = getCustomModelRefFromItem(model) || '';
+            editingModelSnapshot = snapshotModelTargets(new Set([id]));
             if (submitBtn) submitBtn.textContent = '保存修改';
             
             const cats = Array.isArray(model.categories) ? model.categories : (typeof normalizeCategories === 'function' ? normalizeCategories(model.categories, model.type, model.group) : [model.type === 'image' ? '图片' : '对话']);
@@ -1188,14 +1354,14 @@
                 : (model.drawingParams || ['ratio', 'size', 'count']);
             renderDrawingParamTags(drawingParams);
 
-            // 若配置了独立 Key / Base URL / 或特殊协议，自动展开高级参数面板，否则默认收起
+
             if (model.apiKey || model.baseUrl || model.apiType === 'gemini') {
                 toggleModelAdvancedSettings(true);
             } else {
                 toggleModelAdvancedSettings(false);
             }
 
-            // 平滑滚动到表单卡片
+
             const formCard = document.getElementById('model-form-collapsible');
             if (formCard) formCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -1210,102 +1376,120 @@
             const exists = models.some(m => getCustomModelRefFromItem(m) === id);
             if (exists) {
                 models = models.filter(m => getCustomModelRefFromItem(m) !== id);
-                saveCustomModels(models);
-            } else {
-                // 如果是 API 缓存中的模型，则从 API_MODELS 移除并更新缓存
-                if (Array.isArray(window.API_MODELS)) {
-                    window.API_MODELS = window.API_MODELS.filter(m => m.id !== id && m.modelId !== id);
-                    try {
-                        localStorage.setItem('cached_api_models', JSON.stringify(window.API_MODELS));
-                    } catch(e) {}
-                }
+                if (!saveCustomModels(models)) return false;
+            } else if (Array.isArray(window.API_MODELS)) {
+                const remaining = window.API_MODELS.filter(m => m.id !== id && m.modelId !== id);
+                if (!saveConfigurationRecords([['cached_api_models', remaining]])) return false;
+                window.API_MODELS = remaining;
             }
             const editingInput = document.getElementById('editing-model-id');
             if (editingInput && editingInput.value === id) resetCustomModelForm();
             refreshModelViews();
             showToast('已移除模型');
-            forcePersistConfig();
         };
 
-        function forcePersistConfig() {
-            var data = {};
-            for (var i = 0; i < localStorage.length; i++) {
-                var k = localStorage.key(i);
-                if (k && (k.indexOf('ai_') === 0 || k.indexOf('sys_') === 0)) {
-                    data[k] = localStorage.getItem(k);
-                }
-            }
-            try {
-                var xhr = new XMLHttpRequest();
-                xhr.open('POST', '/config', false);
-                xhr.setRequestHeader('Content-Type', 'application/json');
-                xhr.send(JSON.stringify(data));
-            } catch(e) {}
+        function readServiceSettings() {
+            return {
+                ...aiConfig, ...readApiFormValues(),
+                newApiUserId: document.getElementById('cfg-new-api-user-id')?.value.trim() || '',
+                newApiSystemToken: document.getElementById('cfg-new-api-system-token')?.value.trim() || ''
+            };
         }
 
         function saveApiSettings(options) {
+            if (!syncConfiguration()) return false;
             options = options || {};
-            aiConfig.apiType = document.getElementById('cfg-apitype').value;
-            aiConfig.apiKey = document.getElementById('cfg-apikey').value.trim();
-            aiConfig.baseUrl = document.getElementById('cfg-baseurl').value.trim();
-            aiConfig.defaultModel = document.getElementById('cfg-default-model').value;
-            const newApiUserIdEl = document.getElementById('cfg-new-api-user-id');
-            if (newApiUserIdEl) {
-                const nextId = newApiUserIdEl.value.trim();
-                aiConfig.newApiUserId = nextId;
-                localStorage.setItem('sys_new_api_user_id', nextId);
-            }
-            const newApiSystemTokenEl = document.getElementById('cfg-new-api-system-token');
-            if (newApiSystemTokenEl) {
-                const nextToken = newApiSystemTokenEl.value.trim();
-                aiConfig.newApiSystemToken = nextToken;
-                localStorage.setItem('sys_new_api_system_token', nextToken);
-            }
-
-            persistAiConfigValues(aiConfig);
-            if (typeof window.fetchUserBalance === 'function') {
+            const next = readServiceSettings();
+            try { persistAiConfigValues(next); }
+            catch (error) { showToast(error.message); return false; }
+            Object.assign(aiConfig, next);
+            if (!options.offline && typeof window.fetchUserBalance === 'function') {
                 window.fetchUserBalance(false);
             }
             
             if (options.close !== false) closeModal('settings-modal');
             if (options.toast !== false) showToast('接口配置已保存');
             if (options.syncModels !== false) fetchApiModels(false);
-            if (options.persist !== false) forcePersistConfig();
         }
 
+        function flushPendingSettings() {
+            if (!syncConfiguration()) return false;
+            if (!window._settingsSaveTimeout && !window._settingsSaveFailed) return true;
+            return saveSettings({ realtime: true, offline: true }) !== false;
+        }
+
+        function saveSettingsBeforeLeaving() {
+            if (!window._settingsSaveTimeout && !window._settingsSaveFailed) return;
+            saveSettings({ realtime: true, offline: true, leaving: true });
+        }
+
+        window.addEventListener('beforeunload', saveSettingsBeforeLeaving);
+        window.addEventListener('pagehide', saveSettingsBeforeLeaving);
+
         function saveSettings(options = {}) {
+            if (!syncConfiguration()) return false;
+            pendingSettingsPanels?.();
+            clearTimeout(window._settingsSaveTimeout);
+            window._settingsSaveTimeout = null;
             if (typeof hasShortcutDuplicates === 'function' && hasShortcutDuplicates()) {
                 if (typeof updateShortcutDuplicateState === 'function') updateShortcutDuplicateState();
             }
-            saveApiSettings({ close: false, toast: false, syncModels: false, persist: false });
-            if (typeof readStorageSettingsFromForm === 'function') readStorageSettingsFromForm();
-            if (typeof persistStorageSettings === 'function') persistStorageSettings();
-            readAppSettingsFromForm();
-            persistAppSettings();
-            if (typeof applyCustomFonts === 'function') applyCustomFonts();
-            if (window.debugMonitor) window.debugMonitor.setEnabled(!!appSettings.debugMode);
-            if (appSettings.generationNotifications) requestGenerationNotificationPermission();
-            else clearWebTabAttention();
-            if (typeof renderNodes === 'function') renderNodes();
-            if (typeof requestRenderNavigatorUpdate === 'function') requestRenderNavigatorUpdate();
-            if (typeof updateCanvasVersionDisplay === 'function') updateCanvasVersionDisplay();
-            if (!options.realtime) {
-                // closeModal('settings-modal');
-                // showToast('成功保存设置');
-                // fetchApiModels(false);
+
+            window._settingsSaveFailed = true;
+            const next = readServiceSettings();
+            const changes = apiSettingChanges(next);
+            if (!readStorageSettingsFromForm()) return false;
+            addStorageSettingChanges(changes);
+            const draft = { ...window.appSettings };
+            const previous = readAppSettingsFromForm({ deferDisplay: true, target: draft });
+            if (!commitAppSettings(changes, draft)) {
+                const saved = readLocalConfiguration();
+                Object.assign(aiConfig, saved.aiConfig);
+                Object.assign(storageConfig, saved.storageConfig);
+                return false;
             }
-            forcePersistConfig();
+            window._settingsSaveFailed = false;
+            Object.assign(aiConfig, next);
+            if (options.leaving) return true;
+            refreshAppSettingsView(previous);
+            if (!options.offline) refreshSettingsView(() => window.fetchUserBalance?.(false));
+            CanvasBus.emit(CanvasEvents.STORAGE_SETTINGS_SAVED);
+            refreshSettingsView(() => window.applyCustomFonts?.());
+            refreshSettingsView(() => appSettings.generationNotifications ? requestGenerationNotificationPermission() : clearWebTabAttention());
+            for (const name of ['renderNodes', 'requestRenderNavigatorUpdate', 'updateCanvasVersionDisplay']) {
+                refreshSettingsView(() => window[name]?.());
+            }
+            return true;
         }
 
-        // 实时保存设置逻辑
+
         const settingsModal = document.getElementById('settings-modal');
         if (settingsModal) {
+            for (const name of Object.keys(serviceForms)) checkServiceDraft(name, true);
+            const guardDraft = event => {
+                for (const [name, form] of Object.entries(serviceForms)) {
+                    if (event.target.id === form.address || event.target.id === form.protocol) checkServiceDraft(name);
+                }
+            };
+            settingsModal.addEventListener('input', guardDraft, true);
+            settingsModal.addEventListener('change', guardDraft, true);
             const handleAutoSave = (e) => {
+                if (e.target.closest('[data-settings-panel="agent"]')) return;
+                if (e.target.id === 'cfg-operation-logging') {
+                    if (e.type === 'change' && !commitAppPreference('operationLogging', e.target.checked)) {
+                        e.target.checked = appSettings.operationLogging !== false;
+                    }
+                    return;
+                }
+                formRevision++;
                 if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) {
                     if (e.target.closest('#custom-model-list') || e.target.closest('#api-memory-list') || e.target.closest('[data-settings-panel="mcp"]')) return;
                     if (['new-model-id', 'new-model-note', 'new-model-key', 'new-model-baseurl', 'new-model-apitype', 'api-memory-name', 'cfg-mcp-enabled', 'cfg-mcp-port', 'cfg-mcp-allow-eval'].includes(e.target.id)) return;
                     
-                    if (e.target.type === 'text' || e.target.type === 'password' || e.target.type === 'number') {
+                    if (!e.target.value && ['cfg-apikey', 'cfg-new-api-system-token', 'cfg-webdav-pass',
+                        'cfg-imgbb-apikey', 'cfg-comfly-apikey'].includes(e.target.id)) {
+                        saveSettings({ realtime: true, offline: true });
+                    } else if (e.target.type === 'text' || e.target.type === 'password' || e.target.type === 'number') {
                         clearTimeout(window._settingsSaveTimeout);
                         window._settingsSaveTimeout = setTimeout(() => saveSettings({ realtime: true }), 500);
                     } else {
@@ -1316,7 +1500,7 @@
             settingsModal.addEventListener('input', handleAutoSave);
             settingsModal.addEventListener('change', handleAutoSave);
 
-            // 监听接口类型切换，自动填充谷歌/Gemini官方接口地址
+
             settingsModal.addEventListener('change', (e) => {
                 if (e.target.id === 'cfg-apitype') {
                     const val = e.target.value;
@@ -1351,6 +1535,9 @@
         }
 
         function saveApiMemory() {
+            if (!syncConfiguration()) return false;
+            checkServiceDraft('api');
+            const apiType = document.getElementById('cfg-apitype').value;
             const nameInput = document.getElementById('api-memory-name');
             const apiKey = document.getElementById('cfg-apikey').value.trim();
             const baseUrl = document.getElementById('cfg-baseurl').value.trim();
@@ -1362,41 +1549,49 @@
 
             const memories = getApiMemoryList();
             const existingIndex = memories.findIndex(item => item.name === name);
-            const record = { id: existingIndex >= 0 ? memories[existingIndex].id : `api_mem_${Date.now()}`, name, apiKey, baseUrl, newApiUserId, newApiSystemToken, updatedAt: Date.now() };
+            const record = { id: existingIndex >= 0 ? memories[existingIndex].id : `api_mem_${Date.now()}`, name, apiKey, baseUrl, apiType, newApiUserId, newApiSystemToken, updatedAt: Date.now() };
             if (existingIndex >= 0) memories[existingIndex] = record; else memories.unshift(record);
-            saveApiMemoryList(memories.slice(0, 50));
+            memories.splice(50);
+            if (!saveApiMemoryList(memories)) return false;
             refreshApiMemoryList();
             showToast('记忆已保存');
-            forcePersistConfig();
         }
 
-        function editApiMemory(id) {
+        async function editApiMemory(id) {
+            if (!syncConfiguration()) return;
+            const revision = configRevision;
+            const current = getApiMemoryList().find(entry => entry.id === id);
+            if (!current) return;
+            const newName = window.prompt('修改备注名称', current.name);
+
+            if (newName === null || !await configurationUnchangedAfterDialog(revision)) return;
             const memories = getApiMemoryList();
             const item = memories.find(entry => entry.id === id);
-            if (!item) return;
-            const newName = window.prompt('修改备注名称', item.name);
-            if (newName === null) return;
+            if (!item || JSON.stringify(current) !== JSON.stringify(item)) {
+                refreshApiMemoryList();
+                showToast('这条接口记忆已被修改或删除，请重新核对');
+                return false;
+            }
             const trimmed = newName.trim();
             if (!trimmed) { showToast('备注名称不能为空'); return; }
             item.name = trimmed;
             item.updatedAt = Date.now();
-            saveApiMemoryList(memories);
+            if (!saveApiMemoryList(memories)) return false;
             refreshApiMemoryList();
             showToast('记忆已修改');
-            forcePersistConfig();
         }
 
         function deleteApiMemory(id) {
+            if (!syncConfiguration()) return;
             const memories = getApiMemoryList().filter(item => item.id !== id);
-            saveApiMemoryList(memories);
+            if (!saveApiMemoryList(memories)) return false;
             refreshApiMemoryList();
             showToast('记忆已删除');
-            forcePersistConfig();
         }
 
 window.exportConfig = exportConfig;
 window.clearLocalConfig = clearLocalConfig;
-window.clearLocalCache = clearLocalCache;
+window.clearLocalCache = window.clearGenerationHistory;
 window.importConfig = importConfig;
 window.toggleApiKeyVisibility = toggleApiKeyVisibility;
 window.openModal = openModal;
@@ -1425,14 +1620,13 @@ window.batchDeleteModels = batchDeleteModels;
 window.batchEditCategories = batchEditCategories;
 window.batchEditDrawingParams = batchEditDrawingParams;
 window.batchEditSource = batchEditSource;
-window.forcePersistConfig = forcePersistConfig;
 window.saveApiSettings = saveApiSettings;
 window.saveSettings = saveSettings;
 window.saveApiMemory = saveApiMemory;
 window.editApiMemory = editApiMemory;
 window.deleteApiMemory = deleteApiMemory;
 
-// === 画布存储管理与多分类呈现交互 ===
+
 
 function formatStorageLastCleanedTime(timestamp) {
     if (!timestamp || timestamp <= 0) return '未记录';
@@ -1449,7 +1643,7 @@ function formatStorageLastCleanedTime(timestamp) {
     return `${m}-${day} ${h}:${min}`;
 }
 
-async function refreshStorageBreakdownUI(isManual = false) {
+async function refreshStorageBreakdownUI(isManual = false, fresh = isManual) {
     const totalDisplayEl = document.getElementById('storage-total-display');
     const meterBarEl = document.getElementById('storage-meter-bar');
     const meterLegendEl = document.getElementById('storage-meter-legend');
@@ -1464,16 +1658,17 @@ async function refreshStorageBreakdownUI(isManual = false) {
     if (refreshIcon) refreshIcon.classList.add('storage-refresh-spin');
 
     try {
+        window.refreshAppDirectoryInfo?.(fresh);
         const metrics = typeof window.calculateCanvasStorageMetrics === 'function'
             ? await window.calculateCanvasStorageMetrics()
             : { totalBytes: 0, formattedTotal: '0 B', categories: [], retentionDays: '7', lastCleanedTime: 0 };
 
-        // 1. 总容量显示
+
         if (totalDisplayEl) {
             totalDisplayEl.textContent = metrics.formattedTotal || '0 B';
         }
 
-        // 2. 分段进度条
+
         if (meterBarEl) {
             if (metrics.totalBytes <= 0) {
                 meterBarEl.innerHTML = '<div class="storage-meter-seg" style="width: 100%; background: var(--line);"></div>';
@@ -1489,7 +1684,7 @@ async function refreshStorageBreakdownUI(isManual = false) {
             }
         }
 
-        // 3. 图例
+
         if (meterLegendEl) {
             let legendHtml = '';
             metrics.categories.forEach(cat => {
@@ -1503,7 +1698,7 @@ async function refreshStorageBreakdownUI(isManual = false) {
             meterLegendEl.innerHTML = legendHtml;
         }
 
-        // 4. 定时清理周期胶囊激活态与状态说明
+
         const currentRetention = metrics.retentionDays || '7';
         document.querySelectorAll('#storage-retention-pills .storage-pill-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.retention === currentRetention);
@@ -1527,7 +1722,7 @@ async function refreshStorageBreakdownUI(isManual = false) {
                 : `自动清理：运行中（每 30 分钟轮询清理超 ${currentRetention} 天文件） · 上次清理：${lastCleanedText}`;
         }
 
-        // 5. 分类列表详细项
+
         if (categoryListEl) {
             const catIconMap = {
                 history_images: '<svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
@@ -1543,7 +1738,10 @@ async function refreshStorageBreakdownUI(isManual = false) {
                 if (cat.id === 'history_images') {
                     actionBtn = `<button type="button" class="gd-btn" style="font-size:11.5px; padding:3px 10px; color:#ef4444; border-color:#fecaca;" onclick="triggerClearHistoryImages()">清理大图</button>`;
                 } else if (cat.id === 'draft_staging') {
-                    actionBtn = `<button type="button" class="gd-btn" style="font-size:11.5px; padding:3px 10px; color:var(--accent); border-color:var(--accent-soft);" onclick="triggerClearStaging()">清空暂存</button>`;
+                    actionBtn = `<button type="button" class="gd-btn" style="font-size:11.5px; padding:3px 10px; color:var(--accent); border-color:var(--accent-soft);" onclick="triggerClearStaging()">清理暂存</button>`;
+                } else if (cat.id === 'program_cache') {
+                    actionBtn = '<button type="button" class="gd-btn" id="clean-program-cache" onclick="cleanProgramCache()" ' +
+                        (cat.canClean ? '' : 'disabled') + '>清理程序缓存</button>';
                 } else if (cat.id === 'runtime_data') {
                     actionBtn = `<button type="button" class="gd-btn" style="font-size:11.5px; padding:3px 10px;" onclick="openConfiguredDirectory('mainDataDirectory')">打开目录</button>`;
                 }
@@ -1593,6 +1791,11 @@ async function refreshStorageBreakdownUI(isManual = false) {
 async function selectStorageRetentionDays(days) {
     if (typeof window.setHistoryRetentionDays === 'function') {
         const setVal = window.setHistoryRetentionDays(days);
+        if (!setVal) {
+            showToast('保留期限未保存，清理仍按原设置执行，请核对后重试');
+            await refreshStorageBreakdownUI();
+            return;
+        }
         const map = { '1': '1 天', '7': '7 天 (默认)', '30': '30 天', 'permanent': '长期保留' };
         if (typeof window.showToast === 'function') {
             window.showToast(`已将历史文件保留期限设为：${map[setVal] || setVal}`);
@@ -1605,7 +1808,7 @@ async function triggerManualStorageCleanup() {
     if (typeof window.cleanExpiredCanvasHistoryFiles === 'function') {
         const retention = typeof window.getHistoryRetentionDays === 'function' ? window.getHistoryRetentionDays() : '7';
         if (retention === 'permanent') {
-            const confirmMsg = '当前保留周期为【长期保留】。\n\n是否需要清理未被当前画布引用的无用历史生成大图文件以释放磁盘空间？当前画布活跃图片受绝对保护。';
+            const confirmMsg = '当前设置为长期保留。仍要移除未使用的生成历史记录，并清理已登记的闲置生成图片缓存吗？其他磁盘文件会保留。';
             let ok = false;
             if (typeof window.showCustomConfirm === 'function') {
                 ok = await window.showCustomConfirm(confirmMsg, '清理无用历史文件');
@@ -1617,12 +1820,12 @@ async function triggerManualStorageCleanup() {
         } else {
             await window.cleanExpiredCanvasHistoryFiles({ manual: true });
         }
-        await refreshStorageBreakdownUI();
+        await refreshStorageBreakdownUI(false, true);
     }
 }
 
 async function triggerClearHistoryImages() {
-    const confirmMsg = '⚠️ 确定要清理所有未被当前画布引用的历史生成大图及缓存吗？\n\n此操作将释放历史记录占用的磁盘大图空间。当前画布上正在展示与引用的所有图片受到严格保护，绝不会被删除。\n\n是否继续？';
+    const confirmMsg = '移除未使用的生成历史记录，并清理已登记的闲置生成图片缓存？画布和撤销记录引用的图片、未登记的旧文件会保留。';
     if (typeof window.showCustomConfirm === 'function') {
         const ok = await window.showCustomConfirm(confirmMsg, '清理历史大图确认');
         if (!ok) return;
@@ -1632,14 +1835,28 @@ async function triggerClearHistoryImages() {
 
     if (typeof window.cleanExpiredCanvasHistoryFiles === 'function') {
         await window.cleanExpiredCanvasHistoryFiles({ manual: true, force: true, clearAll: true });
-        await refreshStorageBreakdownUI();
+        await refreshStorageBreakdownUI(false, true);
     }
 }
 
+async function cleanProgramCache() {
+    const button = document.getElementById('clean-program-cache');
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+        if (!await showCustomConfirm('只清理能确认归属且不再使用的程序资源。会保留回退版本、未完成的下载和个人数据。', '清理程序缓存')) return;
+        const result = await window.nativeBridge.request('cleanProgramCache', {}, { timeoutMs: 120000 });
+        showToast('已清理 ' + window.formatStorageBytes(result.removed) +
+            (result.held ? '，部分文件正在使用或无法核实，已保留' : ''));
+        await refreshStorageBreakdownUI(false, true);
+    } catch { showToast('暂时无法清理程序缓存，请稍后重试'); }
+    finally { button.disabled = false; }
+}
+
 async function triggerClearStaging() {
-    const confirmMsg = '⚠️ 确定要清空草稿暂存区吗？\n\n此操作将删除分块导出暂存及未入库的临时缓存文件。不会影响已保存的画布文件或当前画布节点。\n\n是否继续？';
+    const confirmMsg = '只清理已登记且未使用的图片暂存文件。保留各画布和撤销记录引用的图片、剪贴板导出及其他文件。是否继续？';
     if (typeof window.showCustomConfirm === 'function') {
-        const ok = await window.showCustomConfirm(confirmMsg, '清空暂存区确认');
+        const ok = await window.showCustomConfirm(confirmMsg, '清理暂存区确认');
         if (!ok) return;
     } else if (!confirm(confirmMsg)) {
         return;
@@ -1647,7 +1864,7 @@ async function triggerClearStaging() {
 
     if (typeof window.cleanStagingDirectoryManually === 'function') {
         await window.cleanStagingDirectoryManually();
-        await refreshStorageBreakdownUI();
+        await refreshStorageBreakdownUI(false, true);
     }
 }
 

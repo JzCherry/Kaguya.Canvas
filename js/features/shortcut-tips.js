@@ -1,14 +1,14 @@
-// ==========================================
-// 快捷操作提示 (HUD 指引栏) 模块
-// ==========================================
+
+
+
 
 let shortcutTipsContainer = null;
 let lastTipsHtml = '';
 let shortcutTipsRafId = null;
 
-/**
- * 获取或创建左下角操作提示栏 DOM 容器
- */
+
+
+
 function getShortcutTipsContainer() {
     if (!shortcutTipsContainer) {
         shortcutTipsContainer = document.getElementById('shortcut-tips-bar');
@@ -16,17 +16,17 @@ function getShortcutTipsContainer() {
     return shortcutTipsContainer;
 }
 
-/**
- * 判断当前是否启用操作提示
- */
+
+
+
 function isShortcutTipsEnabled() {
     return window.appSettings?.showShortcutTips !== false;
 }
 
-/**
- * 判断指定按键当前是否被物理按下
- * @param {string} keyName 
- */
+
+
+
+
 function isKeyCurrentlyPressed(keyName) {
     if (!keyName) return false;
     const lower = keyName.toLowerCase().trim();
@@ -37,10 +37,10 @@ function isKeyCurrentlyPressed(keyName) {
     return false;
 }
 
-/**
- * 构造按键徽标 HTML
- * @param {string|string[]} keys 
- */
+
+
+
+
 function renderKbdBadge(keys) {
     const list = Array.isArray(keys) ? keys : [keys];
     return list.map((k, index) => {
@@ -51,27 +51,11 @@ function renderKbdBadge(keys) {
     }).join('');
 }
 
-/**
- * HTML 转义
- */
-function escapeHtml(str) {
-    if (!str) return '';
-    // 与 utils.js / gdrive.js 中的同名全局函数保持一致：必须连引号一起转义。
-    // 这三处是顶层函数声明，谁最后加载谁生效；若此处漏转义引号，
-    // 依赖 escapeHtml 做属性转义的调用方（如连线 SVG 的 data-source）会随加载顺序变化而失效
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
 
-/**
- * 探测当前交互上下文并生成提示项列表
- */
+
+
 function detectCurrentInteractionTips() {
-    // 0. 草图画板 / 图片编辑模式
+
     const elSketch = document.getElementById('sketch-pad-overlay');
     if (elSketch && elSketch.classList.contains('show')) {
         const isCrop = elSketch.classList.contains('sketch-tool-crop');
@@ -103,7 +87,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 1. 大图预览模式 (Lightbox)
+
     const elLightbox = document.getElementById('lightbox');
     if (elLightbox && elLightbox.classList.contains('show')) {
         return [
@@ -113,7 +97,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 2. 正在拉出连线
+
     if (state?.interaction?.mode === 'drawing_edge') {
         return [
             { keys: ['拖拽'], label: '至目标端口完成连接' },
@@ -121,7 +105,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 3. 悬停在连线上
+
     if (window.hoveredCanvasEdge) {
         return [
             { keys: ['双击'], label: '切断连线' },
@@ -129,7 +113,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 4. 正在框选
+
     if (state?.interaction?.mode === 'selecting') {
         return [
             { keys: ['松开'], label: '完成框选' },
@@ -137,7 +121,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 5. 正在拖动节点
+
     if (state?.interaction?.mode === 'dragging_node') {
         const isCloning = state?.interaction?.shouldCloneOnDrag || state?.keys?.alt;
         if (isCloning) {
@@ -151,7 +135,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 6. 焦点在输入框/提示词编辑框内
+
     const activeEl = document.activeElement;
     if (activeEl && (
         activeEl.closest('.node-ai-prompt') ||
@@ -174,7 +158,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 7. 选中多个节点 (>= 2)
+
     const selectedCount = state?.selectedNodes?.size || 0;
     if (selectedCount >= 2) {
         return [
@@ -186,7 +170,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 8. 选中单个节点
+
     if (selectedCount === 1) {
         const selectedId = Array.from(state.selectedNodes)[0];
         const node = (state.nodes || []).find(n => n.id === selectedId);
@@ -227,7 +211,7 @@ function detectCurrentInteractionTips() {
             ];
         }
 
-        // 普通单个节点（绘图、文本、文件夹等）
+
         return [
             { keys: ['Shift'], label: '按住节点拖动连线' },
             { keys: ['Alt'], label: '拖动复制' },
@@ -236,7 +220,7 @@ function detectCurrentInteractionTips() {
         ];
     }
 
-    // 9. 默认空闲状态 (空白画布)
+
     return [
         { keys: ['空格', '拖拽'], label: '平移画布 (或鼠标中键)' },
         { keys: ['滚轮'], label: '缩放' },
@@ -245,9 +229,9 @@ function detectCurrentInteractionTips() {
     ];
 }
 
-/**
- * 更新并渲染快捷提示栏
- */
+
+
+
 function updateShortcutTips() {
     if (shortcutTipsRafId) {
         cancelAnimationFrame(shortcutTipsRafId);
@@ -258,9 +242,9 @@ function updateShortcutTips() {
     });
 }
 
-/**
- * 实际渲染快捷操作提示内容
- */
+
+
+
 function renderShortcutTips() {
     const container = getShortcutTipsContainer();
     if (!container) return;
@@ -296,18 +280,18 @@ function renderShortcutTips() {
 
     if (container.style.display !== 'flex') {
         container.style.display = 'flex';
-        // 触发轻微平滑渐入
+
         requestAnimationFrame(() => {
             container.classList.add('show');
         });
     }
 }
 
-/**
- * 初始化快捷提示栏模块并挂载事件驱动监听
- */
+
+
+
 function initShortcutTips() {
-    // 监听按键按下与抬起以实时更新按键激活状态与提示
+
     window.addEventListener('keydown', () => {
         if (isShortcutTipsEnabled()) updateShortcutTips();
     }, { passive: true });
@@ -316,7 +300,7 @@ function initShortcutTips() {
         if (isShortcutTipsEnabled()) updateShortcutTips();
     }, { passive: true });
 
-    // 监听输入焦点进入与移出
+
     document.addEventListener('focusin', () => {
         if (isShortcutTipsEnabled()) updateShortcutTips();
     }, { passive: true });
@@ -325,7 +309,7 @@ function initShortcutTips() {
         if (isShortcutTipsEnabled()) updateShortcutTips();
     }, { passive: true });
 
-    // 优先注册到安全业务事件总线，彻底消除对全局 window.onNodeSelectionChange 的猴子补丁劫持
+
     if (window.CanvasBus && typeof window.CanvasBus.on === 'function') {
         window.CanvasBus.on('node:selection-changed', () => {
             if (isShortcutTipsEnabled()) updateShortcutTips();
@@ -340,10 +324,10 @@ function initShortcutTips() {
         };
     }
 
-    // 首次渲染
+
     updateShortcutTips();
 }
 
-// 导出全局接口
+
 window.initShortcutTips = initShortcutTips;
 window.updateShortcutTips = updateShortcutTips;

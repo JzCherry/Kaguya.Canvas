@@ -1,4 +1,4 @@
-// === 文本节点按行拆分 ===
+
 (function initTextLineSplitFeature() {
     function getTextLines(content) {
         return String(content || '')
@@ -99,20 +99,15 @@
             currentY += itemSize.height + nodeGapY;
         });
 
-        state.nodes.push(...nextNodes);
-        state.edges.push(...buildSplitEdges(node.id, nextNodes));
-        state.selectedNodes.clear();
-        state.selectedNodes.add(node.id);
-        nextNodes.forEach(item => state.selectedNodes.add(item.id));
+        insertCanvasGraph(nextNodes, buildSplitEdges(node.id, nextNodes), {
+            selection: [node.id, ...nextNodes.map(item => item.id)]
+        });
         markNodesDirtyByIds([node.id, ...nextNodes.map(item => item.id)]);
-        renderNodes();
-        renderEdges();
-        updateAlignPanelVisibility();
-        recordHistory({
+        commitCanvasEdit({
             changedNodeIds: [node.id, ...nextNodes.map(item => item.id)],
             topologyChanged: true,
             label: `文本节点行拆分为 ${lines.length} 个节点`
-        });
+        }, { edges: true, align: true });
         showToast(`已拆分为 ${lines.length} 个文本节点，连线已同步复制`);
     }
 

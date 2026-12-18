@@ -1,4 +1,4 @@
-/* ================== Dock 与右键菜单自定义中心样式 ================== */
+
 body.dock-customizing {
     cursor: default;
 }
@@ -166,7 +166,7 @@ body.dock-ui-dragging {
     user-select: none;
 }
 
-/* ================== 自定义中心弹窗主面板 ================== */
+
 #dock-customizer-panel {
     position: fixed;
     left: 50%;
@@ -194,7 +194,7 @@ body.dock-ui-dragging {
     transform: translateX(-50%) translateY(0);
 }
 
-/* 顶部导航 Header */
+
 .dock-customizer-head {
     display: flex;
     align-items: center;
@@ -223,7 +223,7 @@ body.dock-ui-dragging {
     color: var(--text);
 }
 
-/* Tab 分段选择器 (Segmented Switcher) */
+
 .dock-customizer-tabs {
     display: inline-flex;
     align-items: center;
@@ -296,7 +296,7 @@ body.dock-ui-dragging {
     transform: scale(var(--press-scale));
 }
 
-/* ================== 双列主体布局 (Two-Column Layout) ================== */
+
 .dock-customizer-body {
     min-height: 0;
     overflow: hidden;
@@ -338,7 +338,7 @@ body.dock-ui-dragging {
     font-size: 11px;
 }
 
-/* 左侧候选池 */
+
 .dock-palette-section {
     overflow-y: auto;
 }
@@ -392,12 +392,12 @@ body.dock-ui-dragging {
     justify-content: center;
 }
 
-/* 右侧实时预览与排布区 */
+
 .dock-preview-section {
     min-width: 0;
 }
 
-/* 选中项操作工具栏 */
+
 .dock-layout-toolbar {
     padding: 8px 12px;
     border-bottom: 1px solid var(--line);
@@ -472,7 +472,7 @@ body.dock-ui-dragging {
     cursor: not-allowed;
 }
 
-/* 预览列表排布容器（统一单列排布，顺序一目了然） */
+
 .dock-layout-list {
     flex: 1;
     min-height: 0;
@@ -492,7 +492,7 @@ body.dock-ui-dragging {
     background: var(--accent-soft);
 }
 
-/* 排布条目 Item（统一单列整行） */
+
 .dock-layout-item {
     width: 100%;
     flex: 0 0 auto;
@@ -522,7 +522,7 @@ body.dock-ui-dragging {
     cursor: grabbing;
 }
 
-/* 拖拽精确插入指示线 (Insertion Drop Indicator Line) */
+
 .dock-layout-item.drag-insert-before::before,
 .dock-layout-item.drag-insert-after::after {
     content: "";
@@ -650,7 +650,7 @@ body.dock-ui-dragging {
     height: 32px;
 }
 
-/* 「展开」折叠分界线专属样式（紧凑单行分界条，绝不撑大占位） */
+
 .dock-layout-item.is-expand {
     width: 100% !important;
     flex: 0 0 auto !important;
@@ -667,7 +667,7 @@ body.dock-ui-dragging {
     color: var(--accent);
 }
 
-/* 浮动栏卡片 */
+
 .dock-position-grid {
     padding: 10px;
     display: grid;
@@ -711,7 +711,7 @@ body.dock-ui-dragging {
     color: var(--text);
 }
 
-/* 菜单项中的展开按钮样式 */
+
 .menu-item.menu-item-expand {
     color: var(--accent);
     font-weight: 650;
@@ -726,7 +726,7 @@ body.dock-ui-dragging {
     color: var(--accent);
 }
 
-/* 移动端/窄屏响应式适配 */
+
 @media (max-width: 768px) {
     #dock-customizer-panel {
         bottom: 58px;

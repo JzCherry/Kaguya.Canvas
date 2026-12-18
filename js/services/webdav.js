@@ -1,59 +1,3 @@
-function readStorageSettingsFromForm() {
-            const cacheEl = document.getElementById('cfg-path-cache');
-            const autoEl = document.getElementById('cfg-auto-download');
-            const manualDownloadPathEl = document.getElementById('cfg-manual-download-path');
-            const autoDownloadPathEl = document.getElementById('cfg-auto-download-path');
-            const mainDataDirectoryEl = document.getElementById('cfg-main-data-directory');
-            const tempDirectoryEl = document.getElementById('cfg-temp-directory');
-            const webdavUrlEl = document.getElementById('cfg-webdav-url');
-            const webdavUserEl = document.getElementById('cfg-webdav-user');
-            const webdavPassEl = document.getElementById('cfg-webdav-pass');
-            const webdavFileEl = document.getElementById('cfg-webdav-file');
-            if (cacheEl) storageConfig.cachePath = cacheEl.value.trim();
-            if (autoEl) storageConfig.autoDownload = autoEl.checked;
-            if (manualDownloadPathEl) storageConfig.manualDownloadPath = manualDownloadPathEl.value.trim();
-            if (autoDownloadPathEl) storageConfig.autoDownloadPath = autoDownloadPathEl.value.trim();
-            if (mainDataDirectoryEl) storageConfig.mainDataDirectory = mainDataDirectoryEl.value.trim();
-            if (tempDirectoryEl) storageConfig.tempDirectory = tempDirectoryEl.value.trim();
-            if (webdavUrlEl) storageConfig.webdavUrl = webdavUrlEl.value.trim();
-            if (webdavUserEl) storageConfig.webdavUser = webdavUserEl.value.trim();
-            if (webdavPassEl) storageConfig.webdavPass = webdavPassEl.value.trim();
-            if (webdavFileEl) storageConfig.webdavFile = webdavFileEl.value.trim() || 'kaguyav-canvas-config-v2.json';
-        }
-
-        function persistStorageSettings() {
-            safeLocalStorageSet('sys_path_cache', storageConfig.cachePath || '');
-            safeLocalStorageSet('sys_auto_download', String(!!storageConfig.autoDownload));
-            safeLocalStorageSet('sys_manual_download_path', storageConfig.manualDownloadPath || '');
-            safeLocalStorageSet('sys_auto_download_path', storageConfig.autoDownloadPath || '');
-            safeLocalStorageSet('sys_main_data_directory', storageConfig.mainDataDirectory || '');
-            safeLocalStorageSet('sys_temp_directory', storageConfig.tempDirectory || '');
-            localStorage.removeItem('sys_photoshop_cache_path');
-            if (window.nativeBridge && window.nativeBridge.isAvailable && window.nativeBridge.isAvailable()) {
-                window.nativeBridge.request('setMainDataDirectory', { path: storageConfig.mainDataDirectory || '' }, { timeoutMs: 30000 })
-                    .then(result => {
-                        if (result && result.restartRequired && storageConfig.mainDataDirectory) {
-                            showToast('主数据目录将在下次启动后完全生效');
-                        }
-                    })
-                    .catch(e => console.warn('主数据目录保存到宿主失败：', e));
-                window.nativeBridge.request('setTempDirectory', { path: storageConfig.tempDirectory || '' }, { timeoutMs: 30000 })
-                    .catch(e => console.warn('临时目录保存到宿主失败：', e));
-            }
-            if (typeof refreshAppDirectoryInfo === 'function') refreshAppDirectoryInfo();
-            safeLocalStorageSet('sys_webdav_url', storageConfig.webdavUrl || '');
-            safeLocalStorageSet('sys_webdav_user', storageConfig.webdavUser || '');
-            safeLocalStorageSet('sys_webdav_pass', storageConfig.webdavPass || '');
-            safeLocalStorageSet('sys_webdav_file', storageConfig.webdavFile || 'kaguyav-canvas-config-v2.json');
-        }
-
-        function saveStorageSettings() {
-            readStorageSettingsFromForm();
-            persistStorageSettings();
-            closeModal('settings-modal'); showToast('存储设置已保存');
-            forcePersistConfig();
-        }
-
         function buildWebDAVTargetUrl() {
             const base = (storageConfig.webdavUrl || '').trim().replace(/[\\/]+$/, '');
             const file = (storageConfig.webdavFile || 'kaguyav-canvas-config-v2.json').trim().replace(/^[\\/]+/, '');
@@ -79,13 +23,25 @@ function readStorageSettingsFromForm() {
             return headers;
         }
 
-        // WebDAV 请求统一带超时：服务器无响应时原实现会永久挂起，界面既无进度也无失败提示
+
         const WEBDAV_REQUEST_TIMEOUT_MS = 30000;
         async function webdavFetch(url, options = {}) {
+
+            if (!/^https?:\/\/[^/\\\s]/i.test(url) || /[\\?#]/.test(url)) {
+                throw new Error('请填写以 https:// 或 http:// 开头的完整 WebDAV 地址，不含查询参数');
+            }
+            const target = new URL(url);
+            if (target.username || target.password) throw new Error('请在单独的账号和密码栏填写 WebDAV 凭据');
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), WEBDAV_REQUEST_TIMEOUT_MS);
             try {
-                return await fetch(url, { ...options, signal: controller.signal });
+                const response = await fetch(url, { ...options, redirect: 'error', signal: controller.signal });
+
+                if (options.method === 'GET' && response.ok) {
+                    const body = await response.text();
+                    return { ok: true, text: async () => body };
+                }
+                return response;
             } catch (e) {
                 if (e && e.name === 'AbortError') {
                     throw new Error('WebDAV 请求超时（30 秒无响应），请检查地址与网络');
@@ -97,14 +53,13 @@ function readStorageSettingsFromForm() {
         }
 
         async function webDAVTest() {
-            readStorageSettingsFromForm();
-            persistStorageSettings();
-            forcePersistConfig();
+            if (!readStorageSettingsFromForm() || !persistStorageSettings()) return;
             const targetUrl = buildWebDAVTargetUrl();
             if (!targetUrl) { showToast('请先填写 WebDAV 地址'); openModal('storage-modal'); return; }
+            const headers = getWebDAVHeaders();
             showToast('正在测试 WebDAV 连接...');
             try {
-                const resp = await webdavFetch(targetUrl, { method: 'PROPFIND', headers: getWebDAVHeaders() });
+                const resp = await webdavFetch(targetUrl, { method: 'PROPFIND', headers });
                 if (resp.ok) {
                     showToast('✅ WebDAV 连接成功');
                     return;
@@ -113,7 +68,7 @@ function readStorageSettingsFromForm() {
             } catch (e) {
                 try {
                     const dirUrl = targetUrl.replace(/\/[^/]+$/, '/');
-                    const resp = await webdavFetch(dirUrl, { method: 'PROPFIND', headers: getWebDAVHeaders() });
+                    const resp = await webdavFetch(dirUrl, { method: 'PROPFIND', headers });
                     if (resp.ok) { showToast('✅ 目录可达，请检查文件路径'); return; }
                 } catch(e2) {
                     console.warn('[webdav] 目录级连通性探测同样失败', e2);
@@ -122,17 +77,35 @@ function readStorageSettingsFromForm() {
             }
         }
 
-        async function uploadToWebDAV() {
-            readStorageSettingsFromForm();
-            persistStorageSettings();
-            forcePersistConfig();
+
+        let davTail = Promise.resolve();
+        function queueWebDAV(job) {
+            if (!flushPendingSettings() || !readStorageSettingsFromForm() || !persistStorageSettings()) return;
+            const url = buildWebDAVTargetUrl();
+            const headers = getWebDAVHeaders();
+            const revision = configRevision;
+            const result = davTail.then(async () => {
+                if (!syncConfiguration() || revision !== configRevision || url !== buildWebDAVTargetUrl() ||
+                    headers.Authorization !== getWebDAVHeaders().Authorization) {
+                    showToast('WebDAV 配置已变化，请重新操作');
+                    return;
+                }
+                await job();
+            });
+            davTail = result.catch(() => {});
+            return result;
+        }
+        async function uploadToWebDAV() { return queueWebDAV(uploadCurrentWebDAV); }
+        async function downloadFromWebDAV() { return queueWebDAV(downloadCurrentWebDAV); }
+
+        async function uploadCurrentWebDAV() {
             const targetUrl = buildWebDAVTargetUrl();
             if (!targetUrl) { showToast('请先填写 WebDAV 地址'); openModal('storage-modal'); return; }
             try {
                 const resp = await webdavFetch(targetUrl, {
                     method: 'PUT',
                     headers: getWebDAVHeaders(),
-                    body: JSON.stringify(collectFullConfig(), null, 2)
+                    body: JSON.stringify(collectCloudConfig(), null, 2)
                 });
                 if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
                 showToast('✅ 配置已上传到 WebDAV');
@@ -141,16 +114,16 @@ function readStorageSettingsFromForm() {
             }
         }
 
-        async function downloadFromWebDAV() {
-            readStorageSettingsFromForm();
-            persistStorageSettings();
-            forcePersistConfig();
+        async function downloadCurrentWebDAV() {
+            const revision = configRevision;
+            const before = captureRestoreSettings();
             const targetUrl = buildWebDAVTargetUrl();
             if (!targetUrl) { showToast('请先填写 WebDAV 地址'); openModal('storage-modal'); return; }
             try {
-                const resp = await webdavFetch(targetUrl, { method: 'GET', headers: getWebDAVHeaders() });
+                const headers = getWebDAVHeaders();
+                const resp = await webdavFetch(targetUrl, { method: 'GET', headers });
                 if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
-                // 有些 WebDAV 代理会在 200 里返回登录页 HTML，直接 .json() 只会抛出难以理解的 SyntaxError
+
                 const raw = await resp.text();
                 let config;
                 try {
@@ -158,18 +131,19 @@ function readStorageSettingsFromForm() {
                 } catch (parseErr) {
                     throw new Error('服务器返回了非 JSON 格式的响应，请检查地址是否指向配置文件');
                 }
-                applyConfigFromCloud(config);
-                forcePersistConfig();
-                showToast('✅ 已从 WebDAV 恢复配置，即将刷新');
-                setTimeout(() => location.reload(), 1200);
+
+                await finishConfigurationRestore(config, revision, before, () => {
+                    const changed = Object.values(webdavStorageKeys).some(key => localStorage.getItem(key) !== (before.get(key) ?? null));
+                    if (changed || targetUrl !== buildWebDAVTargetUrl() || headers.Authorization !== getWebDAVHeaders().Authorization) {
+                        throw new Error('WebDAV 配置已变化，已保留本机设置，请重新操作');
+                    }
+                }, true);
+                reloadAfterConfigChange('✅ 已从 WebDAV 恢复配置', 1200);
             } catch (e) {
                 showToast('WebDAV 恢复失败：' + (e.message || '网络或 CORS 错误'));
             }
         }
 
-window.readStorageSettingsFromForm = readStorageSettingsFromForm;
-window.persistStorageSettings = persistStorageSettings;
-window.saveStorageSettings = saveStorageSettings;
 window.buildWebDAVTargetUrl = buildWebDAVTargetUrl;
 window.getWebDAVHeaders = getWebDAVHeaders;
 window.webDAVTest = webDAVTest;

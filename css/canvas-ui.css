@@ -2,17 +2,17 @@
         .status-val { font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
         .status-val.highlight { color: var(--accent); }
 
-        /* 左下角按键实时提示区及版本号 */
+
         .version-display { position: absolute; bottom: 12px; left: 20px; font-size: 13px; font-weight: 600; font-family: monospace; z-index: 99; user-select: none; transition: opacity var(--duration-normal) ease; opacity: 0; padding: 12px; margin: -12px; display: flex; flex-direction: column; gap: 2px; }
         .version-display:hover { opacity: 1; }
         .version-display .version-text { color: var(--text-soft); }
         .version-display .api-text { color: var(--text-muted); font-size: 11px; }
-        /* 历史侧栏展开时的横向让位改用 transform 位移（GPU 合成），不再动 left 触发布局回流 */
+
         #key-indicator { position: absolute; bottom: 48px; left: 20px; display: flex; gap: 8px; z-index: 100; pointer-events: none; transform: translateX(var(--hud-shift-x, 0px)); transition: transform var(--duration-normal) var(--ease-in-out); }
         .key-badge { background: rgba(16, 32, 51, 0.88); color: white; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 14px; font-family: monospace; font-weight: 650; box-shadow: var(--shadow-soft); animation: popIn var(--duration-instant) var(--ease-out); }
         @keyframes popIn { from { transform: scale(0.94) translateY(3px); opacity: 0; } to { transform: scale(1) translateY(0); opacity: 1; } }
 
-        /* 左下角快捷操作提示栏 (HUD 指引) */
+
         #shortcut-tips-bar,
         .shortcut-tips-bar {
             position: fixed;
@@ -92,7 +92,7 @@
             padding: 0 2px;
         }
 
-        /* 右键菜单自适应宽度 */
+
         #context-menu, #img-context-menu, #selection-context-menu, #canvas-tab-history-menu, #dock-history-context-menu { 
             position: absolute; background: var(--surface); backdrop-filter: blur(14px); 
             border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); 
@@ -110,7 +110,7 @@
         .menu-item:active { transform: scale(0.98); }
         .menu-divider { height: 1px; background: var(--line); margin: 4px 0; }
 
-        /* ================== 底部 Dock 栏 ================== */
+
         #dock-bar {
             position: absolute; bottom: 20px; right: 20px;
             background: var(--surface); backdrop-filter: blur(14px); border: 1px solid var(--line);
@@ -130,7 +130,7 @@
         .dock-btn.primary:hover { background: var(--accent-hover); color: white; }
         .dock-divider { width: 1px; height: 18px; background: var(--line-strong); margin: 0 4px; }
 
-        /* ================== 缩略导航图 ================== */
+
         #canvas-navigator {
             position: fixed;
             right: 20px;
@@ -204,7 +204,7 @@
             z-index: 2;
         }
 
-        /* ================== 左侧历史记录边栏 ================== */
+
         .history-edge-trigger {
             position: fixed; top: 0; left: 0; width: 14px; height: 100vh;
             background: transparent; z-index: 1195; pointer-events: auto;
@@ -317,7 +317,7 @@
         .operation-history-body b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .operation-history-body small { font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        /* ================== 顶部状态条与画布标签栏 ================== */
+
         #status-bar { padding: 8px 10px 8px 16px; pointer-events: auto; border-radius: var(--radius-md); }
         .status-separator { color:#cbd5e1; }
         #status-collapse-toggle {
@@ -344,7 +344,7 @@
             font-weight: 600;
         }
 
-        /* 生图与花费统计明细浮层 */
+
         #status-gen-stats-popover {
             position: fixed;
             z-index: 10000;
@@ -552,7 +552,7 @@
             50% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16); }
         }
 
-        /* 顶部全局浮动状态药丸 (Floating Status Pill) */
+
         .canvas-floating-thumb-pill {
             position: fixed;
             top: 18px;
@@ -672,7 +672,7 @@
         body.canvas-tabs-hidden.tabs-hover-reveal #canvas-tabs-bar[data-dock-align="center"][data-dock-edge="left"],
         body.canvas-tabs-hidden.tabs-hover-reveal #canvas-tabs-bar[data-dock-align="center"][data-dock-edge="right"] { transform: translateY(-50%); }
 
-        /* 顶部对齐面板 */
+
         #align-panel { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(255,255,255,0.95); padding: 6px; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.05); z-index: 1100; display: none; gap: 4px; backdrop-filter: blur(8px); border: 1px solid #e2e8f0; }
         .align-btn { background: transparent; border: none; border-radius: 6px; padding: 6px 10px; color: #475569; cursor: pointer; transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) ease, color var(--duration-fast) ease; display:flex; align-items:center; justify-content:center;}
         .align-btn:hover { background: #f1f5f9; color: #0f172a; }
@@ -689,7 +689,7 @@
         .align-array-col-btn:hover { background: #eff6ff; color: #2563eb; }
         .align-array-col-btn:active { transform: scale(var(--press-scale)); }
 
-        /* ================== 节点外窗口主题统一覆盖 ================== */
+
         #status-bar,
         #dock-bar,
         #canvas-tabs-bar,
@@ -838,7 +838,7 @@
         .history-resize-handle:hover::after,
         #history-sidebar.resizing .history-resize-handle::after { background: var(--accent-line); }
 
-        /* 节点外画布控件交互统一 */
+
         #status-bar,
         #dock-bar,
         #canvas-tabs-bar {
@@ -1008,7 +1008,7 @@
             box-shadow: var(--shadow-soft);
         }
 
-        /* 画布移动与平移交互光标保障（用独立空遮罩层替代父容器继承属性，消除平移起止全树样式重算） */
+
         #canvas-container.is-space-pressed,
         #canvas-container.is-space-pressed .node {
             cursor: grab !important;
@@ -1031,7 +1031,7 @@
             cursor: move;
         }
 
-        /* 平移/缩放/拖拽节点交互期间临时轻量化四角常驻毛玻璃，停手即刻无感恢复 */
+
         body.canvas-is-panning #status-bar,
         body.canvas-is-panning #canvas-tabs-bar,
         body.canvas-is-panning #dock-bar,

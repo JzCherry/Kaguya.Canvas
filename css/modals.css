@@ -1,7 +1,7 @@
-        /* ================== 通用弹窗样式 ================== */
+
         .modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(15, 23, 42, 0.42); backdrop-filter: blur(5px); z-index: 9600; display: none; align-items: center; justify-content: center; opacity:0; transition: opacity var(--duration-normal) ease;}
         .modal-overlay.show { opacity: 1; display: flex;}
-        /* 独立控制每个模态框的宽度，此处基准去掉了固定的 width:520px */
+
         .modal-card { background: var(--surface-strong); max-width: 95vw; max-height: 90vh; border-radius: var(--radius-xl); border: 1px solid rgba(219,228,240,0.92); box-shadow: 0 28px 70px rgba(15,23,42,0.22); display: flex; flex-direction: column; overflow: hidden; transform: scale(0.95); transition: transform var(--duration-normal) var(--ease-out);}
         .modal-overlay.show .modal-card { transform: scale(1); }
         .settings-modal-card {
@@ -22,7 +22,7 @@
             height: min(820px, 90vh);
         }
 
-        /* 2K 屏幕（宽 1921px ~ 2560px）自适应缩放 */
+
         @media (min-width: 1921px) {
             .settings-modal-card {
                 --settings-font-base: 14.5px;
@@ -43,7 +43,7 @@
             }
         }
 
-        /* 4K 屏幕（宽 2561px 以上）自适应缩放 */
+
         @media (min-width: 2561px) {
             .settings-modal-card {
                 --settings-font-base: 16.5px;
@@ -113,6 +113,39 @@
         .settings-tab.active { color: #0f172a; background: #fff; box-shadow: 0 1px 3px rgba(15,23,42,0.08); border: 1px solid #e2e8f0; }
         .settings-panel { display: none; }
         .settings-panel.active { display: block; }
+        .settings-tab[data-settings-tab="agent"][hidden] { display: none !important; }
+        #settings-modal .agent-card { background: var(--surface-strong, var(--surface)); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 18px; color: var(--text) }
+        .agent-head { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 16px; align-items: center }
+        .agent-identity,.agent-ops,.agent-state { display: flex; align-items: center }
+        .agent-identity { gap: 8px }
+        .agent-identity h4 { font-size: 14px; font-weight: 650; line-height: 1.45; margin: 0 }
+        .agent-identity .svg-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+        .agent-head p,#agent-help { font-size: 11.5px; line-height: 1.6; color: var(--text-soft); margin: 0 }
+        .agent-ops { gap: 10px; grid-row: 1/3; grid-column: 2; font-size: 12px; font-weight: 600 }
+        .agent-ops label { cursor: pointer }
+        .agent-card .toggle-switch { display: inline-flex; flex: none; margin: 0!important }
+        .agent-line { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) auto; align-items: center; gap: 14px; border-block: 1px solid var(--line); padding-block: 16px; margin-block: 12px 0; border-bottom: 0; padding-bottom: 0 }
+        .agent-line>div>span { display: block; color: var(--text-soft); font-size: 11.5px; margin-bottom: 6px }
+        .agent-state { font-size: 13px; font-weight: 600; gap: 7px; min-height: 19px; color: var(--text) }
+        .agent-state i { width: 7px; height: 7px; background: #969ba2; border-radius: 50%; flex: none }
+        .agent-state[data-state="ok"] i { background: var(--success,#10a277) }
+        .agent-state[data-state="bad"] i { background: var(--danger,#b7791f) }
+        .agent-card .agent-line button { font-size: 12px; min-width: 90px; padding: 6px 13px; height: 34px; border: 1px solid var(--line); border-radius: var(--radius-md); white-space: nowrap }
+        #settings-modal .agent-card + .agent-card { margin-top: 12px }
+        #settings-modal #agent-help { margin-bottom: 12px; font-weight: 400; line-height: 1.7 }
+        .agent-line button:focus-visible, .agent-ops input:focus-visible + .toggle-slider, #settings-modal [data-settings-tab="agent"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+        @media(max-width: 850px) {
+         .agent-line { gap: 10px; grid-template-columns: 1fr 1fr 1fr }
+         .agent-line button { grid-column: 1/-1; justify-content: center }
+         .agent-state { font-size: 12px }
+         }
+        @media(max-width: 565px) {
+         .agent-head p { grid-column: 1/-1; margin-top: 4px }
+         .agent-head .agent-ops { grid-row: 1 }
+         .agent-line { grid-template-columns: 1fr }
+         .agent-line>div { display: flex; align-items: center; justify-content: space-between }
+         .agent-line>div>span { margin-bottom: 0 }
+         }
         .settings-content-area {
             flex: 1;
             padding: var(--settings-content-padding);
@@ -156,7 +189,7 @@
         .image-replace-confirm-check input { width: 16px; height: 16px; accent-color: var(--accent); }
         .image-replace-confirm-footer { gap: 8px; }
 
-        /* 启动时恢复上一次画布确认弹窗样式 */
+
         .startup-restore-confirm-card { width: min(490px, calc(100vw - 32px)); }
         .startup-restore-confirm-header h3 { display: flex; align-items: center; gap: 8px; }
         .startup-restore-confirm-header h3 .svg-icon { color: var(--accent); }
@@ -312,7 +345,7 @@
         .setting-box:last-child { margin-bottom: 0; }
         .setting-box-title { font-size: var(--settings-font-base); font-weight: 600; color: #334155; margin-bottom: 16px; display: flex; align-items: center; gap: 6px; }
         .setting-box-title::before { content: ''; display: inline-block; width: 6px; height: 6px; background: #3b82f6; border-radius: 50%; }
-        /* === 模型与分类管理模块专用现代化排版 === */
+
         .model-manager-card {
             background: white;
             border: 1px solid #e2e8f0;
@@ -390,7 +423,7 @@
             transform: rotate(45deg);
         }
 
-        /* 可折叠表单外部容器与卡片 */
+
         .model-form-collapsible {
             display: block;
             margin-bottom: 14px;
@@ -431,7 +464,7 @@
             color: var(--text, #0f172a);
         }
 
-        /* 高级参数渐进折叠条 */
+
         .model-advanced-toggle-bar {
             display: flex;
             align-items: center;
@@ -485,7 +518,7 @@
             display: none !important;
         }
 
-        /* 表单底部操作按钮栏 */
+
         .model-form-actions-footer {
             display: flex;
             align-items: center;
@@ -501,7 +534,7 @@
             font-weight: 600;
         }
 
-        /* 分类快速筛选胶囊栏 (轻量水平滑动) */
+
         .model-cat-filter-bar {
             display: flex;
             align-items: center;
@@ -570,7 +603,7 @@
             color: white;
         }
 
-        /* 响应式双列网格表单 */
+
         .model-form-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -635,7 +668,7 @@
             color: #94a3b8;
         }
 
-        /* 独立分类面板 (严密防溢出) */
+
         .model-cat-section {
             background: var(--surface-soft, #f8fafc);
             border: 1px solid var(--line, #e2e8f0);
@@ -774,7 +807,7 @@
             white-space: nowrap;
         }
 
-        /* 绘图模型参数面板 */
+
         .model-drawing-params-section {
             background: var(--surface-soft, #f8fafc);
             border: 1px solid var(--line, #e2e8f0);
@@ -875,7 +908,7 @@
             flex-shrink: 0;
         }
 
-        /* 列表工具栏与批量操作栏 */
+
         .model-list-header {
             display: flex;
             align-items: center;
@@ -961,7 +994,7 @@
             border-color: #fca5a5;
         }
 
-        /* 扩大后的模型列表容器与条目卡片 */
+
         #custom-model-list {
             max-height: 380px;
             min-height: 120px;
@@ -1127,7 +1160,7 @@
         }
 
 
-        /* Toggle 开关（现代几何自适应居中） */
+
         .toggle-wrap { display: flex; align-items: center; gap: 10px; }
         .toggle-switch {
             position: relative;
@@ -1169,7 +1202,7 @@
             border-radius: 50%;
             background: #fdfdfd;
             border: 0.5px solid rgba(0, 0, 0, 0.08);
-            /* 4K 屏幕抗锯齿核心：物理环境阴影 + 0.5px 全向外减震环 + 内圈微高光 */
+
             box-shadow: 
                 0 1.5px 3px rgba(0, 0, 0, 0.16),
                 0 0 0 0.5px rgba(0, 0, 0, 0.06),
@@ -1192,7 +1225,7 @@
             box-shadow: var(--shadow-focus, 0 0 0 2px rgba(59, 130, 246, 0.3));
         }
 
-        /* 云同步 */
+
         .gd-status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; }
         .gd-status-dot.connected { background: #10b981; }
         .gd-status-dot.disconnected { background: #cbd5e1; }
@@ -1238,7 +1271,7 @@
             .help-modal-body { padding: 16px; }
         }
 
-        /* ================== 主题化窗口统一风格 ================== */
+
         .modal-overlay { background: rgba(15, 23, 42, 0.34); }
         .modal-card {
             background: var(--surface-strong);
@@ -1253,7 +1286,7 @@
             border-color: var(--line);
         }
 
-        /* ================== 最高优先级阻塞确认弹窗（未保存关闭 / 节点生成保存确认） ================== */
+
         #native-close-confirm-modal,
         #tab-close-confirm-modal,
         #save-generating-confirm-modal,
@@ -1501,7 +1534,7 @@
             border-radius: var(--radius-md);
         }
 
-        /* 弹窗、表单与设置项交互统一 */
+
         .modal-card button,
         .modal-card .btn,
         .modal-card .gd-btn,
@@ -1623,7 +1656,7 @@
             border-radius: var(--radius-lg);
         }
 
-        /* ================== 自定义系统字体下拉选择器 ================== */
+
         .custom-font-select-container {
             position: relative;
             width: 280px;
@@ -1696,7 +1729,7 @@
             font-size: 13px;
         }
 
-        /* ================== 胶囊分段切换器 (Segmented Control) ================== */
+
         .font-source-segmented {
             display: flex;
             background: var(--surface-soft);
@@ -1739,7 +1772,7 @@
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.06);
         }
 
-        /* ================== 设置面板分组卡片样式 (Grouped Settings Cards) ================== */
+
         .settings-group-card {
             background: var(--surface-strong);
             border: 1px solid var(--line);
@@ -1859,7 +1892,7 @@
             justify-content: flex-end;
         }
 
-        /* ================== 字重控制器与多档位 Pill (Font Weight Controls) ================== */
+
         .font-weight-control-row {
             display: flex;
             flex-direction: column;
@@ -1933,7 +1966,7 @@
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.06);
         }
 
-        /* ================== 层次化字体效果对照样张 (Font Specimen Gallery) ================== */
+
         .font-specimen-container {
             background: var(--surface-soft);
             border: 1px solid var(--line-strong);
@@ -1989,7 +2022,7 @@
             border-top: 1px dashed var(--line);
         }
 
-        /* ================== 统一的自定义下拉选择器 (Custom Select) ================== */
+
         .custom-select-container {
             position: relative;
             width: 100%;
@@ -2111,7 +2144,7 @@
             transform: scale(0.98);
         }
 
-        /* ================== 调试模式请求二次确认弹窗样式 ================== */
+
         .debug-request-confirm-card {
             width: min(600px, calc(100vw - 32px));
         }
@@ -2211,7 +2244,7 @@
             gap: 12px;
         }
 
-        /* 全局自定义确认弹窗样式 */
+
         .global-confirm-card {
             width: min(460px, calc(100vw - 32px));
         }
@@ -2219,7 +2252,7 @@
             color: var(--accent);
         }
 
-        /* 键盘快捷键精致键帽样式 */
+
         .kbd-hint {
             display: inline-flex;
             align-items: center;
@@ -2237,7 +2270,7 @@
             vertical-align: middle;
             text-transform: uppercase;
         }
-        /* 主题和不同按钮形态下的样式优化 */
+
         .btn-primary .kbd-hint {
             background: rgba(255, 255, 255, 0.15);
             border-color: rgba(255, 255, 255, 0.25);
@@ -2256,13 +2289,13 @@
             color: var(--text-soft);
         }
         
-        /* 强制弹窗内的按钮文字不换行 */
+
         .modal-footer button,
         .modal-footer .btn {
             white-space: nowrap;
         }
 
-        /* ================== API 模型同步与导入弹窗样式 ================== */
+
         .api-sync-modal-card {
             width: min(920px, 95vw);
             height: min(760px, 90vh);
@@ -2643,7 +2676,7 @@
             gap: 8px;
         }
 
-        /* ================== 画布存储管理与多分类显示 ================== */
+
         .storage-overview-card {
             background: var(--surface-strong);
             border: 1px solid var(--line);
@@ -2859,7 +2892,7 @@
             to { transform: rotate(360deg); }
         }
 
-        /* === MCP 服务设置与独立操作记录 === */
+
         .mcp-status-pill {
             display: inline-flex;
             align-items: center;
@@ -3026,3 +3059,45 @@
             word-break: break-word;
         }
 
+
+        [data-settings-panel="update"] [hidden], [data-settings-tab="update"][hidden] { display: none; }
+        .settings-tabs:has([data-settings-tab="update"]:not([hidden])) { overflow-y: auto; }
+        body.canvas-update-available :is(#canvas-settings-entry, [data-dock-command="settings"], [data-settings-tab="update"]) { position: relative; }
+        body.canvas-update-available :is(#canvas-settings-entry, [data-dock-command="settings"], [data-settings-tab="update"])::after {
+            content: ""; position: absolute; right: 5px; top: 5px; width: 7px; height: 7px;
+            border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface-strong);
+        }
+        #update-auto { width: 18px; height: 18px; accent-color: var(--accent); }
+        .update-content { padding: 16px 20px; font-size: var(--settings-font-base, 14px); line-height: 1.65; color: var(--text); }
+        .update-content summary { cursor: pointer; font-weight: 600; }
+        .update-content ol {
+            margin: 8px 0 0;
+            padding-left: 1.6em;
+            overflow-wrap: anywhere;
+            font-weight: 400;
+            line-height: 1.6;
+        }
+        .update-content li::marker, .update-content li > .update-kind {
+            font-size: .88em;
+            color: color-mix(in srgb, var(--text-muted) 75%, var(--text));
+        }
+        .update-content .update-kind { margin-inline-end: .25em; }
+        .update-content li strong {
+            display: block;
+            font-size: 1.08em;
+            font-weight: 600;
+            color: color-mix(in srgb, var(--accent) 75%, var(--text));
+            margin-bottom: 2px;
+        }
+        .update-content li strong .update-kind { font-size: .93em; }
+        .update-content li + li { margin-top: 5px; }
+        .update-content li:has(strong) + li, .update-content li + li:has(strong) { margin-top: 10px; }
+        #update-history h4, .update-actions:has(button:not([hidden])) { margin-top: 12px; }
+        .update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        #update-progress { width: 100%; accent-color: var(--accent); }
+        #update-summary {
+            width: min(490px, 90vw); max-height: 75vh; margin: auto; padding: 0; color: var(--text);
+            border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-strong);
+        }
+        #update-summary::backdrop { background: rgba(15, 23, 42, .35); }
+        #update-changes { overflow-y: auto; max-height: 48vh; }

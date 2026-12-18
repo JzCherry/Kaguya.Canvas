@@ -51,6 +51,7 @@ window.initCanvasApp = function() {
     }, 500);
     recordHistory();
     markCanvasClean();
+    window.canvasAppReady = true;
 };
 
 if (document.readyState === 'loading') {

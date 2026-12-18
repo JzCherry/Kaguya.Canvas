@@ -1,4 +1,7 @@
-// === 核心模型与接口常量 ===
+
+const WORKSPACE_SAVE_BASE64_FALLBACK_MAX_BYTES = 32 * 1024 * 1024;
+
+
 window.SYSTEM_MODEL_ALIASES = {
     'gemini-nano-banana-3': 'Nano Banana 3',
     'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite',

@@ -1,4 +1,4 @@
-// === 图片处理节点：格式转换 / 分辨率调整 / 压缩 ===
+
 const IMAGE_PROCESSOR_FORMATS = {
     keep: { label: '保持', mime: '', ext: '' },
     png: { label: 'PNG', mime: 'image/png', ext: 'png' },
@@ -18,7 +18,8 @@ const IMAGE_PROCESSOR_ASPECTS = {
     '2:3': { label: '2:3', ratio: 2 / 3 }
 };
 
-const imageProcessorScheduledTasks = new Map();
+const imageProcessorScheduledTasks = new WeakMap();
+
 const IMAGE_PROCESSOR_PRESET_KEY = 'kaguya.imageProcessorPreset.v1';
 const IMAGE_PROCESSOR_PRESET_LIST_KEY = 'kaguya.imageProcessorPresetList.v1';
 const IMAGE_PROCESSOR_MAX_CANVAS_PIXELS = 80 * 1000 * 1000;
@@ -42,11 +43,12 @@ const IMAGE_PROCESSOR_MOZJPEG_OPTIONS = {
 };
 let imageProcessorMozJpegModulePromise = null;
 
-function getImageProcessorInputNodes(node) {
-    if (!node || !window.state) return [];
-    return state.edges
+function getImageProcessorInputNodes(node, graph = window.state) {
+    if (!node || !graph) return [];
+    const byId = indexCanvasNodes(graph.nodes);
+    return graph.edges
         .filter(edge => edge.target === node.id)
-        .map(edge => state.nodes.find(source => source.id === edge.source))
+        .map(edge => byId.get(edge.source))
         .filter(Boolean);
 }
 
@@ -185,7 +187,7 @@ function getImageProcessorSignature(node, sourceInfo) {
     const selectedPart = Array.isArray(node.processorSelectedIds) ? node.processorSelectedIds.join(',') : '*';
     return [
         sourceParts,
-        normalizeImageProcessorFormat(node.processorFormat),
+        JSON.stringify(getImageProcessorPresetFields(node)),
         node.processorMode || 'normal',
         node.processorTargetValue || '300',
         node.processorTargetUnit || 'KB',
@@ -226,14 +228,14 @@ function resolveImageProcessorSize(node, sourceW, sourceH) {
     const inputH = Math.max(0, parseInt(node?.processorHeight, 10) || 0);
     const lockRatio = node?.processorLockRatio !== false;
 
-    // 两者都为 0，保持原尺寸
+
     if (!inputW && !inputH) {
         return { width: sw, height: sh };
     }
 
     const ratio = sw / sh;
 
-    // 只有宽输入
+
     if (inputW && !inputH) {
         return {
             width: inputW,
@@ -241,7 +243,7 @@ function resolveImageProcessorSize(node, sourceW, sourceH) {
         };
     }
 
-    // 只有高输入
+
     if (!inputW && inputH) {
         return {
             width: lockRatio ? Math.max(1, Math.round(inputH * ratio)) : sw,
@@ -249,12 +251,12 @@ function resolveImageProcessorSize(node, sourceW, sourceH) {
         };
     }
 
-    // 宽高都有输入且未锁定比例：自由缩放
+
     if (!lockRatio) {
         return { width: inputW, height: inputH };
     }
 
-    // 宽高都有输入且锁定比例：适应尺寸 (contain fit)
+
     const scale = Math.min(inputW / sw, inputH / sh);
     return {
         width: Math.max(1, Math.round(sw * scale)),
@@ -442,7 +444,7 @@ async function encodeImageProcessorCanvasToMaxSize(canvas, mime, targetBytes, pr
     if (requestedMime === 'image/png') {
         const res = await encodeImageProcessorPngAtCurrentSize(canvas, targetBytes, preferredQuality);
         if (res.reached || res.blob.size <= targetBytes) return res;
-        // 若PNG无法单纯通过画质压缩至目标大小，进行等比缩小重试
+
         const scales = [0.8, 0.6, 0.45, 0.3];
         for (const s of scales) {
             const scaledCanvas = document.createElement('canvas');
@@ -487,7 +489,7 @@ async function encodeImageProcessorCanvasToMaxSize(canvas, mime, targetBytes, pr
         return { ...minQualityFallback, quality: 0.01, reached: true };
     }
 
-    // 若最低质量仍超出目标体积，使用阶梯缩小分辨率逼近目标
+
     const scales = [0.8, 0.6, 0.45, 0.3];
     for (const s of scales) {
         await waitImageProcessorFrame();
@@ -513,15 +515,6 @@ async function encodeImageProcessorCanvasToMaxSize(canvas, mime, targetBytes, pr
     }
 
     return { ...minQualityFallback, quality: 0.01, reached: false };
-}
-
-function blobToDataUrl(blob) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-    });
 }
 
 async function getImageProcessorSourceBlob(sourceInfo) {
@@ -646,14 +639,14 @@ function findImageProcessorPresetMatch(node) {
 function deleteImageProcessorPreset(presetId) {
     const list = getImageProcessorPresetList().filter(item => item.id !== presetId);
     localStorage.setItem(IMAGE_PROCESSOR_PRESET_LIST_KEY, JSON.stringify(list));
-    if (list[0]) localStorage.setItem(IMAGE_PROCESSOR_PRESET_KEY, JSON.stringify(list[0].params));
-    else localStorage.removeItem(IMAGE_PROCESSOR_PRESET_KEY);
+
 }
 
 function toggleImageProcessorPreset(node) {
     const matched = findImageProcessorPresetMatch(node);
     if (matched) {
-        deleteImageProcessorPreset(matched.id);
+        try { deleteImageProcessorPreset(matched.id); }
+        catch { showToast('参数删除失败'); return; }
         showToast('图片处理参数已删除');
         markNodeDirty(node.id);
         renderNodes();
@@ -691,7 +684,7 @@ function saveImageProcessorPreset(node) {
         });
         const nextList = list.slice(0, 8);
         localStorage.setItem(IMAGE_PROCESSOR_PRESET_LIST_KEY, JSON.stringify(nextList));
-        localStorage.setItem(IMAGE_PROCESSOR_PRESET_KEY, JSON.stringify(params));
+
         showToast('图片处理参数已收藏');
     } catch (e) {
         showToast('参数保存失败');
@@ -707,8 +700,7 @@ function applyImageProcessorPreset(node, presetId) {
     Object.assign(node, preset.params);
     node.processorSourceSignature = '';
     markNodeDirty(node.id);
-    renderNodes();
-    recordHistory();
+    commitCanvasEdit();
     showToast('已套用图片处理参数');
     return true;
 }
@@ -724,8 +716,9 @@ function cloneImageProcessorPreviewResult(item) {
     return {
         type: 'image',
         url: item.url,
+        imageRef: item.imageRef || '',
         thumb: safeThumb,
-        canvasThumbMaxSize: safeThumb ? (Number(item.canvasThumbMaxSize || window.CANVAS_PREVIEW_IMAGE_SIZE) || 420) : 0,
+        canvasThumbMaxSize: safeThumb ? (Number(item.canvasThumbMaxSize) || getCanvasPreviewImageSizeLimit()) : 0,
         originalUrl: item.url,
         fullImage: item.url,
         filename: item.filename || 'processed-image.png',
@@ -739,36 +732,37 @@ function cloneImageProcessorPreviewResult(item) {
     };
 }
 
-function getImageProcessorPreviewNodes(node) {
+function getImageProcessorPreviewNodes(node, graph = state) {
     if (!node || !window.state) return [];
-    return state.edges
+    return graph.edges
         .filter(edge => edge.source === node.id)
-        .map(edge => state.nodes.find(target => target.id === edge.target && target.type === 'preview'))
+        .map(edge => graph.nodes.find(target => target.id === edge.target && target.type === 'preview'))
         .filter(Boolean);
 }
 
 function ensureImageProcessorPreviewNodes(node, count, options = {}) {
     if (!node || !window.state || count <= 0) return [];
-    const previews = getImageProcessorPreviewNodes(node)
+    const graph = options.graph || state;
+    const previews = getImageProcessorPreviewNodes(node, graph)
         .sort((a, b) => {
             const ay = Number(a.y) || 0;
             const by = Number(b.y) || 0;
             if (ay !== by) return ay - by;
             return (Number(a.x) || 0) - (Number(b.x) || 0);
         });
-    const hasConnectedFolder = (window.state?.edges || []).some(edge => {
+    const hasConnectedFolder = graph.edges.some(edge => {
         if (edge.source !== node.id) return false;
-        const targetNode = state.nodes.find(n => n.id === edge.target);
+        const targetNode = graph.nodes.find(n => n.id === edge.target);
         return targetNode && targetNode.type === 'folder';
     });
-    if (!options.createIfMissing || (hasConnectedFolder && !options.forceCreatePreview) || typeof createNode !== 'function') {
+    if (!options.createIfMissing || (hasConnectedFolder && !options.forceCreatePreview) || !graph.nodes.includes(node)) {
         return previews.slice(0, count);
     }
 
     const itemW = 380;
     const itemH = 300;
     const gap = 8;
-    const createdIds = [];
+    const created = [];
     const startX = (Number(node.x) || 0) + (Number(node.width) || 420) + 60;
     const sourceH = Number(node.height) || 430;
     const totalH = count * itemH + (count - 1) * gap;
@@ -783,28 +777,21 @@ function ensureImageProcessorPreviewNodes(node, count, options = {}) {
         const currentY = initialExistingCount === 0
             ? centeredStartY + createIndex * (itemH + gap)
             : startY + createIndex * (itemH + gap);
-        const previewId = createNode({
+        const previewNode = buildCanvasNode({
             x: startX,
             y: currentY,
             title: count > 1 ? `预览 ${i + 1}` : '预览',
             type: 'preview',
             previewMode: 'grid',
             width: itemW,
-            height: itemH,
-            fromAutoChain: true,
-            deferRender: true
+            height: itemH
         });
-        const previewNode = state.nodes.find(item => item.id === previewId);
-        if (previewNode) {
-            state.edges.push({ source: node.id, target: previewId, sourcePort: 'output', targetPort: 'input' });
-            previews.push(previewNode);
-            createdIds.push(previewId);
-        }
+        previews.push(previewNode);
+        created.push(previewNode);
     }
-    
-    if (createdIds.length > 0 && window.state && window.state.selectedNodes) {
-        window.state.selectedNodes.clear();
-        createdIds.forEach(id => window.state.selectedNodes.add(id));
+    if (created.length) {
+        const edges = created.map(preview => ({ source: node.id, target: preview.id, sourcePort: 'output', targetPort: 'input' }));
+        insertCanvasGraph(created, edges, { graph, selection: created.map(preview => preview.id) });
     }
 
     return previews.slice(0, count);
@@ -824,7 +811,8 @@ function updateConnectedPreviewNodesFromImageProcessor(node, options = {}) {
             mime: node.processorResultMime || ''
         }];
     const previewNodes = ensureImageProcessorPreviewNodes(node, resultItems.length, options);
-    const allConnectedPreviews = getImageProcessorPreviewNodes(node)
+    const foreground = !options.graph || options.graph === CanvasDocument.active;
+    const allConnectedPreviews = getImageProcessorPreviewNodes(node, options.graph)
         .sort((a, b) => {
             const ay = Number(a.y) || 0;
             const by = Number(b.y) || 0;
@@ -841,7 +829,7 @@ function updateConnectedPreviewNodesFromImageProcessor(node, options = {}) {
         previewNode.errorMessages = [];
         previewNode.previewMode = 'grid';
         previewNode.activePreviewIndex = 0;
-        markNodeDirty(previewNode.id);
+        if (foreground) markNodeDirty(previewNode.id);
         changedIds.push(previewNode.id);
     });
     allConnectedPreviews.slice(resultItems.length).forEach(previewNode => {
@@ -849,10 +837,10 @@ function updateConnectedPreviewNodesFromImageProcessor(node, options = {}) {
         previewNode.isGenerating = false;
         previewNode.errorMessages = [];
         previewNode.activePreviewIndex = 0;
-        markNodeDirty(previewNode.id);
+        if (foreground) markNodeDirty(previewNode.id);
         changedIds.push(previewNode.id);
     });
-    if (changedIds.length) renderNodes();
+    if (foreground && changedIds.length) renderNodes();
 }
 
 function shouldImageProcessorPassThrough(format, requestedMime, sourceInfo, targetSize, sourceW, sourceH, quality, targetBytes, mode) {
@@ -860,12 +848,12 @@ function shouldImageProcessorPassThrough(format, requestedMime, sourceInfo, targ
     const resizeNeeded = !!(targetSize.width !== sourceW || targetSize.height !== sourceH);
     if (conversionNeeded || resizeNeeded) return false;
 
-    // 限制体积模式：原图本已在目标体积内，不需要压缩
+
     if (mode === 'target' && targetBytes > 0) {
         return Number(sourceInfo.sourceBytes) > 0 && Number(sourceInfo.sourceBytes) <= targetBytes;
     }
 
-    // 普通与高品质压缩模式：只要质量小于 100 就绝不透传
+
     if (Number(quality) < 100) return false;
 
     return !(Number(targetBytes) > 0);
@@ -886,7 +874,7 @@ async function buildImageProcessorPassThroughResult(sourceInfo, sourceW, sourceH
         sourceId: sourceInfo.id || sourceInfo.node?.id || '',
         url: sourceInfo.url,
         thumb,
-        canvasThumbMaxSize: thumb ? (Number(window.CANVAS_PREVIEW_IMAGE_SIZE) || 420) : 0,
+        canvasThumbMaxSize: thumb ? (getCanvasPreviewImageSizeLimit()) : 0,
         origW: sourceInfo.width || sourceW,
         origH: sourceInfo.height || sourceH,
         bytes: sourceBytes,
@@ -952,7 +940,7 @@ async function processImageProcessorSource(node, sourceInfo) {
         sourceId: sourceInfo.id || sourceInfo.node?.id || '',
         url: resultUrl,
         thumb,
-        canvasThumbMaxSize: thumb ? (Number(window.CANVAS_PREVIEW_IMAGE_SIZE) || 420) : 0,
+        canvasThumbMaxSize: thumb ? (getCanvasPreviewImageSizeLimit()) : 0,
         origW: encodeResult.width || canvas.width,
         origH: encodeResult.height || canvas.height,
         bytes: encodeResult.blob.size,
@@ -981,8 +969,9 @@ function estimateImageProcessorRow(sourceInfo, node) {
     const origDim = hasSourceDim ? `${sourceW}*${sourceH}` : '—';
     const outDim = hasSourceDim ? `${targetSize.width}*${targetSize.height}` : '—';
 
-    // 优先匹配实际已经处理出来的真实结果
-    const realResult = (node?.processorResults || []).find(r => 
+
+    const realResult = processorRuns.get(node)?.get(sourceInfo.id || sourceInfo.node?.id) ||
+        (node?.processorResults || []).find(r =>
         (r.sourceId && r.sourceId === (sourceInfo.id || sourceInfo.node?.id)) ||
         (r.filename && r.filename === sourceInfo.filename) ||
         (sourceInfo.filename && r.filename && r.filename.replace(/\.[^.]+$/, '') === sourceInfo.filename.replace(/\.[^.]+$/, ''))
@@ -1001,7 +990,7 @@ function estimateImageProcessorRow(sourceInfo, node) {
         };
     }
 
-    // 尚未处理时：根据压缩模式与分辨率进行科学预估
+
     let afterBytes = 0;
     let afterText = '—';
     let ratioText = '—';
@@ -1043,11 +1032,19 @@ function estimateImageProcessorRow(sourceInfo, node) {
     };
 }
 
+
+const processorRuns = new WeakMap();
+
 async function runImageProcessorNode(node, options = {}) {
     if (!node || node.type !== 'imageProcessor') return '';
+    const owner = CanvasDocument.active;
+    if (!owner?.nodes.includes(node) || processorRuns.has(node)) return '';
+    const live = () => canvasTabs.isOpen(owner) && owner.nodes.includes(node);
+    const foreground = () => live() && owner === CanvasDocument.active;
     const allSourceInfos = getImageProcessorSourceInfos(node);
     if (allSourceInfos.length === 0) {
         node.processorStatus = '请从左侧连接图片';
+        node.imageRef = '';
         node.processorResultUrl = '';
         node.processorResultThumb = '';
         node.processorResultOrigW = null;
@@ -1056,9 +1053,8 @@ async function runImageProcessorNode(node, options = {}) {
         return '';
     }
 
-    const allIds = allSourceInfos.map(s => s.id || s.node?.id).filter(Boolean);
-    const selectedIds = Array.isArray(node.processorSelectedIds) ? node.processorSelectedIds : allIds;
-    const sourceInfos = allSourceInfos.filter(s => selectedIds.includes(s.id || s.node?.id));
+    const selectedIds = Array.isArray(node.processorSelectedIds) ? new Set(node.processorSelectedIds) : null;
+    const sourceInfos = selectedIds ? allSourceInfos.filter(s => selectedIds.has(s.node.id)) : allSourceInfos;
 
     if (sourceInfos.length === 0) {
         node.processorStatus = '请勾选需要处理的图片';
@@ -1073,6 +1069,40 @@ async function runImageProcessorNode(node, options = {}) {
     const signature = getImageProcessorSignature(node, sourceInfos);
     if (!options.force && node.processorSourceSignature === signature && node.processorResultUrl) return node.processorResultUrl;
 
+
+    const source = { filePath: window.captureImageSource().filePath, images: new Map() };
+    for (const info of sourceInfos) {
+        const input = info.node;
+        const original = input.type === 'preview' ? getImageProcessorPreviewActiveResult(input) : input;
+        if (!input.imageSketch && input.sourceQuality !== 'image-sketch' && original?.imageRef && owner.imageResources.has(original.imageRef)) {
+            info.inputRef = original.imageRef;
+            source.images.set(info.inputRef, owner.imageResources.get(info.inputRef));
+        }
+    }
+
+    const connectedFolderNodes = owner.edges
+        .filter(edge => edge.source === node.id)
+        .map(edge => owner.findNode(edge.target))
+        .filter(target => target?.type === 'folder')
+        .map(folder => ({ folder, target: { ...folder } }));
+
+    const selected = input => !selectedIds || selectedIds.has(input.id);
+    const inputs = getImageProcessorInputNodes(node, owner).filter(selected);
+    let currentInputs;
+    const stillCurrent = (info, finishing = false) => {
+        if (!live() || signature !== getImageProcessorSignature(node, sourceInfos)) return false;
+        currentInputs = getImageProcessorInputNodes(node, owner);
+        const now = currentInputs.filter(selected);
+        if (now.length !== inputs.length || now.some((source, i) => source !== inputs[i])) return false;
+
+        if (!foreground()) return true;
+
+        const unchanged = item => getNodeOutputImageUrl(item.node) === item.url;
+        return finishing ? sourceInfos.every(unchanged) : unchanged(info);
+    };
+    const staged = new Map();
+    processorRuns.set(node, staged);
+    const settings = { ...node };
     node.processorBusy = true;
     node.processorProgress = {
         current: 0,
@@ -1084,12 +1114,11 @@ async function runImageProcessorNode(node, options = {}) {
         buttonText: `处理中 0/${sourceInfos.length} (0%)`
     };
     node.processorStatus = node.processorProgress.stageText;
-    if (options.render !== false) {
-        markNodeDirty(node.id);
-        renderNodes();
-    }
-
     try {
+        if (options.render !== false && foreground()) {
+            markNodeDirty(node.id);
+            renderNodes();
+        }
         const results = [];
         for (let i = 0; i < sourceInfos.length; i++) {
             const currentInfo = sourceInfos[i];
@@ -1108,66 +1137,60 @@ async function runImageProcessorNode(node, options = {}) {
             };
             node.processorStatus = node.processorProgress.stageText;
 
-            if (options.render !== false) {
+            if (options.render !== false && foreground()) {
                 markNodeDirty(node.id);
                 renderNodes();
             }
             await waitImageProcessorFrame();
 
-            const result = await processImageProcessorSource(node, currentInfo);
+            if (!stillCurrent(currentInfo)) return '';
+            let input = currentInfo;
+            let temporaryUrl = '';
+            if (currentInfo.inputRef) {
+                const blob = await window.readWorkspaceOriginal(currentInfo.inputRef, source);
+                if (!stillCurrent(currentInfo)) return '';
+                if (!blob) throw new Error('图片处理需要原图，请检查图片来源后重试');
+                temporaryUrl = URL.createObjectURL(blob);
+                input = { ...currentInfo, url: temporaryUrl };
+            }
+            let result;
+            try {
+                result = await processImageProcessorSource(settings, input);
+                if (temporaryUrl && result.url === temporaryUrl && live()) {
+                    owner.blobUrls.push(temporaryUrl);
+                    temporaryUrl = '';
+                }
+            } finally {
+                if (temporaryUrl) URL.revokeObjectURL(temporaryUrl);
+            }
+            if (!stillCurrent(currentInfo, i === sourceInfos.length - 1)) return '';
             results.push(result);
 
-            // 每张图片处理完毕，立即将当前项成果合并并推送，实现逐行即时反馈
+
             const donePercent = Math.round(((i + 1) / sourceInfos.length) * 100);
             node.processorProgress.percent = donePercent;
             node.processorProgress.buttonText = `处理中 ${i + 1}/${sourceInfos.length} (${donePercent}%)`;
 
-            const existingResults = Array.isArray(node.processorResults) ? node.processorResults : [];
-            const progressiveResults = [];
-            allSourceInfos.forEach(info => {
-                const sid = info.id || info.node?.id;
-                const newRes = results.find(r => r.sourceId === sid);
-                if (newRes) {
-                    progressiveResults.push(newRes);
-                } else {
-                    const oldRes = existingResults.find(r => r.sourceId === sid);
-                    if (oldRes) progressiveResults.push(oldRes);
-                }
-            });
-            node.processorResults = progressiveResults.length > 0 ? progressiveResults : results.slice();
+            staged.set(currentId, result);
 
-            if (options.render !== false) {
+            if (options.render !== false && foreground()) {
                 markNodeDirty(node.id);
                 renderNodes();
             }
         }
         const first = results[0];
 
-        // 最终合并更新完整结果
-        const existingResults = Array.isArray(node.processorResults) ? node.processorResults : [];
-        const mergedResults = [];
-        allSourceInfos.forEach(info => {
-            const sid = info.id || info.node?.id;
-            const newRes = results.find(r => r.sourceId === sid);
-            if (newRes) {
-                mergedResults.push(newRes);
-            } else {
-                const oldRes = existingResults.find(r => r.sourceId === sid);
-                if (oldRes) mergedResults.push(oldRes);
-            }
-        });
 
-        node.processorResults = mergedResults.length > 0 ? mergedResults : results;
-        node.processorResultUrl = first.url;
-        node.processorResultThumb = first.thumb;
-        node.processorResultOrigW = first.origW;
-        node.processorResultOrigH = first.origH;
+        const merged = new Map((node.processorResults || []).map(item => [item.sourceId, item]));
+        for (const [id, result] of staged) merged.set(id, result);
+        const available = new Set(allSourceInfos.map(info => info.node));
+        node.processorResults = currentInputs.filter(input => available.has(input)).map(input => merged.get(input.id)).filter(Boolean);
+        NodeRegistry.replaceOutput(node, first.url, first.origW, first.origH, first.thumb);
         node.processorResultBytes = first.bytes;
         node.processorResultMime = first.mime;
         node.processorResultFilename = first.filename;
         node.processorResultCodec = first.codec;
         node.processorSourceSignature = signature;
-        node.processorBusy = false;
         node.processorProgress = null;
 
         const totalBytes = results.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0);
@@ -1177,14 +1200,15 @@ async function runImageProcessorNode(node, options = {}) {
         node.processorStatus = `${results.length}张 · ${formatImageProcessorMimeLabel(first.mime)} · ${formatImageProcessorBytes(totalBytes)} · Q${qualityValue}${codecText}`;
         if (results.some(item => item.reached === false)) node.processorStatus += ' · 部分未达目标大小';
 
-        // 核心输出：若下游连接了文件夹节点，将处理后的图片直接保存并输出到文件夹节点
-        const connectedFolderNodes = (window.state?.edges || [])
-            .filter(edge => edge.source === node.id)
-            .map(edge => state.nodes.find(target => target.id === edge.target))
-            .filter(targetNode => targetNode && targetNode.type === 'folder');
+        if (options.previewOnly) {
+            if (!foreground()) return first.url;
+            markNodeDirty(node.id);
+            renderNodes();
+            return first.url;
+        }
+        let savedToFolderCount = 0, failedToFolderCount = 0;
 
-        let savedToFolderCount = 0;
-        if (connectedFolderNodes.length > 0 && results.length > 0) {
+        if (options.outputToFolder && connectedFolderNodes.length > 0 && results.length > 0) {
             node.processorProgress = {
                 current: sourceInfos.length,
                 total: sourceInfos.length,
@@ -1194,45 +1218,61 @@ async function runImageProcessorNode(node, options = {}) {
                 currentId: null,
                 buttonText: '正在保存...'
             };
-            markNodeDirty(node.id);
-            renderNodes();
-            for (const folderNode of connectedFolderNodes) {
-                if (typeof hasWritableFolderTarget === 'function' && !hasWritableFolderTarget(folderNode)) {
+            if (foreground()) { markNodeDirty(node.id); renderNodes(); }
+            for (const { folder: folderNode, target } of connectedFolderNodes) {
+                const sameTarget = () => owner.isCurrent(folderNode) &&
+                    target.folderPath === folderNode.folderPath && target[folderBinding] === folderNode[folderBinding];
+                if (!live()) return first.url;
+                if (typeof hasWritableFolderTarget === 'function' && !hasWritableFolderTarget(target)) {
+                    failedToFolderCount += results.length;
+                    if (!sameTarget()) continue;
                     folderNode.folderStatus = '请先选择文件夹目录';
                     markNodeDirty(folderNode.id);
                     continue;
                 }
                 if (typeof saveImageResultsToFolderNode === 'function') {
-                    const saveStats = await saveImageResultsToFolderNode(results, folderNode, {
-                        fallbackFormat: normalizeImageProcessorFormat(node.processorFormat) || 'png'
-                    });
+                    let saveStats;
+                    try {
+                        saveStats = await saveImageResultsToFolderNode(results, target, {
+                            owner,
+                            fallbackFormat: normalizeImageProcessorFormat(node.processorFormat) || 'png'
+                        });
+                    } catch { saveStats = { saved: 0, failed: results.length, errors: ['文件夹写入失败'] }; }
                     savedToFolderCount += saveStats.saved;
+                    failedToFolderCount += saveStats.failed;
+                    if (!sameTarget()) continue;
                     folderNode.folderStatus = saveStats.failed > 0
                         ? `已保存 ${saveStats.saved} 张，失败 ${saveStats.failed} 张`
                         : `已保存 ${saveStats.saved} 张图片`;
-                    if (saveStats.errors && saveStats.errors[0]) {
-                        folderNode.folderError = saveStats.errors[0];
+                    if (saveStats.saved && typeof refreshFolderNodeImages === 'function') {
+                        try { await refreshFolderNodeImages(folderNode, { silent: true }); }
+                        catch { console.warn('[output] 文件已写入，目录未刷新'); }
                     }
-                    if (typeof refreshFolderNodeImages === 'function') {
-                        await refreshFolderNodeImages(folderNode, { silent: true });
+                    if (sameTarget()) {
+                        folderNode.folderError = saveStats.errors?.[0] || '';
+                        if (saveStats.failed) folderNode.folderStatus = '已保存 ' + saveStats.saved + ' 张，失败 ' + saveStats.failed + ' 张';
+                        markNodeDirty(folderNode.id);
                     }
-                    markNodeDirty(folderNode.id);
                 }
             }
+            node.processorProgress = null;
         }
 
-        if (options.recordHistory) recordHistory();
-        markNodeDirty(node.id);
-        renderNodes();
+        if (!live()) return first.url;
 
-        // 若提前连接了文件夹节点，则直接输出到目标文件夹，不再在画布中创建多余的预览节点
+
+
         const hasConnectedFolder = connectedFolderNodes.length > 0;
         const shouldCreatePreview = !hasConnectedFolder && !!options.createPreview;
-        updateConnectedPreviewNodesFromImageProcessor(node, { createIfMissing: shouldCreatePreview });
+        updateConnectedPreviewNodesFromImageProcessor(node, { graph: owner, createIfMissing: shouldCreatePreview });
+        if (options.recordHistory) canvasTabs.recordChange(owner);
+        if (!foreground()) return first.url;
         renderEdges();
 
         if (options.showToast !== false && typeof showToast === 'function') {
-            if (savedToFolderCount > 0) {
+            if (failedToFolderCount) {
+                showToast(`已处理 ${results.length} 张，文件夹保存成功 ${savedToFolderCount} 张，失败 ${failedToFolderCount} 张`, 'warning');
+            } else if (savedToFolderCount > 0) {
                 showToast(`已完成 ${results.length} 张图片处理，已输出至文件夹`);
             } else if (options.createPreview) {
                 showToast(`已完成 ${results.length} 张图片处理`);
@@ -1240,26 +1280,32 @@ async function runImageProcessorNode(node, options = {}) {
         }
         return first.url;
     } catch (error) {
+        if (!live()) return '';
+        node.processorStatus = error.message || '处理失败';
+        if (foreground() && options.showErrors !== false) showToast(node.processorStatus);
+        throw error;
+    } finally {
+        if (node.processorStatus === node.processorProgress?.stageText) node.processorStatus = settings.processorStatus || '';
+        processorRuns.delete(node);
         node.processorBusy = false;
         node.processorProgress = null;
-        node.processorStatus = error.message || '处理失败';
-        markNodeDirty(node.id);
-        renderNodes();
-        if (options.showErrors !== false) showToast(node.processorStatus);
-        throw error;
+        if (foreground() && options.render !== false) {
+            markNodeDirty(node.id);
+            renderNodes();
+        }
     }
 }
 
 function scheduleImageProcessorNode(node, options = {}) {
     if (!node || !node.id) return;
-    const current = imageProcessorScheduledTasks.get(node.id);
+    const current = imageProcessorScheduledTasks.get(node);
     if (current) clearTimeout(current);
     const timeoutId = setTimeout(() => {
-        imageProcessorScheduledTasks.delete(node.id);
-        if (!state.nodes.includes(node)) return;
+        imageProcessorScheduledTasks.delete(node);
+        if (!state.nodes.includes(node) || node.processorBusy || (options.previewOnly && node.processorResultUrl)) return;
         runImageProcessorNode(node, { showErrors: false, render: false, ...options }).catch(() => {});
     }, options.delayMs ?? 350);
-    imageProcessorScheduledTasks.set(node.id, timeoutId);
+    imageProcessorScheduledTasks.set(node, timeoutId);
 }
 
 function syncImageProcessorDimensionInputs(node, changedField) {
@@ -1283,11 +1329,8 @@ function bindImageProcessorNode(el, node) {
     if (!el || !node) return;
     const markProcessorChanged = (options = {}) => {
         node.processorSourceSignature = '';
-        if (options.render) {
-            markNodeDirty(node.id);
-            renderNodes();
-        }
-        if (options.recordHistory !== false) recordHistory();
+        if (options.render) markNodeDirty(node.id);
+        commitCanvasEdit({}, { node, record: options.recordHistory !== false, nodes: !!options.render });
     };
     const cleanIntegerInput = input => {
         const value = Math.max(0, parseInt(input.value, 10) || 0);
@@ -1352,7 +1395,8 @@ function bindImageProcessorNode(el, node) {
     const heightInput = el.querySelector('.processor-height-input');
     if (widthInput) {
         widthInput.addEventListener('input', e => {
-            node.processorWidth = cleanIntegerInput(e.target);
+            window.updateCanvasTextEdit(e.target, node.id, 'processorWidth', cleanIntegerInput(e.target),
+                current => syncImageProcessorDimensionInputs(current, 'width'));
             node.processorSourceSignature = '';
         });
         widthInput.addEventListener('change', e => {
@@ -1363,7 +1407,8 @@ function bindImageProcessorNode(el, node) {
     }
     if (heightInput) {
         heightInput.addEventListener('input', e => {
-            node.processorHeight = cleanIntegerInput(e.target);
+            window.updateCanvasTextEdit(e.target, node.id, 'processorHeight', cleanIntegerInput(e.target),
+                current => syncImageProcessorDimensionInputs(current, 'height'));
             node.processorSourceSignature = '';
         });
         heightInput.addEventListener('change', e => {
@@ -1381,7 +1426,7 @@ function bindImageProcessorNode(el, node) {
     });
     if (qualityInput) {
         qualityInput.addEventListener('input', e => {
-            node.processorQuality = Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 100));
+            window.updateCanvasTextEdit(e.target, node.id, 'processorQuality', Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 100)));
             node.processorSourceSignature = '';
         });
         qualityInput.addEventListener('change', e => {
@@ -1400,7 +1445,7 @@ function bindImageProcessorNode(el, node) {
     });
     if (maxSizeInput) {
         maxSizeInput.addEventListener('input', e => {
-            node.processorMaxSizeValue = Math.max(1, Number(e.target.value) || 1);
+            window.updateCanvasTextEdit(e.target, node.id, 'processorMaxSizeValue', Math.max(1, Number(e.target.value) || 1));
             node.processorMaxSizeKb = node.processorMaxSizeValue;
             node.processorSourceSignature = '';
         });
@@ -1428,7 +1473,7 @@ function bindImageProcessorNode(el, node) {
         });
     });
 
-    // 压缩模式切换 (normal / high / target)
+
     el.querySelectorAll('input[type="radio"]').forEach(radio => {
         radio.addEventListener('change', e => {
             if (e.target.checked) {
@@ -1438,11 +1483,11 @@ function bindImageProcessorNode(el, node) {
         });
     });
 
-    // 目标体积数值与单位
+
     const targetInput = el.querySelector('.processor-target-input');
     if (targetInput) {
         targetInput.addEventListener('input', e => {
-            node.processorTargetValue = Math.max(1, Number(e.target.value) || 1);
+            window.updateCanvasTextEdit(e.target, node.id, 'processorTargetValue', Math.max(1, Number(e.target.value) || 300));
             node.processorSourceSignature = '';
         });
         targetInput.addEventListener('change', e => {
@@ -1458,7 +1503,7 @@ function bindImageProcessorNode(el, node) {
         });
     }
 
-    // 宽高锁定比例复选框
+
     const lockRatioCb = el.querySelector('.processor-lock-ratio-checkbox');
     if (lockRatioCb) {
         lockRatioCb.addEventListener('change', e => {
@@ -1470,7 +1515,7 @@ function bindImageProcessorNode(el, node) {
         });
     }
 
-    // 表格全选与反选/清空
+
     const selectAllCb = el.querySelector('.processor-select-all-checkbox');
     if (selectAllCb) {
         selectAllCb.addEventListener('change', e => {
@@ -1504,7 +1549,7 @@ function bindImageProcessorNode(el, node) {
         });
     }
 
-    // 表格单行勾选
+
     el.querySelectorAll('.processor-item-checkbox').forEach(cb => {
         cb.addEventListener('change', e => {
             const sid = cb.dataset.sourceId;
@@ -1526,19 +1571,19 @@ function bindImageProcessorNode(el, node) {
     if (runBtn) runBtn.addEventListener('click', e => {
         e.stopPropagation();
         delete node.userManualSize;
-        runImageProcessorNode(node, { force: true, recordHistory: true, showErrors: true, createPreview: true, showToast: true }).catch(() => {});
+        runImageProcessorNode(node, { force: true, recordHistory: true, showErrors: true, createPreview: true, showToast: true, outputToFolder: true }).catch(() => {});
     });
 }
 
 const _compressedRefBlobCache = new WeakMap();
 
 function detectImageHasAlphaFast(sourceDrawable, sourceMimeHint, targetW, targetH) {
-    // JPEG 源码绝无透明通道，零开销直接跳过像素回读
+
     if (typeof sourceMimeHint === 'string' && (/^data:image\/jpe?g;/i.test(sourceMimeHint) || /^image\/jpe?g$/i.test(sourceMimeHint))) {
         return false;
     }
     try {
-        // 使用 64x64 极小离屏探针画布检测透明度，避免 1000x1000 4MB 同步 GPU->CPU 回读卡顿主线程
+
         const probeW = Math.max(1, Math.min(64, targetW));
         const probeH = Math.max(1, Math.min(64, targetH));
         const probeCanvas = document.createElement('canvas');
@@ -1561,7 +1606,7 @@ function encodeCanvasToDataUrlAsync(canvas, mime, quality) {
     return new Promise((resolve) => {
         if (typeof canvas.toBlob === 'function') {
             try {
-                // canvas.toBlob 在 Chromium 后台线程池异步编码，避免 canvas.toDataURL 同步卡死主线程动画
+
                 canvas.toBlob((blob) => {
                     if (!blob) {
                         try { resolve(canvas.toDataURL(mime, quality)); } catch (_) { resolve(''); }
@@ -1608,7 +1653,7 @@ async function compressRefImageForDrawing(input) {
         let originalDataUrl = isBlobInput ? null : input;
         const mimeHint = isBlobInput ? (input.type || '') : input;
 
-        // 优先使用 createImageBitmap 在 Chromium 后台解码线程完成 4K PNG/JPEG 解码，彻底避免 new Image() + drawImage 同步卡死主线程
+
         let drawable = null;
         let sourceW = 1;
         let sourceH = 1;
@@ -1638,7 +1683,7 @@ async function compressRefImageForDrawing(input) {
             sourceH = img.naturalHeight || img.height || 1;
         }
 
-        // 如果文件体积本来就很小（约小于 200KB），且分辨率未超出最大限制，则无需重压缩
+
         const approxByteSize = sourceBlob ? sourceBlob.size : Math.floor((originalDataUrl?.length || 0) * 0.75);
         if (sourceW <= maxSize && sourceH <= maxSize && approxByteSize < 200000) {
             const directUrl = originalDataUrl || await readBlobToDataUrlAsync(sourceBlob);
@@ -1670,7 +1715,7 @@ async function compressRefImageForDrawing(input) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             if (!hasAlpha) {
-                // 不含透明通道直接垫白底单次绘制，避免二次重绘
+
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(0, 0, targetW, targetH);
             }
@@ -1687,7 +1732,7 @@ async function compressRefImageForDrawing(input) {
             compressedDataUrl = await encodeCanvasToDataUrlAsync(canvas, 'image/jpeg', 0.8);
         }
 
-        // 确保压缩后的数据确实更小，否则回退原图
+
         const origDataUrlLen = originalDataUrl ? originalDataUrl.length : Math.ceil((sourceBlob?.size || 0) * 1.34) + 32;
         if (compressedDataUrl && compressedDataUrl.length < origDataUrlLen) {
             if (isBlobInput) _compressedRefBlobCache.set(input, compressedDataUrl);

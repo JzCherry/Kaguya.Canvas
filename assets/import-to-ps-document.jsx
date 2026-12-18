@@ -27,12 +27,12 @@ function writeResult(path, content) {
 }
 
 function isAborted() {
-    if (!abortPath || abortPath === "__KAGUYA_ABORT_PATH__" || abortPath === "") return false;
+    if (!abortPath) return false;
     return fileExists(abortPath);
 }
 
 function writeProgress(current, total, layerName, filename) {
-    // 保持静默极速内存操作，避免多图置入循环内同步磁盘 I/O 争用卡顿
+
 }
 
 function escapeJsonString(value) {
@@ -59,7 +59,9 @@ function buildResultJson(requested, imported, skipped, errors, items) {
     if (items && items.length > 0) {
         for (var j = 0; j < items.length; j++) {
             var it = items[j];
-            itemParts.push("{\"index\":" + it.index + ",\"success\":" + (it.success ? "true" : "false") + (it.error ? ",\"error\":\"" + escapeJsonString(it.error) + "\"" : "") + "}");
+            itemParts.push("{\"index\":" + it.index + ",\"success\":" + (it.success ? "true" : "false")
+                + (it.ambiguousDocument ? ",\"ambiguousDocument\":true" : "")
+                + (it.retryDocumentId ? ",\"retryDocumentId\":" + it.retryDocumentId : "") + (it.error ? ",\"error\":\"" + escapeJsonString(it.error) + "\"" : "") + "}");
         }
     }
     return "{\"requested\":" + requested + ",\"imported\":" + imported + ",\"skipped\":" + skipped + ",\"errors\":[" + parts.join(",") + "],\"items\":[" + itemParts.join(",") + "]}";
@@ -129,7 +131,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         app.activeDocument = targetDoc;
         targetDoc.activeLayer = layer;
 
-        // 1. 全选整个画布（创建与画布尺寸 100% 吻合的选区）
+
         var descSelectAll = new ActionDescriptor();
         var refChnl = new ActionReference();
         refChnl.putProperty(c2t("Chnl"), s2t("selection"));
@@ -137,7 +139,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descSelectAll.putEnumerated(s2t("to"), c2t("Ordn"), c2t("Al  "));
         executeAction(s2t("set"), descSelectAll, DialogModes.NO);
 
-        // 2. 将当前活动图层与选区垂直居中对齐 (ADSCentersVertical)
+
         var descV = new ActionDescriptor();
         var refV = new ActionReference();
         refV.putEnumerated(c2t("Lyr "), c2t("Ordn"), c2t("Trgt"));
@@ -145,7 +147,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descV.putEnumerated(s2t("using"), s2t("alignDistributeSelector"), s2t("ADSCentersVertical"));
         executeAction(s2t("align"), descV, DialogModes.NO);
 
-        // 3. 将当前活动图层与选区水平居中对齐 (ADSCentersHorizontal)
+
         var descH = new ActionDescriptor();
         var refH = new ActionReference();
         refH.putEnumerated(c2t("Lyr "), c2t("Ordn"), c2t("Trgt"));
@@ -153,7 +155,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descH.putEnumerated(s2t("using"), s2t("alignDistributeSelector"), s2t("ADSCentersHorizontal"));
         executeAction(s2t("align"), descH, DialogModes.NO);
 
-        // 4. 取消选区
+
         var descDeselect = new ActionDescriptor();
         var refDesel = new ActionReference();
         refDesel.putProperty(c2t("Chnl"), s2t("selection"));
@@ -161,7 +163,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descDeselect.putEnumerated(s2t("to"), c2t("Ordn"), c2t("None"));
         executeAction(s2t("set"), descDeselect, DialogModes.NO);
     } catch (alignErr) {
-        // 几何数学平移兜底
+
         try {
             var b = layer.bounds;
             var left = getUnitPixels(b[0]);
@@ -218,7 +220,7 @@ function centerAndFitLayer(layer, targetDoc, docW, docH) {
             layer.resize(fallbackScale * 100, fallbackScale * 100, AnchorPosition.MIDDLECENTER);
         }
 
-        // 强制执行高可靠画布居中对齐
+
         alignLayerToCanvasCenter(layer, targetDoc);
     } catch (e) {
         alignLayerToCanvasCenter(layer, targetDoc);
@@ -254,7 +256,15 @@ function getItemLayerName(item, index) {
     return cleanLayerName(p, l, index);
 }
 
-function placeSmartObject(path, targetDoc, layerName, docW, docH) {
+
+function layerStamp(doc) {
+    try {
+        if (!doc.id || !doc.activeLayer.id) return "";
+        return [doc.id, doc.activeLayer.id, doc.layers.length, doc.historyStates.length].join(":");
+    } catch (e) { return ""; }
+}
+
+function placeSmartObject(path, targetDoc, layerName, docW, docH, attempt) {
     app.activeDocument = targetDoc;
     var desc = new ActionDescriptor();
     desc.putPath(c2t("null"), new File(path));
@@ -264,20 +274,24 @@ function placeSmartObject(path, targetDoc, layerName, docW, docH) {
     offset.putUnitDouble(c2t("Vrtc"), c2t("#Pxl"), 0);
     desc.putObject(c2t("Ofst"), c2t("Ofst"), offset);
     executeAction(c2t("Plc "), desc, DialogModes.NO);
+    attempt.placed = true;
     var layer = targetDoc.activeLayer;
     layer.name = layerName;
     centerAndFitLayer(layer, targetDoc, docW, docH);
     return layer;
 }
 
-function importAsSmartObject(path, targetDoc, layerName, docW, docH) {
+function importAsSmartObject(path, targetDoc, layerName, docW, docH, attempt) {
     try {
-        return placeSmartObject(path, targetDoc, layerName, docW, docH);
+        return placeSmartObject(path, targetDoc, layerName, docW, docH, attempt);
     } catch (placeErr) {
+        if (isAborted() || attempt.placed || !attempt.before || layerStamp(targetDoc) !== attempt.before) throw placeErr;
         var sourceDoc = app.open(new File(path));
         try {
+            if (isAborted()) throw placeErr;
             app.activeDocument = sourceDoc;
             sourceDoc.activeLayer.duplicate(targetDoc, ElementPlacement.PLACEATBEGINNING);
+            attempt.placed = true;
         } finally {
             try { sourceDoc.close(SaveOptions.DONOTSAVECHANGES); } catch (closeErr) {}
         }
@@ -303,6 +317,8 @@ function moveLayerToTop(layer) {
     } catch (e) {}
 }
 
+var savedDialogs = app.displayDialogs;
+var savedRulerUnits = app.preferences.rulerUnits;
 try {
     app.displayDialogs = DialogModes.NO;
 
@@ -315,22 +331,28 @@ try {
                 index: i,
                 path: itemPath,
                 documentName: typeof rawItem === "object" ? rawItem.documentName : "",
+                retryDocumentId: Number(rawItem.retryDocumentId) || 0,
                 layerName: getItemLayerName(rawItem, i + 1)
             });
         }
     }
 
-    if (validItems.length === 0) {
+    if (isAborted()) {
+        v = "aborted:" + buildResultJson(filePaths.length, 0, filePaths.length, [], []);
+        writeResult(resultPath, v);
+    } else if (validItems.length === 0) {
         writeResult(resultPath, "error:No importable image files were found.");
     } else {
-        var savedRulerUnits = app.preferences.rulerUnits;
         app.preferences.rulerUnits = Units.PIXELS;
 
-        // 建立已打开文档的索引映射表（忽略大小写与扩展名）
+
+
         var openDocsMap = {};
+        var duplicateNames = {};
         for (var d = 0; d < app.documents.length; d++) {
             var dDoc = app.documents[d];
-            var dTitle = String(dDoc.name || "").replace(/\.[^\.]+$/, "").toLowerCase();
+            var dTitle = "$" + String(dDoc.name || "").replace(/\.[^\.]+$/, "").toLowerCase();
+            if (openDocsMap[dTitle]) duplicateNames[dTitle] = true;
             openDocsMap[dTitle] = dDoc;
         }
 
@@ -339,12 +361,24 @@ try {
         var errors = [];
         var items = [];
 
-        // 按目标文档分组
+
         var docGroups = {};
+        var hasAmbiguousDocument = false;
         for (var j = 0; j < validItems.length; j++) {
             var vItem = validItems[j];
-            var lowerDocName = String(vItem.documentName || "").toLowerCase();
+            var lowerDocName = "$" + String(vItem.documentName || "").toLowerCase();
             var targetDoc = openDocsMap[lowerDocName];
+            if (vItem.retryDocumentId && (!targetDoc || duplicateNames[lowerDocName] || Number(targetDoc.id) !== vItem.retryDocumentId)) {
+                throw new Error("原 Photoshop 文档已关闭、重名或切换，已停止补导。");
+            }
+            if (duplicateNames[lowerDocName]) {
+                hasAmbiguousDocument = true;
+                skipped++;
+                var reason = "Photoshop 中有多个重名文档，已跳过该图片";
+                errors.push("Image " + (vItem.index + 1) + ": " + reason);
+                items.push({ index: vItem.index, success: false, ambiguousDocument: true, error: reason });
+                continue;
+            }
             if (!targetDoc) {
                 skipped++;
                 errors.push("Image " + (vItem.index + 1) + ": 未找到名为 \"" + vItem.documentName + "\" 的文档");
@@ -358,9 +392,10 @@ try {
         }
 
         var wasAborted = false;
+        var hasRetry = false;
         var processedCount = 0;
 
-        // 分文档执行批量置入并挂起历史记录
+
         for (var docKey in docGroups) {
             if (!docGroups.hasOwnProperty(docKey)) continue;
             if (wasAborted || isAborted()) {
@@ -372,7 +407,9 @@ try {
             var gList = group.list;
 
             (function(currentDoc, currentList) {
+                var batchStarted = false;
                 var importDocBatch = function() {
+                    batchStarted = true;
                     app.activeDocument = currentDoc;
                     var docW = Math.max(1, getUnitPixels(currentDoc.width));
                     var docH = Math.max(1, getUnitPixels(currentDoc.height));
@@ -383,14 +420,17 @@ try {
                         }
                         var itm = currentList[k];
                         processedCount++;
+                        var attempt = { before: layerStamp(currentDoc), placed: false };
                         try {
-                            var layer = importAsSmartObject(itm.path, currentDoc, itm.layerName, docW, docH);
+                            var layer = importAsSmartObject(itm.path, currentDoc, itm.layerName, docW, docH, attempt);
                             imported++;
                             items.push({ index: itm.index, success: true });
                         } catch (itemErr) {
                             skipped++;
                             errors.push("Image " + (itm.index + 1) + ": " + itemErr.message);
-                            items.push({ index: itm.index, success: false, error: itemErr.message });
+                            var retryId = !attempt.placed && attempt.before && attempt.before === layerStamp(currentDoc) ? Number(currentDoc.id) : 0;
+                            if (retryId) hasRetry = true;
+                            items.push({ index: itm.index, success: false, error: itemErr.message, retryDocumentId: retryId });
                         }
                     }
                 };
@@ -398,17 +438,17 @@ try {
                 try {
                     currentDoc.suspendHistory("智能导入智能对象", "importDocBatch()");
                 } catch (suspendErr) {
+                    if (batchStarted) throw suspendErr;
                     importDocBatch();
                 }
             })(gDoc, gList);
         }
 
-        app.preferences.rulerUnits = savedRulerUnits;
 
-        if (wasAborted || isAborted()) {
+        if (wasAborted || (imported < filePaths.length && isAborted())) {
             v = "aborted:" + buildResultJson(filePaths.length, imported, filePaths.length - imported, errors, items);
             writeResult(resultPath, v);
-        } else if (imported === 0 && errors.length > 0) {
+        } else if (imported === 0 && errors.length > 0 && !hasRetry && !hasAmbiguousDocument) {
             writeResult(resultPath, "error:" + errors.join("；"));
         } else {
             v = "success:" + buildResultJson(filePaths.length, imported, filePaths.length - imported, errors, items);
@@ -417,6 +457,9 @@ try {
     }
 } catch (e) {
     writeResult(resultPath, "error:" + e.message);
+} finally {
+    app.preferences.rulerUnits = savedRulerUnits;
+    app.displayDialogs = savedDialogs;
 }
 
 v;

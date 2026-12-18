@@ -1,4 +1,4 @@
-// === Lightbox 大图预览系统 ===
+
         window.lbState = { images: [], currentIndex: 0, zoom: 1, panX: 0, panY: 0, isDragging: false, startX: 0, startY: 0, compareActive: false, compareIndex: 0, activeBgLoader: null, bgLoaderToken: 0 };
         window.elLightbox = document.getElementById('lightbox');
         window.elLbImg = document.getElementById('lb-img');
@@ -29,6 +29,7 @@
             }
         }
 
+        const previewSources = new WeakMap();
         function buildLightboxEntry(url, meta = {}) {
             const width = meta.width || null;
             const height = meta.height || null;
@@ -36,7 +37,7 @@
             let thumbUrl = meta.thumbUrl || meta.thumb || '';
             let imageRef = meta.imageRef || '';
 
-            // 智能自动提取关联节点数据与缩略图
+
             if (meta.nodeId && typeof state !== 'undefined' && Array.isArray(state.nodes)) {
                 const node = state.nodes.find(n => n.id === meta.nodeId);
                 if (node) {
@@ -67,7 +68,7 @@
                         }
                     }
                 }
-                // 若数据模型中未取到缩略图，从挂载的 DOM 中提取
+
                 if (!thumbUrl) {
                     const nodeEl = document.getElementById(meta.nodeId);
                     const mountedImg = nodeEl?.querySelector?.('.preview-img, .node-content-image, .stitch-preview-img, .crop-preview-img');
@@ -79,7 +80,7 @@
 
             const effectiveBaseUrl = (meta.baseImageUrl && meta.baseImageUrl !== thumbUrl) ? meta.baseImageUrl : (url || thumbUrl);
 
-            return {
+            const entry = {
                 url,
                 thumbUrl,
                 name: meta.name || '图片',
@@ -95,6 +96,12 @@
                 baseImageUrl: effectiveBaseUrl,
                 baseImageDataUrl: meta.baseImageDataUrl || ''
             };
+            if (meta.sourceType === 'preview-node') {
+                const node = window.state?.nodes?.find(item => item.id === entry.nodeId);
+                const result = node?.results?.[entry.resultIndex];
+                if (result) previewSources.set(entry, result);
+            }
+            return entry;
         }
 
         function getCurrentLightboxEntry() {
@@ -161,7 +168,7 @@
         function getNodeLightboxEntries(node) {
             if (!node) return [];
 
-            // 1. preview 节点（包含 1 个或多个生图结果）
+
             if (node.type === 'preview') {
                 const items = typeof getPreviewImageItems === 'function' ? getPreviewImageItems(node) : [];
                 if (!items || items.length === 0) return [];
@@ -204,7 +211,7 @@
                 }).filter(entry => !!(entry.url || entry.thumbUrl || entry.imageRef));
             }
 
-            // 2. image 节点（单图节点）
+
             if (node.type === 'image') {
                 const nodeEl = document.getElementById(node.id);
                 const mountedImg = nodeEl?.querySelector?.('.node-content-image');
@@ -238,7 +245,7 @@
                 })];
             }
 
-            // 3. stitch 节点（拼回节点）
+
             if (node.type === 'stitch') {
                 const bestUrl = (typeof getNodeOutputImageUrl === 'function' ? getNodeOutputImageUrl(node) : '') || node.stitchResultUrl || '';
                 if (!bestUrl && !node.imageRef && !node.stitchResultThumb) return [];
@@ -255,7 +262,7 @@
                 })];
             }
 
-            // 4. crop 节点（裁剪节点）
+
             if (node.type === 'crop') {
                 const bestUrl = (typeof getNodeOutputImageUrl === 'function' ? getNodeOutputImageUrl(node) : '') || node.cropResultUrl || '';
                 if (!bestUrl && !node.imageRef && !node.cropResultThumb) return [];
@@ -272,7 +279,7 @@
                 })];
             }
 
-            // 5. imageProcessor 节点
+
             if (node.type === 'imageProcessor' && node.processorResultUrl) {
                 return [buildLightboxEntry(node.processorResultUrl, {
                     name: node.title || '处理结果',
@@ -293,7 +300,7 @@
         function sortImageNodesSpatially(nodes) {
             if (!Array.isArray(nodes) || nodes.length <= 1) return nodes ? [...nodes] : [];
 
-            // 1. 获取每个节点的准确几何边界与尺寸
+
             const items = nodes.map((node, originalIndex) => {
                 let bounds = null;
                 if (typeof getNodeBounds === 'function') {
@@ -319,10 +326,10 @@
                 };
             });
 
-            // 2. 先按顶部 y 升序，再按中心 cy 升序，再按 x 升序预排序
+
             items.sort((a, b) => a.top - b.top || a.cy - b.cy || a.x - b.x || a.originalIndex - b.originalIndex);
 
-            // 3. 基于行带（Row Banding）的空间聚类算法：将视觉上属于同一水平行的节点归入同一行
+
             const rows = [];
             items.forEach(item => {
                 let bestRow = null;
@@ -362,15 +369,15 @@
                 }
             });
 
-            // 4. 行与行之间按其平均中心 Y 升序（从上到下）
+
             rows.sort((a, b) => (a.totalCy / a.items.length) - (b.totalCy / b.items.length));
 
-            // 5. 每一行内部按从左到右排序（按 x 坐标升序，Tie-breaker 为 cx 与 originalIndex）
+
             rows.forEach(row => {
                 row.items.sort((a, b) => a.x - b.x || a.cx - b.cx || a.originalIndex - b.originalIndex);
             });
 
-            // 6. 打平输出排序后的节点列表
+
             return rows.flatMap(row => row.items.map(item => item.node));
         }
 
@@ -386,7 +393,7 @@
                 .map(id => state.nodes.find(n => n.id === id))
                 .filter(Boolean);
 
-            // 提取各节点包含的图片条目
+
             const nodeEntriesMap = new Map();
             const validImageNodes = [];
 
@@ -398,15 +405,15 @@
                 }
             });
 
-            // 选中的有效图片节点数 >= 2 时，启动多节点合并翻页
+
             if (validImageNodes.length < 2) {
                 return null;
             }
 
-            // 按从左到右，从上到下的空间顺序排序选中的图片节点
+
             const sortedNodes = sortImageNodesSpatially(validImageNodes);
 
-            // 聚合所有节点的图片条目
+
             const allEntries = [];
             sortedNodes.forEach(node => {
                 const entries = nodeEntriesMap.get(node.id);
@@ -417,7 +424,7 @@
 
             if (allEntries.length === 0) return null;
 
-            // 定位当前双击的那张图片
+
             let matchIndex = -1;
             if (targetResultIndex != null && targetResultIndex !== -1 && !isNaN(targetResultIndex)) {
                 matchIndex = allEntries.findIndex(entry => entry.nodeId === targetNodeId && entry.resultIndex === targetResultIndex);
@@ -570,11 +577,26 @@
             window.debugMonitor?.addLog('perf', `大图秒开就绪(单图) 耗时: ${(performance.now() - t0).toFixed(1)}ms`, { name: nextEntry.name });
         }
 
+        async function loadLightboxOriginal(entry, retry = false) {
+            const current = () => elLightbox?.classList.contains('show') && getCurrentLightboxEntry() === entry;
+            const ref = entry.imageRef;
+            const resource = getWorkspaceImageResource(ref);
+            const url = await window.resolveWorkspaceOriginalUrl(ref, current).catch(() => '');
+            if (!current() || getWorkspaceImageResource(ref) !== resource) return;
+            if (!url) {
+                if (retry) showToast('这张原图暂时无法打开，其他图片仍可使用');
+                return;
+            }
+            entry.url = url;
+            if (elLbImg.src !== url) elLbImg.src = url;
+            updateLightboxMeta();
+        }
+
         function updateLightboxView() {
             const entry = getCurrentLightboxEntry();
             if (!entry) return;
 
-            // 1. 自动补齐缺失的 imageRef
+
             if (!entry.imageRef && entry.nodeId && typeof state !== 'undefined' && Array.isArray(state.nodes)) {
                 const node = state.nodes.find(n => n.id === entry.nodeId);
                 if (node) {
@@ -589,7 +611,7 @@
                 }
             }
 
-            // 2. 检查当前 entry.url 是否是缩略图，若是且关联节点具有更高清的原图属性，立即直通升级
+
             if (entry.nodeId && typeof state !== 'undefined' && Array.isArray(state.nodes)) {
                 const node = state.nodes.find(n => n.id === entry.nodeId);
                 if (node) {
@@ -639,50 +661,13 @@
                 nextSrc = entry.baseImageUrl || entry.thumbUrl;
             }
 
-            // 3. 异步原图自愈加载机制：若当前展示的是缩略图或占位图，而原图切片/Blob资源在后台，立即异步拉取并平滑升级为超清原图
-            if (entry.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                const refKey = entry.imageRef;
-                const existingWsRes = typeof getWorkspaceImageResource === 'function' ? getWorkspaceImageResource(refKey) : null;
-                if (existingWsRes && typeof existingWsRes.url === 'string' && existingWsRes.url.startsWith('blob:')) {
-                    entry.url = existingWsRes.url;
-                    nextSrc = existingWsRes.url;
-                } else {
-                    getWorkspaceImageBlob(refKey).then(blob => {
-                        if (!elLightbox || !elLightbox.classList.contains('show')) return;
-                        if (!blob || !(blob instanceof Blob) || blob.size <= 32) return;
-                        const wsRes = typeof getWorkspaceImageResource === 'function' ? getWorkspaceImageResource(refKey) : null;
-                        if (wsRes && typeof wsRes.url === 'string' && wsRes.url.startsWith('blob:')) {
-                            entry.url = wsRes.url;
-                            const currentEntryNow = getCurrentLightboxEntry();
-                            if (currentEntryNow && currentEntryNow.imageRef === refKey && elLbImg && elLbImg.src !== wsRes.url) {
-                                elLbImg.src = wsRes.url;
-                                updateLightboxMeta();
-                            }
-                            return;
-                        }
-                        const fullBlobUrl = URL.createObjectURL(blob);
-                        window.canvasBlobUrls = window.canvasBlobUrls || [];
-                        window.canvasBlobUrls.push(fullBlobUrl);
-                        entry.url = fullBlobUrl;
-                        if (wsRes) wsRes.url = fullBlobUrl;
 
-                        // 用后台 Image 实例先行测试解码，确保该超清 Blob 100% 能够成功渲染，绝不盲目覆盖引发破损
-                        const preTester = new Image();
-                        preTester.onload = () => {
-                            if (!elLightbox || !elLightbox.classList.contains('show')) return;
-                            const currentEntryNow = getCurrentLightboxEntry();
-                            if (currentEntryNow && currentEntryNow.imageRef === refKey && elLbImg) {
-                                if (elLbImg.src !== fullBlobUrl) {
-                                    elLbImg.src = fullBlobUrl;
-                                }
-                                updateLightboxMeta();
-                            }
-                        };
-                        preTester.onerror = () => {
-                            console.warn('[Lightbox] 异步拉取的原图切片 Blob 解码失败，安全保持清晰缩略图:', refKey);
-                        };
-                        preTester.src = fullBlobUrl;
-                    }).catch(() => {});
+            if (entry.imageRef) {
+                const ready = getWorkspaceImageResource(entry.imageRef)?.url;
+                if (ready?.startsWith('blob:')) {
+                    entry.url = nextSrc = ready;
+                } else {
+                    loadLightboxOriginal(entry);
                 }
             }
             
@@ -693,8 +678,8 @@
             lbState.zoom = 1; lbState.panX = 0; lbState.panY = 0;
             applyLightboxTransform();
             
-            // 回归 V3.00 的极简直通赋值：直接将真实原图 URL 赋给 elLbImg，由浏览器底层自行异步流式渲染
-            // 彻底杜绝先赋缩略图再在后台 new Image() decode() 导致的二次重绘闪烁与主线程阻塞
+
+
             if (elLbImg.src !== nextSrc && elLbImg.getAttribute('src') !== nextSrc) {
                 elLbImg.src = nextSrc;
             }
@@ -722,14 +707,14 @@
                 ? clientX
                 : (pendingCompareClientX !== null ? pendingCompareClientX : (imgRect.left + imgRect.width / 2));
 
-            // 严密限制在图片实际渲染包围盒内
+
             const clampedX = Math.max(imgRect.left, Math.min(imgRect.right, targetX));
             const pctOnImg = Math.max(0, Math.min(100, ((clampedX - imgRect.left) / imgRect.width) * 100));
 
-            // 顶图裁剪：左侧显示图A，右侧透明露出底下的图B
+
             elLbImg.style.clipPath = `inset(0 ${100 - pctOnImg}% 0 0)`;
 
-            // 分割线严格贴合图片矩形高度与位置，两者像素级完全吻合
+
             const elDivider = document.getElementById('lb-compare-divider');
             if (elDivider) {
                 elDivider.style.left = `${clampedX}px`;
@@ -737,7 +722,7 @@
                 elDivider.style.height = `${imgRect.height}px`;
             }
 
-            // 让图片名铭牌精准悬浮于图片顶部外侧（左上方与右上方），绝不遮挡画面内容
+
             const elTagLeft = document.getElementById('lb-compare-name-left');
             const elTagRight = document.getElementById('lb-compare-name-right');
             const tagHeight = (elTagLeft && elTagLeft.offsetHeight) || 26;
@@ -869,13 +854,13 @@
                 elLightbox.classList.add('lb-compare-active', 'show');
             }
             
-            // 绑定左上角与右上角纯图片名，无多余前缀与圆点，绝不遮挡图片
+
             const elTagLeft = document.getElementById('lb-compare-name-left');
             const elTagRight = document.getElementById('lb-compare-name-right');
             if (elTagLeft) elTagLeft.textContent = nameA || '图片 A';
             if (elTagRight) elTagRight.textContent = nameB || '图片 B';
 
-            // 设置顶图为图 A，底图为图 B
+
             if (elLbImg) {
                 elLbImg.src = entryA.url;
             }
@@ -892,7 +877,7 @@
             }
             updateLightboxMeta();
 
-            // 图片渲染就绪后立即执行一次贴紧图片左上角/右上角对齐
+
             requestAnimationFrame(() => {
                 renderCompareDividerNow();
             });
@@ -1003,10 +988,10 @@
             const natW = elLbImg.naturalWidth;
             const natH = elLbImg.naturalHeight;
             if (natW && natH) {
-                // 如果当前图片尺寸比已有记录的分辨率还要小（例如当前仅渲染了 800 缩略图），保留原真实分辨率并触发切片升级
+
                 const recordedMax = Math.max(Number(entry.width) || 0, Number(entry.origW) || 0);
                 if (recordedMax > natW) {
-                    // 当前加载的是缩略图，保留真实原图尺寸展示，不让缩略图尺寸篡改原图元数据
+
                     updateLightboxMeta();
                 } else {
                     entry.width = natW;
@@ -1023,38 +1008,18 @@
         elLbImg.addEventListener('error', () => {
             const entry = getCurrentLightboxEntry();
             if (!entry) return;
-            console.warn('[Lightbox] 大图原图加载异常，自动降级为清晰缩略图并触发深层原图自愈:', elLbImg.src);
+            if (!elLightbox?.classList.contains('show')) return;
 
-            // 1. 立即优雅降级为清晰缩略图，杜绝破碎图片图标在屏幕中央出现
+
             const safeThumb = entry.thumbUrl || entry.baseImageUrl || '';
             if (safeThumb && elLbImg.src !== safeThumb && elLbImg.getAttribute('src') !== safeThumb) {
                 elLbImg.src = safeThumb;
             }
 
-            // 2. 静默触发深层原图自愈拉取通道
-            if (entry.imageRef && typeof getWorkspaceImageBlob === 'function') {
-                const refKey = entry.imageRef;
-                getWorkspaceImageBlob(refKey).then(blob => {
-                    if (!blob || !(blob instanceof Blob) || blob.size <= 32) return;
-                    const freshBlobUrl = URL.createObjectURL(blob);
-                    window.canvasBlobUrls = window.canvasBlobUrls || [];
-                    window.canvasBlobUrls.push(freshBlobUrl);
-                    entry.url = freshBlobUrl;
-                    const wsRes = typeof getWorkspaceImageResource === 'function' ? getWorkspaceImageResource(refKey) : null;
-                    if (wsRes) wsRes.url = freshBlobUrl;
 
-                    // 后台测试解码成功后再升级，绝不盲目覆盖
-                    const tester = new Image();
-                    tester.onload = () => {
-                        const current = getCurrentLightboxEntry();
-                        if (current && current.imageRef === refKey && elLbImg) {
-                            elLbImg.src = freshBlobUrl;
-                            updateLightboxMeta();
-                        }
-                    };
-                    tester.src = freshBlobUrl;
-                }).catch(() => {});
-            }
+            if (!entry.imageRef || entry.retriedOriginal || typeof getWorkspaceImageBlob !== 'function') return;
+            entry.retriedOriginal = true;
+            loadLightboxOriginal(entry, true);
         });
 
         function zoomLightboxAt(clientX, clientY, nextZoom) {
@@ -1091,7 +1056,7 @@
             newZoom = Math.max(0.1, Math.min(newZoom, 15));
             zoomLightboxAt(e.clientX, e.clientY, newZoom);
             
-            // 连续缩放时取消过渡避免动画曲线反复冲突掉帧
+
             elLbImg.style.transition = 'none';
             const elLbImgBottom = document.getElementById('lb-img-bottom');
             if (elLbImgBottom) elLbImgBottom.style.transition = 'none';
@@ -1160,7 +1125,7 @@
                         return;
                     }
                 }
-                // 灯箱全屏大图预览阶段，绝不在主线程调用 2D Canvas 的 drawImage/getImageData 采样，杜绝任何 GPU 显存同步回读（ReadPixels）导致的死锁冻结
+
                 const src = imgEl.src || '';
                 const isLikelyTransparent = src.includes('.png') || src.includes('.webp') || src.startsWith('data:image/png') || src.startsWith('data:image/webp') || /transparent|rembg|segment|cutout/i.test(src);
                 imgEl.classList.toggle('kaguya-has-transparency', isLikelyTransparent);
@@ -1172,7 +1137,7 @@
                 setTimeout(asyncScan, 0);
             }
         }
-        // elLbImg load event handled above
+
 
         elLightbox.addEventListener('contextmenu', (e) => {
             if (!elLightbox.classList.contains('show')) return;
@@ -1216,7 +1181,7 @@
             scheduleCompareDivider(e.clientX);
         });
         
-        // 全屏大图鼠标侧键前进/后退翻页（捕获阶段优先拦截）
+
         window.addEventListener('mousedown', (e) => {
             if (!elLightbox || !elLightbox.classList.contains('show')) return;
             if (e.button === 3 || e.button === 4) {
@@ -1238,7 +1203,7 @@
             
             if (typeof handleConfiguredShortcut === 'function' && handleConfiguredShortcut(e)) return;
             
-            // 后退 / 上一张图片：左方向键、BrowserBack 键、Alt+左方向键、PageUp 键、Backspace 键
+
             const isPrevKey = e.key === 'ArrowLeft' || 
                 e.key === 'BrowserBack' || 
                 (e.altKey && e.key === 'ArrowLeft') || 
@@ -1250,7 +1215,7 @@
                 return; 
             }
 
-            // 前进 / 下一张图片：右方向键、BrowserForward 键、Alt+右方向键、PageDown 键
+
             const isNextKey = e.key === 'ArrowRight' || 
                 e.key === 'BrowserForward' || 
                 (e.altKey && e.key === 'ArrowRight') || 
@@ -1329,7 +1294,7 @@
                 return;
             }
 
-            // 确保使用真正的超清原图，绝不可把 420px 缩略图当作 baseImageUrl 传入画板
+
             let fullSourceUrl = entry.url;
             if (entry.imageRef && typeof getWorkspaceImageUrl === 'function') {
                 const wsUrl = getWorkspaceImageUrl(entry.imageRef);
@@ -1340,6 +1305,7 @@
             }
 
             const sketchEntry = Object.assign({}, entry, {
+                sourceResult: previewSources.get(entry),
                 width: entry.width || (elLbImg && elLbImg.naturalWidth) || null,
                 height: entry.height || (elLbImg && elLbImg.naturalHeight) || null,
                 baseImageUrl: fullSourceUrl,

@@ -1,5 +1,5 @@
-// === Google Drive 云同步：桌面长期登录版 ===
-// 前端不再保存 Google access_token，OAuth / refresh_token / Drive API 均由 WebView2 host 处理。
+
+
 function gdriveGetClientId() {
     return 'local-desktop-oauth';
 }
@@ -12,7 +12,8 @@ window.gdriveState = {
 };
 
 function saveGdriveState() {
-    localStorage.setItem('sys_gdrive_was_connected', String(gdriveState.connected));
+
+    safeLocalStorageSet('sys_gdrive_was_connected', String(gdriveState.connected));
 }
 
 function updateGDriveUI() {
@@ -24,11 +25,7 @@ function updateGDriveUI() {
     const loginBtn = document.getElementById('gd-login-btn-text');
     const loginGoogleBtn = loginBtn ? loginBtn.parentElement : null;
     const logoutBtn = document.getElementById('gd-logout-btn');
-    const autoBackupCb = document.getElementById('cfg-gdrive-auto-backup');
-
-    if (autoBackupCb) {
-        autoBackupCb.checked = localStorage.getItem('sys_gdrive_auto_backup') === 'true';
-    }
+    refreshDriveAutoBackup();
 
     if (gdriveState.connected) {
         status.innerHTML = '<span class="gd-status-dot connected"></span>已连接';
@@ -49,36 +46,90 @@ function updateGDriveUI() {
         if (connectedRow) connectedRow.style.display = 'none';
         if (loginGoogleBtn) loginGoogleBtn.style.display = '';
         if (logoutBtn) logoutBtn.style.display = 'none';
-        if (userInfo) userInfo.style.display = 'none';
+        if (userInfo) {
+            userInfo.textContent = '';
+            userInfo.style.display = 'none';
+        }
         if (lastSync) lastSync.textContent = '';
     }
 }
 
-async function loadGDriveStatus() {
-    if (!window.nativeBridge || !window.nativeBridge.isAvailable()) {
-        gdriveState.connected = false;
-        updateGDriveUI();
-        return { connected: false };
-    }
 
+let driveSession = {};
+function resetDriveSession(next) {
+    driveSession = next;
+    refreshDriveAutoBackup();
+    document.getElementById('gd-files-list-container')?.replaceChildren();
+}
+
+async function changeDriveAccount(method, timeoutMs, payload = {}) {
+    resetDriveSession(null);
     try {
-        const data = await window.nativeBridge.request('googleDriveStatus');
-        gdriveState.connected = !!data.connected;
-        gdriveState.userEmail = data.userEmail || '';
-        gdriveState.fileId = data.fileId || '';
-        gdriveState.lastSync = data.lastSync || null;
-        saveGdriveState();
-        updateGDriveUI();
-        return data;
-    } catch (e) {
-        gdriveState.connected = false;
-        saveGdriveState();
-        updateGDriveUI();
-        return { connected: false };
+        return await window.nativeBridge.request(method, payload, { timeoutMs });
+    } finally {
+        driveSession = {};
     }
 }
 
+async function resetDesktopData(payload) {
+    if (!window.nativeBridge?.isAvailable()) {
+        resetDriveSession({});
+        applyDriveStatus({ connected: false }, false);
+        return null;
+    }
+    try {
+        const result = await changeDriveAccount('resetLocalData', 0, payload);
+        if (typeof result?.googleCleared !== 'boolean') throw new Error('未收到重置结果');
+        if (result.googleCleared) applyDriveStatus({ connected: false }, false);
+        else await loadGDriveStatus();
+        return result;
+    } catch (error) {
+        await loadGDriveStatus();
+        throw error;
+    }
+}
+
+function applyDriveStatus(data, persist = true) {
+
+    const connected = !!data.connected;
+    const userEmail = connected ? data.userEmail || '' : '';
+    const account = connected && /^[0-9A-F]{64}$/.test(data.autoBackupAccount) ? data.autoBackupAccount : '';
+    if (driveSession.userEmail !== undefined && (!connected || driveSession.userEmail !== userEmail ||
+        (driveSession.autoBackupAccount && driveSession.autoBackupAccount !== account))) {
+        resetDriveSession({});
+    }
+    if (connected) Object.assign(driveSession, { userEmail, autoBackupAccount: account });
+    Object.assign(gdriveState, {
+        connected, userEmail,
+        fileId: connected ? data.fileId || '' : '',
+        lastSync: connected ? data.lastSync || null : null
+    });
+    if (persist) saveGdriveState();
+    updateGDriveUI();
+    return data;
+}
+
+async function loadGDriveStatus(resolveAccount = false) {
+    const session = driveSession;
+    if (!session) return { connected: false };
+    if (!window.nativeBridge || !window.nativeBridge.isAvailable()) {
+        return applyDriveStatus({ connected: false }, false);
+    }
+
+    let data;
+    try {
+        data = resolveAccount === true
+            ? await window.nativeBridge.request('googleDriveStatus', { resolveAccount: true }, { timeoutMs: 45000 })
+            : await window.nativeBridge.request('googleDriveStatus');
+    } catch {
+        data = null;
+    }
+    if (session !== driveSession) return { connected: false };
+    return applyDriveStatus(data || { connected: false });
+}
+
 async function gdriveLogin() {
+    if (!driveSession) return;
     if (!window.nativeBridge || !window.nativeBridge.isAvailable()) {
         showToast('⚠️ Google Drive 登录请使用打包后的 exe 程序运行');
         return;
@@ -86,20 +137,30 @@ async function gdriveLogin() {
 
     try {
         showToast('正在打开系统浏览器完成 Google 授权...');
-        const data = await window.nativeBridge.request('googleDriveLogin', {}, { timeoutMs: 240000 });
+        const data = await changeDriveAccount('googleDriveLogin', 240000);
+
+        const session = driveSession;
+        const status = await loadGDriveStatus();
+        if (session !== driveSession) return;
         if (!data.ok) {
             showToast('Google 登录失败：' + formatGdriveLoginError(data.error || '未知错误'));
-            return;
+        } else if (status.connected) {
+            showToast('✅ 已连接 Google Drive');
+        } else {
+            showToast('无法确认 Google Drive 连接，请检查当前账号');
         }
-        await loadGDriveStatus();
-        showToast('✅ 已连接 Google Drive');
     } catch (e) {
-        showToast('Google 登录失败：' + formatGdriveLoginError(e));
+
+        const session = driveSession;
+        await loadGDriveStatus();
+        if (session === driveSession) showToast('未能确认 Google 登录结果，请核对当前账号。' + formatGdriveLoginError(e));
     }
 }
 
 function formatGdriveLoginError(error) {
     const message = (error && error.message) ? error.message : String(error || '');
+    if (message === 'INCOMPLETE_GOOGLE_LOGIN') return '授权不完整，未切换账号';
+    if (message === 'GOOGLE_LOGIN_SAVE_FAILED') return '无法保存本机登录信息，未切换账号';
     if (message.includes('already in use') || message.includes('HttpListenerException (32)')) {
         return '本机登录回调端口 http://localhost:38438 已被占用，请关闭旧的授权窗口、旧版程序或占用该端口的软件后重试';
     }
@@ -128,8 +189,17 @@ function formatGdriveError(error) {
 }
 
 async function gdriveLogout() {
-    if (window.nativeBridge && window.nativeBridge.isAvailable()) {
-        try { await window.nativeBridge.request('googleDriveLogout', {}, { timeoutMs: 120000 }); } catch (e) {}
+    if (!driveSession) return;
+    let clearFailed;
+    try {
+        const result = await changeDriveAccount('googleDriveLogout', 120000);
+        clearFailed = result?.error === 'GOOGLE_LOGIN_CLEAR_FAILED';
+        if (!result?.ok && !clearFailed) throw new Error();
+    } catch {
+        const session = driveSession;
+        await loadGDriveStatus();
+        if (session === driveSession) showToast('未能确认 Google Drive 已断开，请检查连接状态');
+        return;
     }
     gdriveState.connected = false;
     gdriveState.userEmail = '';
@@ -138,126 +208,71 @@ async function gdriveLogout() {
     localStorage.removeItem('sys_gdrive_state');
     localStorage.removeItem('sys_gdrive_was_connected');
     updateGDriveUI();
-    showToast('已断开 Google Drive 连接，授权已撤销');
+    showToast(clearFailed
+        ? '本次已断开，但本机登录记录清除失败，重启后请核对账号'
+        : '已断开本次 Google Drive 连接');
 }
 
-function collectFullConfig() {
-    const config = {
-        aiConfig: aiConfig,
-        storageConfig: storageConfig,
-        appSettings: appSettings,
-        canvasTheme: localStorage.getItem('kaguya_canvas_theme_v1') || 'kaguya',
-        coldgridThemeSettings: (() => {
-            if (typeof getColdgridThemeSettings === 'function') return getColdgridThemeSettings();
-            try { return JSON.parse(localStorage.getItem('kaguya_coldgrid_theme_settings_v1') || '{}'); } catch (_) { return {}; }
-        })(),
-        customModels: typeof getCustomModels === 'function' ? getCustomModels() : [],
-        favoriteModels: typeof getFavoriteModels === 'function' ? getFavoriteModels() : [],
-        favoriteAIParams: typeof getFavoriteAIParams === 'function' ? getFavoriteAIParams() : [],
-        favoritePrompts: typeof getFavoritePrompts === 'function' ? getFavoritePrompts() : [],
-        favoriteReversePrompts: typeof getFavoriteReversePrompts === 'function' ? getFavoriteReversePrompts() : [],
-        nodePresets: typeof getNodePresets === 'function' ? getNodePresets() : [],
-        exportedAt: new Date().toISOString()
-    };
-    const extra = {};
-    for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith('ai_') || k.startsWith('sys_') || k.startsWith('kaguya_')) && k !== 'sys_gdrive_state') {
-            extra[k] = localStorage.getItem(k);
-        }
-    }
-    config._localStorage = extra;
-    return config;
+let driveBackupQueue = Promise.resolve();
+let driveBackupsPending = 0;
+
+function enqueueDriveBackup(action) {
+    const revision = configRevision;
+    const session = driveSession;
+    const run = () => !!session && session === driveSession &&
+        revision === localStorage.getItem(configRevisionKey) && action(revision, session);
+    driveBackupsPending++;
+    driveBackupQueue = driveBackupQueue.then(run, run).finally(() => { driveBackupsPending--; });
+    return driveBackupQueue;
 }
 
-async function uploadToGoogleDrive() {
+function uploadToGoogleDrive() {
+    return enqueueDriveBackup(uploadCurrentGoogleConfig);
+}
+
+async function uploadCurrentGoogleConfig(revision, session) {
     await loadGDriveStatus();
+    if (session !== driveSession || revision !== localStorage.getItem(configRevisionKey)) return;
     if (!gdriveState.connected) { showToast('请先登录 Google Drive'); return; }
 
     try {
         const data = await window.nativeBridge.request('googleDriveUploadConfig', {
-            configJson: JSON.stringify(collectFullConfig(), null, 2)
+            configJson: JSON.stringify(collectCloudConfig(), null, 2)
         }, { timeoutMs: 240000 });
+        if (session !== driveSession) return;
         if (!data.ok) {
             if (data.auth === false) {
-                gdriveState.connected = false;
-                saveGdriveState();
-                updateGDriveUI();
+                applyDriveStatus({ connected: false });
                 showToast('⚠️ Google Drive 授权已失效，请重新登录');
             } else {
-                showToast('上传失败：' + formatGdriveError(data.error || data.status));
+                showToast(data.stage === 'state' ? '配置已上传，本地同步时间保存失败' : '上传失败：' + formatGdriveError(data.error || data.status));
             }
             return;
         }
         await loadGDriveStatus();
-        showToast('✅ 配置已上传至 Google Drive');
+        if (session === driveSession) showToast('✅ 配置已上传至 Google Drive');
     } catch (e) {
-        showToast('上传失败：' + formatGdriveError(e));
+        if (session === driveSession) showToast('上传失败：' + formatGdriveError(e));
     }
 }
 
-function applyConfigFromCloud(config) {
-    if (config.aiConfig) {
-        Object.assign(aiConfig, config.aiConfig);
-        persistAiConfigValues(aiConfig);
-    }
-    if (config.storageConfig) {
-        localStorage.setItem('sys_path_cache', config.storageConfig.cachePath || '');
-        storageConfig.cachePath = config.storageConfig.cachePath || '';
-        localStorage.setItem('sys_auto_download', String(!!config.storageConfig.autoDownload));
-        storageConfig.autoDownload = !!config.storageConfig.autoDownload;
-        localStorage.setItem('sys_manual_download_path', config.storageConfig.manualDownloadPath || '');
-        storageConfig.manualDownloadPath = config.storageConfig.manualDownloadPath || '';
-        localStorage.setItem('sys_auto_download_path', config.storageConfig.autoDownloadPath || '');
-        storageConfig.autoDownloadPath = config.storageConfig.autoDownloadPath || '';
-        const restoredTempDirectory = config.storageConfig.tempDirectory || config.storageConfig.photoshopCachePath || '';
-        localStorage.setItem('sys_main_data_directory', config.storageConfig.mainDataDirectory || '');
-        storageConfig.mainDataDirectory = config.storageConfig.mainDataDirectory || '';
-        localStorage.setItem('sys_temp_directory', restoredTempDirectory);
-        storageConfig.tempDirectory = restoredTempDirectory;
-        if (config.storageConfig.mode) {
-            localStorage.setItem('sys_storage_mode', config.storageConfig.mode);
-            storageConfig.mode = config.storageConfig.mode;
-        }
-        ['webdavUrl','webdavUser','webdavPass','webdavFile'].forEach(k => {
-            if (config.storageConfig[k] !== undefined) storageConfig[k] = config.storageConfig[k];
-        });
-        localStorage.setItem('sys_webdav_url', storageConfig.webdavUrl || '');
-        localStorage.setItem('sys_webdav_user', storageConfig.webdavUser || '');
-        localStorage.setItem('sys_webdav_pass', storageConfig.webdavPass || '');
-        localStorage.setItem('sys_webdav_file', storageConfig.webdavFile || 'kaguyav-canvas-config-v2.json');
-    }
-    if (config.appSettings) {
-        Object.assign(appSettings, config.appSettings);
-        persistAppSettings();
-    }
-    if (config.canvasTheme) {
-        localStorage.setItem('kaguya_canvas_theme_v1', config.canvasTheme);
-        if (typeof applyCanvasTheme === 'function') {
-            applyCanvasTheme(config.canvasTheme, { persist: true, toast: false });
-        }
-    }
-    if (config.coldgridThemeSettings) {
-        localStorage.setItem('kaguya_coldgrid_theme_settings_v1', typeof config.coldgridThemeSettings === 'string' ? config.coldgridThemeSettings : JSON.stringify(config.coldgridThemeSettings));
-    }
-    if (config.customModels && typeof saveCustomModels === 'function') saveCustomModels(config.customModels);
-    if (config.favoriteModels && typeof saveFavoriteModels === 'function') saveFavoriteModels(config.favoriteModels);
-    if (config.favoriteAIParams && typeof saveFavoriteAIParams === 'function') saveFavoriteAIParams(config.favoriteAIParams);
-    if (config.favoritePrompts && typeof saveFavoritePrompts === 'function') saveFavoritePrompts(config.favoritePrompts);
-    if (config.favoriteReversePrompts && typeof saveFavoriteReversePrompts === 'function') saveFavoriteReversePrompts(config.favoriteReversePrompts);
-    if (config.nodePresets && typeof saveNodePresets === 'function') saveNodePresets(config.nodePresets);
-    if (config._localStorage) {
-        Object.keys(config._localStorage).forEach(k => {
-            if (k !== 'sys_gdrive_state') {
-                try { localStorage.setItem(k, config._localStorage[k]); } catch (e) {}
-            }
-        });
-    }
+function applyConfigFromCloud(config, revision = configRevision, before = null, session = null) {
+    if (!before && !session) return restoreConfiguration(config, revision, null, true);
+
+    return finishConfigurationRestore(config, revision, before, session && (async () => {
+        const status = session === driveSession && await loadGDriveStatus();
+        if (session !== driveSession || !status?.connected) throw new Error('无法确认当前 Google Drive 账号，已取消恢复');
+    }), true);
 }
 
 async function downloadFromGoogleDrive(silent) {
+    const session = driveSession;
+    if (!session || !flushPendingSettings()) return;
+    const revision = configRevision;
+    const before = captureRestoreSettings();
     silent = !!silent;
     await loadGDriveStatus();
+    if (session !== driveSession) return;
     if (!gdriveState.connected) {
         if (!silent) showToast('请先登录 Google Drive');
         return;
@@ -265,11 +280,10 @@ async function downloadFromGoogleDrive(silent) {
 
     try {
         const data = await window.nativeBridge.request('googleDriveDownloadConfig', {}, { timeoutMs: 240000 });
+        if (session !== driveSession) return;
         if (!data.ok) {
             if (data.auth === false) {
-                gdriveState.connected = false;
-                saveGdriveState();
-                updateGDriveUI();
+                applyDriveStatus({ connected: false });
                 if (!silent) showToast('⚠️ Google Drive 授权已失效，请重新登录');
             } else if (data.missing) {
                 if (!silent) showToast('云端暂无配置文件，请先上传');
@@ -278,60 +292,133 @@ async function downloadFromGoogleDrive(silent) {
             }
             return;
         }
-        applyConfigFromCloud(data.config || {});
+        await applyConfigFromCloud(data.config || {}, revision, before, session);
+        if (session !== driveSession) return;
         await loadGDriveStatus();
-        if (!silent) {
+        if (session === driveSession && !silent) {
             showToast('✅ 配置已从云端恢复');
             fetchApiModels(false);
         }
     } catch (e) {
-        if (!silent) showToast('恢复失败：' + formatGdriveError(e));
+        if (session === driveSession && !silent) showToast('恢复失败：' + formatGdriveError(e));
     }
 }
+
+
+const driveBackupPrefix = 'sys_gdrive_auto_backup:';
+const pausedDriveAccounts = new Set();
+
+function driveAutoEnabled(account) {
+    if (!account || pausedDriveAccounts.has(account)) return false;
+    try {
+        return localStorage.getItem(driveBackupPrefix + account) === 'true';
+    } catch {
+        return false;
+    }
+}
+
+function refreshDriveAutoBackup() {
+    const box = document.getElementById('cfg-gdrive-auto-backup');
+    if (!box) return;
+    const account = driveSession?.autoBackupAccount;
+    box.disabled = !account;
+    box.checked = driveAutoEnabled(account);
+    const note = document.getElementById('gd-auto-backup-note');
+    if (note) {
+        note.textContent = account ? '' : '暂未确认账号，自动备份已暂停。';
+        if (account && !box.checked) {
+            try {
+                if (localStorage.getItem('sys_gdrive_auto_backup') === 'true') {
+                    note.textContent = '旧开关未记录账号，需要自动备份请重新勾选。';
+                }
+            } catch {   }
+        }
+    }
+}
+
+window.addEventListener('storage', event => {
+    if (event.key === null || event.key === driveBackupPrefix + driveSession?.autoBackupAccount) refreshDriveAutoBackup();
+});
 
 function toggleGDriveAutoBackup(checked) {
-    localStorage.setItem('sys_gdrive_auto_backup', String(!!checked));
-    if (checked) {
-        showToast('已开启 Google Drive 关闭设置时自动备份 (保留近15天数据)');
-    } else {
-        showToast('已关闭 Google Drive 自动备份');
+    const account = driveSession?.autoBackupAccount;
+    if (!account) {
+        refreshDriveAutoBackup();
+        return;
     }
+    const key = driveBackupPrefix + account;
+    try {
+        if (checked) localStorage.setItem(key, 'true');
+        else localStorage.removeItem(key);
+        if ((localStorage.getItem(key) === 'true') !== !!checked) throw new Error();
+        pausedDriveAccounts.delete(account);
+    } catch {
+        pausedDriveAccounts.add(account);
+        refreshDriveAutoBackup();
+        showToast('自动备份设置未保存。本窗口已暂停自动备份，其他窗口或重启后请核对', 6000);
+        return;
+    }
+
+    try { localStorage.removeItem('sys_gdrive_auto_backup'); } catch {}
+    refreshDriveAutoBackup();
+    showToast(checked ? '已开启当前 Google 账号的自动备份' : '已关闭当前 Google 账号的自动备份');
 }
 
-async function gdriveRunAutoBackup(silent) {
+function gdriveRunAutoBackup(silent) {
+    const account = driveSession?.autoBackupAccount;
+    if (!driveAutoEnabled(account)) return Promise.resolve();
+    return enqueueDriveBackup((revision, session) => runGoogleBackup(silent, revision, session, account));
+}
+
+async function runGoogleBackup(silent, revision, session, account) {
     silent = !!silent;
-    if (localStorage.getItem('sys_gdrive_auto_backup') !== 'true') return;
+    if (!driveAutoEnabled(account)) return;
     await loadGDriveStatus();
-    if (!gdriveState.connected) return;
+    if (session !== driveSession || account !== session.autoBackupAccount || !gdriveState.connected ||
+        revision !== localStorage.getItem(configRevisionKey) || !driveAutoEnabled(account)) return;
 
     try {
         const todayStr = new Date().toISOString().split('T')[0];
         const data = await window.nativeBridge.request('googleDriveAutoBackup', {
-            configJson: JSON.stringify(collectFullConfig(), null, 2),
+            autoBackupAccount: account,
+            configJson: JSON.stringify(collectCloudConfig(), null, 2),
             dateStr: todayStr,
             maxDays: 15
         }, { timeoutMs: 240000 });
 
+        if (session !== driveSession) return;
         if (data.ok) {
             await loadGDriveStatus();
-            if (!silent) {
+            if (session === driveSession && !silent) {
                 let msg = '✅ 配置已成功备份至 Google Drive';
                 if (data.deletedCount > 0) {
-                    msg += `（已自动清理 ${data.deletedCount} 个 15 天前的历史备份）`;
+                    msg += `（已自动清理 ${data.deletedCount} 份旧备份）`;
                 }
                 showToast(msg);
             }
-        } else if (!silent) {
-            showToast('自动备份失败：' + formatGdriveError(data.error || data.status));
+        } else {
+            const reason = {
+                account: 'Google 账号已变化，本次未自动备份',
+                main: '主备份失败，未清理旧副本',
+                daily: '主备份已保存，每日副本失败，未清理旧副本',
+                cleanup: '备份已上传，核对或清理旧副本失败',
+                state: '备份已上传，本地同步时间保存失败'
+            };
+
+            const conflict = !data.stage && data.error ? formatGdriveError(data.error) : '';
+            showToast(reason[data.stage] || conflict || '自动备份失败，请检查云盘连接', 5000);
         }
-    } catch (e) {
-        if (!silent) console.error('GDrive auto backup error:', e);
+    } catch {
+        if (session === driveSession) showToast('未能确认自动备份结果，请检查本地设置和云端文件', 5000);
     }
 }
 
 async function gdriveFetchFileList() {
+    const session = driveSession;
+    if (!session) return null;
     gdriveState.lastListError = '';
     await loadGDriveStatus();
+    if (session !== driveSession) return;
     if (!gdriveState.connected) {
         gdriveState.lastListError = '尚未连接 Google Drive 账号，请先点击登录。';
         showToast('请先登录 Google Drive');
@@ -339,6 +426,7 @@ async function gdriveFetchFileList() {
     }
     try {
         const data = await window.nativeBridge.request('googleDriveListFiles', {}, { timeoutMs: 120000 });
+        if (session !== driveSession) return null;
         if (!data.ok) {
             const formatted = formatGdriveError(data.error || data.status);
             gdriveState.lastListError = formatted;
@@ -347,6 +435,7 @@ async function gdriveFetchFileList() {
         }
         return data.files || [];
     } catch (e) {
+        if (session !== driveSession) return null;
         const formatted = formatGdriveError(e);
         gdriveState.lastListError = formatted;
         showToast('获取备份列表失败：' + formatted);
@@ -370,11 +459,14 @@ function closeGDriveFilesModal() {
 }
 
 async function refreshGDriveFilesList() {
+    const session = driveSession;
+    if (!session) return;
     const listContainer = document.getElementById('gd-files-list-container');
     if (!listContainer) return;
     listContainer.innerHTML = '<div style="text-align:center; padding:30px; color:var(--text-muted); font-size:13px;">正在拉取 Google Drive 云端备份列表...</div>';
 
     const files = await gdriveFetchFileList();
+    if (session !== driveSession) return;
     if (!files) {
         const reason = gdriveState.lastListError || '未获得云端备份列表或未连接账号。';
         listContainer.innerHTML = `<div style="text-align:center; padding:30px; color:#ef4444; font-size:13px; line-height:1.6;">${escapeHtml(reason)}</div>`;
@@ -434,6 +526,8 @@ async function refreshGDriveFilesList() {
 }
 
 async function gdriveDeleteFile(fileId, fileName) {
+    const session = driveSession;
+    if (!session) return;
     if (typeof showCustomConfirm === 'function') {
         if (!await showCustomConfirm(`⚠️ 确认要从 Google Drive 中删除备份文件 [${fileName}] 吗？\n\n此操作不可撤销！`, '删除云端备份')) return;
     } else if (!confirm(`确认要删除 [${fileName}] 吗？`)) {
@@ -441,8 +535,10 @@ async function gdriveDeleteFile(fileId, fileName) {
     }
 
     try {
+        if (session !== driveSession) return;
         showToast(`正在删除云端备份文件 [${fileName}]...`);
         const data = await window.nativeBridge.request('googleDriveDeleteFile', { fileId }, { timeoutMs: 60000 });
+        if (session !== driveSession) return;
         if (data.ok) {
             showToast(`✅ 已安全删除云端文件 [${fileName}]`);
             await refreshGDriveFilesList();
@@ -450,11 +546,15 @@ async function gdriveDeleteFile(fileId, fileName) {
             showToast('删除失败：' + formatGdriveError(data.error || data.status));
         }
     } catch (e) {
-        showToast('删除失败：' + formatGdriveError(e));
+        if (session === driveSession) showToast('删除失败：' + formatGdriveError(e));
     }
 }
 
 async function gdriveRestoreFromFileId(fileId, fileName) {
+    const session = driveSession;
+    if (!session || !flushPendingSettings()) return;
+    const revision = configRevision;
+    const before = captureRestoreSettings();
     if (typeof showCustomConfirm === 'function') {
         if (!await showCustomConfirm(`确认要将当前画布配置还原为备份文件 [${fileName}] 的数据吗？\n\n恢复将覆盖本地当前的接口设置与保存模型。`, '恢复备份确认')) return;
     } else if (!confirm(`确认恢复 [${fileName}] 吗？`)) {
@@ -462,25 +562,31 @@ async function gdriveRestoreFromFileId(fileId, fileName) {
     }
 
     try {
+        if (session !== driveSession) return;
         showToast(`正在从 [${fileName}] 拉取配置...`);
         const data = await window.nativeBridge.request('googleDriveDownloadFileById', { fileId }, { timeoutMs: 120000 });
+        if (session !== driveSession) return;
         if (!data.ok) {
             showToast('恢复失败：' + formatGdriveError(data.error || data.status));
             return;
         }
-        applyConfigFromCloud(data.config || {});
+        await applyConfigFromCloud(data.config || {}, revision, before, session);
+        if (session !== driveSession) return;
         showToast(`✅ 已成功恢复备份文件 [${fileName}]`);
         closeGDriveFilesModal();
         if (typeof fetchApiModels === 'function') fetchApiModels(false);
     } catch (e) {
-        showToast('恢复失败：' + formatGdriveError(e));
+        if (session === driveSession) showToast('恢复失败：' + formatGdriveError(e));
     }
 }
 
 async function gdrivePreviewFileId(fileId, fileName) {
+    const session = driveSession;
+    if (!session) return;
     try {
         showToast(`正在读取 [${fileName}] 数据摘要...`);
         const data = await window.nativeBridge.request('googleDriveDownloadFileById', { fileId }, { timeoutMs: 120000 });
+        if (session !== driveSession) return;
         if (!data.ok || !data.config) {
             showToast('读取备份失败：' + formatGdriveError(data.error || data.status));
             return;
@@ -505,17 +611,8 @@ async function gdrivePreviewFileId(fileId, fileName) {
             alert(infoText);
         }
     } catch (e) {
-        showToast('读取备份预览失败：' + formatGdriveError(e));
+        if (session === driveSession) showToast('读取备份预览失败：' + formatGdriveError(e));
     }
-}
-
-function escapeHtml(str) {
-    return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
 }
 
 window.addEventListener('DOMContentLoaded', () => {

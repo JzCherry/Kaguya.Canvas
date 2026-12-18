@@ -1,4 +1,4 @@
-// === Canvas theme picker ===
+
 (function initCanvasThemes() {
     const STORAGE_KEY = 'kaguya_canvas_theme_v1';
     const COLDGRID_SETTINGS_KEY = 'kaguya_coldgrid_theme_settings_v1';

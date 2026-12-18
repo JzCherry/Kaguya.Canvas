@@ -1,0 +1,173 @@
+#nullable enable annotations
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace KaguyaCanvasHost;
+
+internal sealed class UpdateFeed
+{
+    internal sealed record Asset(long size, string sha256, int desktop);
+    internal sealed record Release(int schema, string product, string runtime, string version, long issued, long expires,
+        Asset Lite, Asset Full, JsonElement notes)
+    {
+        internal Asset Package => BuildConfig.Edition == "Lite" ? Lite : Full;
+        internal string Id => version + "-" + Package.sha256;
+    }
+
+    private const string Product = "JzCherry/Kaguya.Canvas";
+    private const string BaseUrl = "https://github.com/" + Product + "/releases/";
+    private const int MaxManifest = 256 * 1024;
+    private readonly HttpClient client;
+    private readonly string key;
+
+    internal UpdateFeed(string key, HttpMessageHandler? handler = null)
+    {
+        this.key = key;
+        client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false,
+            UseDefaultCredentials = false, AutomaticDecompression = DecompressionMethods.None });
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Canvas-Updater/1");
+        client.DefaultRequestHeaders.CacheControl = new() { NoCache = true };
+    }
+
+    internal Release Verify(byte[] data, DateTimeOffset now)
+    {
+        if (data.Length > MaxManifest) throw new InvalidDataException();
+        var options = new JsonSerializerOptions { AllowDuplicateProperties = false, MaxDepth = 12 };
+        var envelope = JsonSerializer.Deserialize<JsonElement>(data, options);
+        byte[] body = envelope.GetProperty("payload").GetBytesFromBase64();
+        using var rsa = RSA.Create();
+        rsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key), out _);
+        if (rsa.KeySize < 3072 || !rsa.VerifyData(body, envelope.GetProperty("signature").GetBytesFromBase64(),
+            HashAlgorithmName.SHA256, RSASignaturePadding.Pss)) throw new CryptographicException();
+        var item = JsonSerializer.Deserialize<Release>(body, options) ?? throw new InvalidDataException();
+        long time = now.ToUnixTimeSeconds();
+        if (item.schema != 1 || item.product != Product || item.runtime != "win-x64" || !VersionStore.ValidVersion(item.version) ||
+            item.issued > time + 300 || item.expires <= time || item.expires <= item.issued ||
+            item.issued < item.expires - 180L * 86400 || item.notes.ValueKind != JsonValueKind.Array ||
+            item.notes.GetArrayLength() is < 1 or > 128)
+            throw new InvalidDataException();
+        foreach (var asset in new[] { item.Full, item.Lite })
+        {
+            if (asset.size is < 1 or > 536870912 || asset.sha256.Length != 64 ||
+                Convert.ToHexString(Convert.FromHexString(asset.sha256)) != asset.sha256)
+                throw new InvalidDataException();
+        }
+        if (item.Full.desktop != 0 || item.Lite.desktop < 1 || item.Full.sha256 == item.Lite.sha256)
+            throw new InvalidDataException();
+        foreach (var note in item.notes.EnumerateArray())
+        {
+            if (note.GetProperty("kind").GetString() is not ("新增" or "优化" or "修复") ||
+                note.GetProperty("area").GetString()?.Length is not (>= 1 and <= 40) ||
+                note.GetProperty("text").GetString()?.Length is not (>= 1 and <= 500))
+                throw new InvalidDataException();
+        }
+        if (item.Package.desktop > Environment.Version.Major) throw new PlatformNotSupportedException();
+        return item;
+    }
+
+    private async Task<HttpResponseMessage> OpenAsync(string url, long offset, CancellationToken token)
+    {
+        var uri = new Uri(url);
+        for (int i = 0; i < 5; i++)
+        {
+            if (uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo != "" ||
+                uri.IdnHost is not ("github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com"))
+                throw new InvalidDataException();
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (offset > 0) request.Headers.Range = new(offset, null);
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.PartialContent) return response;
+            using (response)
+            {
+                if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) || response.Headers.Location == null)
+                    throw new HttpRequestException();
+                uri = new Uri(uri, response.Headers.Location);
+            }
+        }
+        throw new HttpRequestException();
+    }
+
+    internal async Task<Release> CheckAsync(CancellationToken token)
+    {
+        using var response = await OpenAsync(BaseUrl + "latest/download/update.json", 0, token).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxManifest)
+            throw new InvalidDataException();
+        await response.Content.LoadIntoBufferAsync(MaxManifest, token).ConfigureAwait(false);
+        return Verify(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), DateTimeOffset.UtcNow);
+    }
+
+    internal sealed class ChangedDownload : IOException { }
+
+    internal async Task DownloadAsync(Release release, string path, Action<long,long> progress, CancellationToken token)
+    {
+        string receipt = Path.ChangeExtension(Path.GetFullPath(path), ".sha256");
+        bool resume = File.Exists(path);
+        if (resume) ManagedFiles.Plain(path);
+        if (resume != File.Exists(receipt)) throw new ChangedDownload();
+        using var file = new FileStream(path, resume ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, true);
+        ManagedFiles.SingleFile(file);
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException();
+        if (resume)
+        {
+            ManagedFiles.Plain(receipt);
+            if (new FileInfo(receipt).Length != 64 || file.Length > release.Package.size ||
+                VersionStore.Digest(file) != File.ReadAllText(receipt)) throw new ChangedDownload();
+        }
+        try { await TransferAsync(release,file,progress,token).ConfigureAwait(false); }
+        finally
+        {
+            file.Flush(true);
+            file.Position = 0;
+            VersionStore.AtomicWrite(receipt,System.Text.Encoding.ASCII.GetBytes(VersionStore.Digest(file)));
+        }
+    }
+
+    private async Task TransferAsync(Release release, FileStream file, Action<long,long> progress, CancellationToken token)
+    {
+        var asset = release.Package;
+        string url = BaseUrl + "download/v" + release.version + "/Kaguya.Canvas-v" + release.version + "-win-x64-" + BuildConfig.Edition + ".exe";
+        if (file.Length < asset.size)
+        {
+            using var headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            headerTimeout.CancelAfter(TimeSpan.FromSeconds(30));
+            using var response = await OpenAsync(url, file.Length, headerTimeout.Token).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.PartialContent)
+            {
+                var range = response.Content.Headers.ContentRange;
+                if (range?.Unit != "bytes" || range.From != file.Length || range.To != asset.size - 1 || range.Length != asset.size)
+                    throw new InvalidDataException();
+            }
+            else file.SetLength(0);
+            if (response.Content.Headers.ContentLength is long length && length != asset.size - file.Length)
+                throw new InvalidDataException();
+            using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            long start = file.Position = file.Length;
+            var timer = Stopwatch.StartNew();
+            byte[] buffer = new byte[65536];
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+            while (true)
+            {
+                idle.CancelAfter(TimeSpan.FromSeconds(45));
+                int count = await stream.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+                if (count == 0) break;
+                if (file.Position + count > asset.size) throw new InvalidDataException();
+                await file.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                if (timer.ElapsedMilliseconds < 300) continue;
+                progress(file.Position, (file.Position - start) * 1000 / timer.ElapsedMilliseconds);
+                start = file.Position;
+                timer.Restart();
+            }
+        }
+        if (file.Length != asset.size) throw new EndOfStreamException();
+        file.Position = 0;
+        if (VersionStore.Digest(file) != asset.sha256)
+        {
+            file.SetLength(0);
+            throw new CryptographicException();
+        }
+        token.ThrowIfCancellationRequested();
+    }
+}

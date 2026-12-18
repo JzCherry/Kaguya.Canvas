@@ -135,13 +135,12 @@ function renderInlineMarkdown(text = '') {
             return String(prompt).replace(/\[\[REF:(\d+)\]\]/g, (_, num) => `\u56FE${num}`);
         }
 
-        function createPromptRefTokenElement(refIndex, refUrl = '') {
+        function createPromptRefTokenElement(refIndex) {
             const token = document.createElement('span');
             token.className = 'prompt-ref-token';
             token.contentEditable = 'false';
             token.dataset.refIndex = String(refIndex);
             token.dataset.refToken = `[[REF:${refIndex + 1}]]`;
-            token.dataset.refUrl = refUrl || '';
 
             const label = document.createElement('span');
             label.className = 'prompt-ref-label';
@@ -159,7 +158,7 @@ function renderInlineMarkdown(text = '') {
             return token;
         }
 
-        function renderPromptRichText(prompt = '', refImages = []) {
+        function renderPromptRichText(prompt = '') {
             const cleanPrompt = String(prompt || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
             const normalized = normalizeLegacyPromptRefs(cleanPrompt);
             const tokenRegex = /\[\[REF:(\d+)\]\]/g;
@@ -171,8 +170,7 @@ function renderInlineMarkdown(text = '') {
                 html += escapeHtml(normalized.slice(lastIndex, match.index)).replace(/\n/g, '<br>');
                 const refNumber = parseInt(match[1], 10);
                 const refIndex = Math.max(0, refNumber - 1);
-                const refUrl = getReferenceImageUrl(refImages[refIndex]);
-                html += createPromptRefTokenElement(refIndex, refUrl).outerHTML;
+                html += createPromptRefTokenElement(refIndex).outerHTML;
                 lastIndex = tokenRegex.lastIndex;
             }
 
@@ -280,7 +278,7 @@ function renderInlineMarkdown(text = '') {
             const computedStyle = window.getComputedStyle(editor);
             const defaultLineHeight = parseFloat(computedStyle.lineHeight) || 20;
 
-            // 安全获取光标坐标：绝不在打字或未确定位置时清空全局 Selection 或插入临时节点，防止打断输入法光标锚点
+
             if (!rect || (!rect.width && !rect.height)) {
                 const containerEl = range.startContainer.nodeType === Node.ELEMENT_NODE
                     ? range.startContainer
@@ -397,7 +395,7 @@ function renderInlineMarkdown(text = '') {
                 range.collapse(false);
             }
 
-            // 保护：若光标落在不可编辑的参考图胶囊标签内部，将其折叠至标签之后
+
             const tokenAtStart = getRefTokenParent(range.startContainer);
             if (tokenAtStart) {
                 range.setStartAfter(tokenAtStart);
@@ -428,7 +426,7 @@ function renderInlineMarkdown(text = '') {
                 range.deleteContents();
             } catch (e) {}
 
-            // 使用 DocumentFragment 一次性批量插入所有节点，杜绝在循环中向 TextNode 重复 insertNode 引发的 HierarchyRequestError
+
             const fragment = document.createDocumentFragment();
             let lastInsertedNode = null;
             nodes.forEach(node => {
@@ -443,7 +441,7 @@ function renderInlineMarkdown(text = '') {
                 lastInsertedNode = editor.lastChild;
             }
 
-            // 安全将光标重新定位到插入内容的紧随末尾
+
             const newRange = document.createRange();
             if (lastInsertedNode) {
                 if (lastInsertedNode.nodeType === Node.TEXT_NODE) {
@@ -496,6 +494,8 @@ function renderInlineMarkdown(text = '') {
             if (!text && navigator.clipboard?.readText) {
                 try { text = await navigator.clipboard.readText(); }
                 catch (e) {}
+
+                if (!editor.isConnected) return;
             }
             if (text) {
                 event.preventDefault();
@@ -558,27 +558,38 @@ function renderInlineMarkdown(text = '') {
             return el ? (el.querySelector('.rich-ref-editor') || el.querySelector('.node-ai-prompt')) : null;
         }
 
-        function setRichEditorContent(editor, serializedValue = '', refImages = [], focusAtEnd = false) {
+        function setRichEditorContent(editor, serializedValue = '', _refImages = [], focusAtEnd = false) {
             if (!editor) return;
-            editor.innerHTML = renderPromptRichText(serializedValue, refImages);
+            editor.innerHTML = renderPromptRichText(serializedValue);
             cleanEditorEmptyArtifacts(editor);
             if (focusAtEnd) placeEditorCaretAtEnd(editor);
+        }
+
+
+        function captureChatDraft(node, explicit) {
+            const editor = document.getElementById('chat-input-' + node.id);
+            if (!editor && !explicit) return null;
+            const text = editor ? serializePromptRichText(editor) : node.chatDraft || '';
+            if (editor) window.updateCanvasTextEdit(editor, node.id, 'chatDraft', text);
+            return { text, flush() { if (editor) window.flushCanvasTextEdit(editor); } };
         }
 
         function setChatDraft(nodeId, value, focusAtEnd = true) {
             const node = state.nodes.find(n => n.id === nodeId);
             if (!node) return;
-            node.chatDraft = normalizeLegacyPromptRefs(value || '');
+            const nextDraft = normalizeLegacyPromptRefs(value || '');
             const editor = document.getElementById(`chat-input-${nodeId}`);
             if (editor) {
-                setRichEditorContent(editor, node.chatDraft, node.orderedRefImages || [], focusAtEnd);
-            } else {
+                window.updateCanvasTextEdit(editor, nodeId, 'chatDraft', nextDraft);
+                setRichEditorContent(editor, nextDraft, node.orderedRefImages || [], focusAtEnd);
+            } else if (node.chatDraft !== nextDraft) {
+                node.chatDraft = nextDraft;
                 markNodeDirty(nodeId);
-                renderNodes();
+                commitCanvasEdit({ changedNodeIds: [nodeId] }, { node });
             }
         }
 
-        // 插入文本到输入框的指定位置
+
         function insertTextAtCursor(nodeId, textToInsert) {
             const editor = getRichRefEditor(nodeId);
             if(!editor) return;
@@ -616,9 +627,7 @@ function renderInlineMarkdown(text = '') {
                     const textPart = textToInsert.slice(lastIndex, match.index);
                     pushTextWithBreaks(textPart);
 
-                    const refUrl = refImages[refIndex] ? getReferenceImageUrl(refImages[refIndex]) : '';
-                    const tokenEl = createPromptRefTokenElement(refIndex, refUrl);
-                    nodes.push(tokenEl);
+                    nodes.push(createPromptRefTokenElement(refIndex));
 
                     lastIndex = regex.lastIndex;
                 }
@@ -869,6 +878,12 @@ function renderInlineMarkdown(text = '') {
             }
         }
 
+        function commitRichEditorInput(editor, record = true) {
+            const owner = CanvasDocument.active;
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+            if (record) commitCanvasEdit({}, { owner, nodes: false });
+        }
+
         function handleRichEditorCut(event, editor) {
             const sel = window.getSelection();
             if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
@@ -879,8 +894,7 @@ function renderInlineMarkdown(text = '') {
             range.deleteContents();
             cleanEditorEmptyArtifacts(editor);
             savePromptSelection(editor);
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
-            recordHistory();
+            commitRichEditorInput(editor);
         }
 
         function checkTextHasPromptRefTokens(text, refImages = []) {
@@ -909,7 +923,7 @@ function renderInlineMarkdown(text = '') {
             const hasRefTokens = checkTextHasPromptRefTokens(textToInsert, refImages);
 
             let execCommandSucceeded = false;
-            // 对于普通纯文本，优先尝试原生的 execCommand('insertText')，完整保留浏览器原生撤销堆栈与换行滚动定位
+
             if (!hasRefTokens) {
                 try {
                     const targetRange = resolvePromptTargetRange(editor);
@@ -928,8 +942,7 @@ function renderInlineMarkdown(text = '') {
                 insertNodesAtPromptCursor(editor, nodes);
             }
 
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
-            recordHistory();
+            commitRichEditorInput(editor);
         }
 
         function insertPromptRefAtCursor(nodeId, refIndex, options = {}) {
@@ -938,12 +951,10 @@ function renderInlineMarkdown(text = '') {
             const editor = getRichRefEditor(nodeId);
             if (!editor) return;
 
-            const refUrl = getReferenceImageUrl((node.orderedRefImages || [])[refIndex]);
-            const tokenEl = createPromptRefTokenElement(refIndex, refUrl);
+            const tokenEl = createPromptRefTokenElement(refIndex);
             hideRichEditorEnterHint(editor);
             insertNodesAtPromptCursor(editor, [tokenEl, document.createTextNode('\u200B')]);
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
-            if (options.recordHistory !== false) recordHistory();
+            commitRichEditorInput(editor, options.recordHistory !== false);
         }
 
         function makeStableFavoriteId(prefix, value) {
@@ -980,7 +991,7 @@ function renderInlineMarkdown(text = '') {
         }
 
         function saveNormalizedFavoritePrompts(prompts) {
-            saveFavoritePrompts((prompts || []).map(normalizeFavoritePromptItem).filter(Boolean).slice(0, 80));
+            return saveFavoritePrompts((prompts || []).map(normalizeFavoritePromptItem).filter(Boolean).slice(0, 80));
         }
 
         function getPromptFavoriteId(promptText) {
@@ -1004,13 +1015,11 @@ function renderInlineMarkdown(text = '') {
             const exists = prompts.some(item => item.text === text);
             if (exists) {
                 prompts = prompts.filter(item => item.text !== text);
-                showToast('已取消收藏提示词');
             } else {
                 prompts.unshift({ id: `prompt_${Date.now().toString(36)}`, text, createdAt: Date.now() });
-                showToast('已收藏提示词');
             }
-            saveNormalizedFavoritePrompts(prompts);
-            forcePersistConfig();
+            if (!saveNormalizedFavoritePrompts(prompts)) return false;
+            showToast(exists ? '已取消收藏提示词' : '已收藏提示词');
             return true;
         }
 
@@ -1051,7 +1060,7 @@ function renderInlineMarkdown(text = '') {
         }
 
         function saveNormalizedFavoriteReversePrompts(prompts) {
-            saveFavoriteReversePrompts((prompts || []).map(normalizeReversePromptItem).filter(Boolean).slice(0, 40));
+            return saveFavoriteReversePrompts((prompts || []).map(normalizeReversePromptItem).filter(Boolean).slice(0, 40));
         }
 
         function getReversePromptFavoriteId(promptText) {
@@ -1075,13 +1084,11 @@ function renderInlineMarkdown(text = '') {
             const exists = prompts.some(item => item.text === text);
             if (exists) {
                 prompts = prompts.filter(item => item.text !== text);
-                showToast('已取消收藏反推提示词');
             } else {
                 prompts.unshift({ id: `reverse_${Date.now().toString(36)}`, text, createdAt: Date.now() });
-                showToast('已收藏反推提示词');
             }
-            saveNormalizedFavoriteReversePrompts(prompts);
-            forcePersistConfig();
+            if (!saveNormalizedFavoriteReversePrompts(prompts)) return false;
+            showToast(exists ? '已取消收藏反推提示词' : '已收藏反推提示词');
             return true;
         }
 
@@ -1091,10 +1098,10 @@ function renderInlineMarkdown(text = '') {
             return singleLine.length > 28 ? `${singleLine.slice(0, 28)}...` : singleLine;
         }
 
-        // ==========================================
-        // AI 节点绘图参数统一 Schema 驱动架构
-        // 集中定义所有持久化与收藏参数，根除散弹式维护与漏参隐患
-        // ==========================================
+
+
+
+
         const AI_PARAM_SCHEMA = [
             {
                 key: 'model',
@@ -1213,13 +1220,13 @@ function renderInlineMarkdown(text = '') {
         function normalizeAIParamFavoriteItem(item) {
             if (!item || typeof item !== 'object') return null;
             const res = {};
-            // 1. 根据 Schema 规范提取所有已注册参数
+
             AI_PARAM_SCHEMA.forEach(def => {
                 const rawVal = item[def.key];
                 const defVal = typeof def.default === 'function' ? def.default() : def.default;
                 res[def.key] = def.normalize ? def.normalize(rawVal !== undefined ? rawVal : defVal, item) : (rawVal !== undefined ? rawVal : defVal);
             });
-            // 2. 动态保留未在 Schema 中显式定义的其他业务属性，杜绝未来临时扩展参数被硬编码抹除
+
             Object.keys(item).forEach(k => {
                 if (!(k in res) && k !== 'id' && k !== 'name' && k !== 'createdAt') {
                     res[k] = item[k];
@@ -1234,22 +1241,30 @@ function renderInlineMarkdown(text = '') {
 
         function getNormalizedFavoriteAIParams() {
             const seen = new Set();
-            return getFavoriteAIParams().map(normalizeAIParamFavoriteItem).filter(item => {
+            const original = getFavoriteAIParams();
+            const list = original.map(normalizeAIParamFavoriteItem).filter(item => {
                 if (!item) return false;
                 const key = getAIParamFavoriteKey(item);
                 if (seen.has(key)) return false;
                 seen.add(key);
                 return true;
             });
+            listDrafts.set(list, listDrafts.get(original));
+            return list;
         }
 
         function saveNormalizedFavoriteAIParams(params) {
-            saveFavoriteAIParams((params || []).map(normalizeAIParamFavoriteItem).filter(Boolean).slice(0, 30));
+            const ordered = (params || []).map(normalizeAIParamFavoriteItem).filter(Boolean).slice(0, 30);
+            if (listDrafts.has(params)) listDrafts.set(ordered, listDrafts.get(params));
+            if (!saveFavoriteAIParams(ordered)) return false;
+            window.refreshAllAINodesParamFavorites?.();
+            return true;
         }
 
         function getNodeAIParamSnapshot(node) {
             if (!node || typeof node !== 'object') return {};
             const snapshot = {};
+            if (node.lovartSpec && node.lovartSpec.id === node.model) snapshot.lovartSpec = node.lovartSpec;
             AI_PARAM_SCHEMA.forEach(def => {
                 const rawVal = node[def.key];
                 const defVal = typeof def.default === 'function' ? def.default() : def.default;
@@ -1260,7 +1275,7 @@ function renderInlineMarkdown(text = '') {
 
         function getAIParamFavoriteKey(params) {
             if (!params || typeof params !== 'object') return '';
-            // 无论是来自 node 节点对象还是已存储的 favorite 项，统一由 Schema 提取并按顺序拼装
+
             const p = (params.id && params.createdAt) ? params : getNodeAIParamSnapshot(params);
             return AI_PARAM_SCHEMA
                 .filter(def => def.inKey)
@@ -1291,62 +1306,58 @@ function renderInlineMarkdown(text = '') {
             let params = getNormalizedFavoriteAIParams();
             const exists = params.some(item => getAIParamFavoriteKey(item) === key);
             if (exists) {
-                params = params.filter(item => getAIParamFavoriteKey(item) !== key);
-                showToast('已取消收藏参数');
+                params.splice(params.findIndex(item => getAIParamFavoriteKey(item) === key), 1);
             } else {
                 params.unshift({ ...snapshot, id: `params_${Date.now().toString(36)}`, createdAt: Date.now() });
-                showToast('已收藏参数');
             }
-            saveNormalizedFavoriteAIParams(params);
-            forcePersistConfig();
-            if (typeof window.refreshAllAINodesParamFavorites === 'function') {
-                window.refreshAllAINodesParamFavorites();
-            }
+            if (!saveNormalizedFavoriteAIParams(params)) return false;
+            showToast(exists ? '已取消收藏参数' : '已收藏参数');
             return true;
         }
 
-        function updateFavoriteAIParam(favoriteId, newAttrs) {
+        function matchesFavoriteEdit(target, expected) {
+            if (target && (!expected || JSON.stringify({ ...target, createdAt: 0 }) === JSON.stringify({ ...expected, createdAt: 0 }))) return true;
+            showToast('收藏已在其他窗口变更，请重新打开编辑');
+            return false;
+        }
+
+        function updateFavoriteAIParam(favoriteId, newAttrs, expected) {
             if (!favoriteId || !newAttrs || typeof newAttrs !== 'object') return false;
             let params = getNormalizedFavoriteAIParams();
             const target = params.find(item => item.id === favoriteId);
-            if (!target) return false;
+            if (!matchesFavoriteEdit(target, expected)) return false;
 
             const merged = { ...target, ...newAttrs };
             const normalized = normalizeAIParamFavoriteItem(merged);
             if (!normalized) return false;
-            // 保持原有的 id 与 createdAt
+
             normalized.id = target.id;
             normalized.createdAt = target.createdAt;
             if (newAttrs.name !== undefined) {
                 normalized.name = typeof newAttrs.name === 'string' ? newAttrs.name.trim() : '';
             }
 
+            const key = getAIParamFavoriteKey(normalized);
+            if (params.some(item => item.id !== favoriteId && getAIParamFavoriteKey(item) === key)) {
+                showToast('已有相同的收藏参数，原记录已保留');
+                return false;
+            }
             const targetIdx = params.findIndex(item => item.id === favoriteId);
             if (targetIdx !== -1) {
                 params[targetIdx] = normalized;
             }
 
-            saveNormalizedFavoriteAIParams(params);
-            forcePersistConfig();
-            if (typeof window.refreshAllAINodesParamFavorites === 'function') {
-                window.refreshAllAINodesParamFavorites();
-            }
-            return true;
+            return saveNormalizedFavoriteAIParams(params);
         }
 
-        function renameFavoriteAIParam(favoriteId, newName) {
+        function renameFavoriteAIParam(favoriteId, newName, expected) {
             if (!favoriteId) return false;
             let params = getNormalizedFavoriteAIParams();
             const target = params.find(item => item.id === favoriteId);
-            if (!target) return false;
+            if (!matchesFavoriteEdit(target, expected)) return false;
             const cleanedName = typeof newName === 'string' ? newName.trim() : '';
             target.name = cleanedName;
-            saveNormalizedFavoriteAIParams(params);
-            forcePersistConfig();
-            if (typeof window.refreshAllAINodesParamFavorites === 'function') {
-                window.refreshAllAINodesParamFavorites();
-            }
-            return true;
+            return saveNormalizedFavoriteAIParams(params);
         }
 
         function reorderFavoriteAIParams(fromIndex, toIndex) {
@@ -1356,12 +1367,7 @@ function renderInlineMarkdown(text = '') {
             }
             const [moved] = params.splice(fromIndex, 1);
             params.splice(toIndex, 0, moved);
-            saveNormalizedFavoriteAIParams(params);
-            forcePersistConfig();
-            if (typeof window.refreshAllAINodesParamFavorites === 'function') {
-                window.refreshAllAINodesParamFavorites();
-            }
-            return true;
+            return saveNormalizedFavoriteAIParams(params);
         }
 
         function moveFavoriteAIParam(favoriteId, direction) {
@@ -1384,23 +1390,18 @@ function renderInlineMarkdown(text = '') {
 
         function deleteFavoriteAIParam(favoriteId) {
             if (!favoriteId) return false;
-            let params = getNormalizedFavoriteAIParams();
-            const prevLen = params.length;
-            params = params.filter(item => item.id !== favoriteId);
-            if (params.length === prevLen) return false;
-            saveNormalizedFavoriteAIParams(params);
-            forcePersistConfig();
-            if (typeof window.refreshAllAINodesParamFavorites === 'function') {
-                window.refreshAllAINodesParamFavorites();
-            }
-            return true;
+            const params = getNormalizedFavoriteAIParams();
+            const index = params.findIndex(item => item.id === favoriteId);
+            if (index < 0) return false;
+            params.splice(index, 1);
+            return saveNormalizedFavoriteAIParams(params);
         }
 
         function applyAIParamFavoriteToNode(node, favoriteId) {
             if (!node || !favoriteId) return false;
             const favorite = getNormalizedFavoriteAIParams().find(item => item.id === favoriteId);
             if (!favorite) return false;
-            // 1. 由 Schema 遍历套用所有注册字段
+
             AI_PARAM_SCHEMA.forEach(def => {
                 if (favorite[def.key] !== undefined) {
                     if (def.apply) {
@@ -1410,7 +1411,7 @@ function renderInlineMarkdown(text = '') {
                     }
                 }
             });
-            // 2. 动态套用未在 Schema 中显式定义的业务扩展属性
+
             Object.keys(favorite).forEach(k => {
                 if (!['id', 'name', 'createdAt'].includes(k) && !AI_PARAM_SCHEMA.some(d => d.key === k)) {
                     node[k] = favorite[k];
@@ -1422,6 +1423,7 @@ function renderInlineMarkdown(text = '') {
         }
 
         function getShortModelName(modelId) {
+            if (localAgent.isLocal(modelId)) return localAgent.name(modelId);
             if (!modelId) return '';
             const model = typeof getAllModels === 'function' ? getAllModels().find(m => m.id === modelId) : null;
             const name = model && typeof getModelDisplayName === 'function' ? getModelDisplayName(model) : (model?.name || modelId);
@@ -1485,6 +1487,7 @@ window.savePromptSelection = savePromptSelection;
 window.placeEditorCaretAtEnd = placeEditorCaretAtEnd;
 window.getRichRefEditor = getRichRefEditor;
 window.setRichEditorContent = setRichEditorContent;
+window.captureChatDraft = captureChatDraft;
 window.setChatDraft = setChatDraft;
 window.insertTextAtCursor = insertTextAtCursor;
 window.insertPlainTextIntoRichEditor = insertPlainTextIntoRichEditor;

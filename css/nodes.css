@@ -96,7 +96,7 @@
         .node-title.node-title-text { justify-content: space-between; gap: 8px; }
         .node-title .title-text { font-size: 14px; font-weight: 650; color: var(--text); display: flex; align-items: center; gap: 6px; }
 
-        /* Resize 外圈 */
+
         .node-resize-handle {
             position: absolute;
             z-index: 30;
@@ -109,7 +109,7 @@
         .resize-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
         .resize-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
 
-        /* 文本节点专属约束与内容自适应区域 */
+
         .node-type-text {
             min-width: 220px;
             min-height: 140px;
@@ -130,7 +130,7 @@
         .text-node-action .svg-icon { width: 13px; height: 13px; }
         .debug-node-content { margin-top: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; background: rgba(248,250,252,0.72); border: 1px solid rgba(226,232,240,0.92); }
 
-        /* 文本模块 placeholder 提示 */
+
         .node-content-text[data-placeholder]:empty::before {
             content: attr(data-placeholder);
             color: var(--text-muted);
@@ -138,7 +138,7 @@
             font-style: italic;
         }
         
-        /* 端口样式 — 默认淡化，鼠标靠近节点后显现并放大 */
+
         .port { position: absolute; width: 12px; height: 12px; background: var(--text-muted); border-radius: 50%; top: 50%; transform: translateY(-50%); cursor: crosshair; border: 2px solid white; z-index: 40; box-shadow: none; opacity: 0.45; transition: none; }
         .port:hover { background: var(--text-muted); transform: translateY(-50%) !important; opacity: 0.45; }
         .node .port.input { left: -7px; }
@@ -156,7 +156,7 @@
         .node.shift-edge-cursor .sketch-node-body,
         .node.shift-edge-cursor .sketch-thumb-image { cursor: crosshair; }
 
-        /* Shift 批量连线及悬停时的节点扩张高亮动画 */
+
         .shift-key-pressed .node.selected::after,
         .node.shift-edge-cursor::after {
             content: '';
@@ -166,7 +166,7 @@
             background: radial-gradient(circle at 100% 50%, color-mix(in srgb, var(--edge-temp, #3b82f6) 20%, transparent) 0%, color-mix(in srgb, var(--edge-temp, #3b82f6) 5%, transparent) 100%);
             box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--edge-temp, #3b82f6) 35%, transparent);
             pointer-events: none;
-            z-index: 5; /* 确保盖在图片等所有普通子元素上方 */
+            z-index: 5;
             animation: shift-node-expand 0.35s cubic-bezier(0.25, 1, 0.5, 1) forwards;
         }
 
@@ -181,7 +181,7 @@
             }
         }
 
-        /* 响应 Reduced Motion 的无障碍适配 */
+
         @media (prefers-reduced-motion: reduce) {
             .shift-key-pressed .node.selected::after,
             .node.shift-edge-cursor::after {
@@ -191,7 +191,7 @@
             }
         }
 
-        /* ================== AI 专属样式 ================== */
+
         .node-type-ai {
             min-width: 400px;
             min-height: 540px;
@@ -1018,7 +1018,7 @@
             color: var(--text-soft);
         }
 
-        /* 收藏参数编辑弹窗表单样式 */
+
         .ai-param-edit-form {
             display: flex;
             flex-direction: column;
@@ -1266,6 +1266,14 @@
             flex: 1;
             min-width: 0;
         }
+        .ai-model-selector .ms-trigger[aria-busy="true"] > :not(.ms-loading) { display: none; }
+        .ai-model-selector .ms-loading {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-weight: 400;
+        }
         .ai-model-selector .ms-trigger:hover { border-color: rgba(37,99,235,0.46); box-shadow: var(--shadow-focus); }
         .ai-model-selector .ms-trigger::after {
             position: absolute;
@@ -1302,9 +1310,36 @@
         }
         .ms-search { padding: 9px 12px; border: none; border-bottom: 1px solid var(--line); font-size: 12px; outline: none; background: var(--surface-soft); color: var(--text); }
         .ms-search:focus { background: var(--surface-strong); }
+        #canvas-viewport .node .ms-dropdown .ms-search:focus-visible {
+            outline: none;
+            border-bottom-color: var(--accent) !important;
+        }
         .ms-list { flex: 1; overflow-y: auto; padding: 4px 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+        .ms-list .ms-lovart, .ms-lovart-bar button {
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+            justify-content: space-between;
+        }
+        .ms-list .ms-lovart {
+            text-align: left;
+            padding-inline-start: 32px;
+            flex-shrink: 0;
+        }
+        .ms-lovart .ms-name { font-weight: 400; }
+        .ms-lovart .svg-icon { width: 18px; height: 18px; flex: none; }
+        .ms-list [data-model-id="local-agent:codex"] + .ms-lovart { padding-inline-start: 48px; }
+        .ms-list [data-model-id="local-agent:codex"] + .ms-lovart .ms-lovart-source { display: none; }
+        .ms-lovart-bar button { padding: 4px 6px; color: var(--accent); }
+        .ms-lovart-bar button:hover { text-decoration: underline; }
+        .ms-lovart-status:not(:empty) { padding: 8px 10px; color: var(--text-soft); font-size: 12px; }
+        .ms-list[data-page="lovart"] .ms-group:not(.ms-lovart-bar) { position: static; }
+        .ms-list[data-page="lovart"] > * { flex-shrink: 0; }
+        .ms-list[data-page="lovart"] .ms-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
         
-        /* 分类分组标题：显著分割与吸顶质感 */
+
         .ms-group {
             font-size: 11px;
             font-weight: 700;
@@ -1371,7 +1406,7 @@
             line-height: 1.2;
         }
 
-        /* 模型列表项 */
+
         .ms-item {
             display: flex;
             align-items: center;
@@ -1622,7 +1657,7 @@
             text-align: center;
         }
 
-        /* ================== 文件夹节点 ================== */
+
         .node-type-folder {
             min-width: 340px;
             min-height: 200px;
@@ -1773,7 +1808,7 @@
         }
 
 
-        /* ================== 图片/预览节点统一顶部栏与自适应样式 ================== */
+
         .preview-empty { position: relative; color: var(--text-muted); font-size: 12px; text-align: center; border: 1px dashed var(--line-strong); border-radius: inherit; background: var(--surface-soft); flex: 1; min-width: 0; min-height: 0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:10px; gap:5px; box-sizing: border-box;}
         .preview-empty ul { margin:0; padding-left:16px; text-align:left; color:var(--danger); font-size:11px; word-break: break-all;}
         .preview-pending-thumb { width: 100%; height: 100%; min-height: 0; border: 1px dashed var(--line-strong); border-radius: inherit; background: var(--surface-soft); color: var(--text-muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; font-size: 12px; font-weight: 650; contain: layout paint style; }
@@ -1787,7 +1822,7 @@
         .preview-regenerating-pill .svg-icon { width: 14px; height: 14px; color: var(--accent); }
         .preview-regenerating-time { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--accent); font-size: 12px; contain: layout style; }
 
-        /* ================== 预览节点4阶动态加载与过渡动画体系 (Emil Kowalski / Apple Design 准则) ================== */
+
         .kaguya-preview-loader {
             position: relative;
             width: 100%;
@@ -1812,8 +1847,8 @@
                 transform 240ms var(--ease-out);
         }
 
-        /* 阶段间排他性挂载 (Emil Kowalski / Apple Design 纯净 GPU 准则)：未激活 stage 严格 display: none，彻底将子动画移出渲染树，杜绝滤镜与图层常驻消耗
-           当前等待/上传/提交/生成态统一复用苹果连续曲率方圆流光加载环，状态切换全程不断轨不重置；方块翻转阶段暂挂保留以便后续按需恢复 */
+
+
         .kaguya-preview-loader[data-phase="waiting"] .stage-waiting-submitting,
         .kaguya-preview-loader[data-phase="submitting"] .stage-waiting-submitting,
         .kaguya-preview-loader[data-phase="uploading"] .stage-waiting-submitting,
@@ -1832,7 +1867,7 @@
             pointer-events: auto;
         }
 
-        /* 画布交互节流保护 (Figma/Miro 顶级交互规范)：精准定位实际执行 @keyframes 的叶子元素，避免 * 通配符触发全树样式重算 */
+
         #canvas-viewport.is-panning .kaguya-loader-circle-sweep,
         #canvas-viewport.is-panning .kaguya-loader-blocks::before,
         #canvas-viewport.is-panning .kaguya-loader-blocks::after,
@@ -1876,7 +1911,7 @@
             animation-play-state: paused !important;
         }
 
-        /* 动画1：等待和提交中 (纯 GPU 合成层方圆遮罩 + conic-gradient 旋转流光盘，零 Paint / 零重光栅化) */
+
         .kaguya-loader-circle {
             position: relative;
             width: var(--k-loader-circle-size, 18px);
@@ -1922,7 +1957,7 @@
             to { transform: rotate(360deg) translateZ(0); }
         }
 
-        /* 动画2：生成中 (双块几何折叠交替穿梭方块 - 100% 原版实心高级质感，零遮罩，零裁切) */
+
         .kaguya-loader-blocks-wrapper {
             width: 16px;
             height: 22px;
@@ -1959,7 +1994,7 @@
             100% {transform: scale(var(--s, 1)) translate(3px, -3px) rotate(-90deg)}
         }
 
-        /* 动画3：下载进度条-加载中 (胶囊往返穿梭条 - 100% GPU Compositor 变换，零 Layout / Repaint) */
+
         .kaguya-loader-bar-indeterminate {
             width: 60px;
             max-width: 68%;
@@ -1996,7 +2031,7 @@
             }
         }
 
-        /* 动画4：下载进度条-有进度 (胶囊平滑百分比填充条) */
+
         .kaguya-loader-bar-progress {
             width: 60px;
             max-width: 68%;
@@ -2023,7 +2058,7 @@
             will-change: right;
         }
 
-        /* 微型加载器变体 (单图再次生成悬停胶囊/按钮) */
+
         .kaguya-preview-loader-mini {
             width: 14px;
             height: 14px;
@@ -2053,7 +2088,7 @@
             --k-bar-thumb-width: 10px;
         }
 
-        /* 减弱动效回退保障 */
+
         @media (prefers-reduced-motion: reduce) {
             .kaguya-loader-stage,
             .stage-waiting-submitting,
@@ -2079,7 +2114,48 @@
         .preview-error-thumb strong { font-size: 13px; line-height: 1.2; }
         .preview-error-thumb > span { max-width: 100%; color: var(--danger); font-size: 11px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
         .preview-error-reason { max-width: 90%; color: var(--text-soft); font-size: 11px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
-        .preview-error-main-btn, .preview-reconnect-task-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; margin-top: 6px; padding: 5px 12px; font-size: 11px; font-weight: 500; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); border-radius: var(--radius-sm); cursor: pointer; user-select: none; z-index: 10; }
+
+        .preview-recovery-actions {
+            position: absolute;
+            left: 8px;
+            right: 8px;
+            bottom: 8px;
+            z-index: 18;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            gap: 4px;
+            pointer-events: none;
+            container-type: inline-size;
+        }
+        .preview-recovery-actions .preview-recovery {
+            box-sizing: border-box;
+            max-width: 100%;
+            margin-top: 0;
+            padding: 4px 8px;
+            border-radius: var(--radius-sm);
+            color: var(--text);
+            background: var(--surface);
+            font-size: 12px;
+            pointer-events: auto;
+        }
+        .preview-recovery-actions .preview-regenerate-float-btn {
+            position: static;
+            margin-left: auto;
+        }
+        @container (max-width: 85px) {
+            .preview-recovery-actions .preview-recovery,
+            .preview-recovery-actions .preview-regenerate-float-btn {
+                height: 22px;
+                padding: 0 1px;
+                font-size: 11px;
+                line-height: 20px;
+                white-space: nowrap;
+            }
+            .preview-recovery-actions .preview-regenerate-float-btn .svg-icon,
+            .preview-recovery-actions .preview-recovery-detail { display: none; }
+        }
+.preview-error-main-btn, .preview-reconnect-task-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; margin-top: 6px; padding: 5px 12px; font-size: 11px; font-weight: 500; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); border-radius: var(--radius-sm); cursor: pointer; user-select: none; z-index: 10; }
         .preview-error-main-btn:hover, .preview-reconnect-task-btn:hover { background: var(--accent); color: #ffffff; }
         .preview-action-toolbar {
             position: absolute;
@@ -2107,14 +2183,14 @@
             height: 10px;
             background: transparent;
         }
-        /* 鼠标悬停模式 (未限制快捷键时)：鼠标悬停在预览节点上或操作栏上即平滑浮现 */
+
         html:not(.preview-regenerate-hotkey-mode) .node.node-type-preview:hover .preview-action-toolbar,
         html:not(.preview-regenerate-hotkey-mode) .preview-action-toolbar:hover,
         html:not(.preview-regenerate-hotkey-mode) .preview-action-toolbar:focus-within {
             opacity: 1;
             pointer-events: auto;
         }
-        /* 快捷键模式 (开启限制快捷键)：未按下快捷键时强制隐藏并禁止交互 */
+
         html.preview-regenerate-hotkey-mode:not(.preview-regenerate-hotkey-active) .preview-action-toolbar,
         html.preview-regenerate-hotkey-mode:not(.preview-regenerate-hotkey-active) .node.node-type-preview:hover .preview-action-toolbar,
         html.preview-regenerate-hotkey-mode:not(.preview-regenerate-hotkey-active) .preview-action-toolbar:hover,
@@ -2178,7 +2254,7 @@
             opacity: 0;
             pointer-events: none;
         }
-        /* 当快捷键激活时，直接展示全部预览节点功能按钮 */
+
         html.preview-regenerate-hotkey-active .preview-action-toolbar {
             opacity: 1 !important;
             pointer-events: auto !important;
@@ -2248,7 +2324,7 @@
         .preview-grid .preview-img-container:nth-child(1):nth-last-child(1) .preview-img { object-fit: cover; }
         .node-content-image { background: transparent; }
 
-        /* 全区域图片模块重写 */
+
         .node-type-img, .node-type-image { padding: 0 !important; border: 1px solid var(--line-strong) !important; background: var(--surface-muted) !important; overflow: visible; }
         .node-type-img .port, .node-type-image .port { z-index: 45; }
         .full-img-area { width: 100%; height: 100%; position: relative; overflow: visible; border-radius: inherit; cursor: move; }
@@ -2678,14 +2754,14 @@
         .node-type-compare { padding: 0 !important; border: 1px solid var(--line-strong) !important; background: #0f172a !important; overflow: visible; }
         .node-type-compare .port { z-index: 45; }
 
-        /* 渲染容错异常隔离节点卡片 */
+
         .node.node-render-error {
             border: 1px solid var(--danger, #ef4444) !important;
             background: var(--surface) !important;
             box-shadow: 0 4px 12px rgba(239, 68, 68, 0.12);
         }
 
-        /* ================== 图片处理 / 图片压缩节点样式 (Quicker高保真复刻版) ================== */
+
         .node-type-imageProcessor { min-width: 560px; min-height: 380px; }
         .image-processor-card.image-compressor-card {
             display: flex;
@@ -2699,7 +2775,7 @@
             overflow: hidden;
         }
 
-        /* 顶部标题栏 */
+
         .processor-top-bar {
             display: flex;
             align-items: center;
@@ -2783,7 +2859,7 @@
             to { transform: rotate(360deg); }
         }
 
-        /* 顶部微光流体进度条 */
+
         .processor-progress-track {
             width: 100%;
             height: 0;
@@ -2809,7 +2885,7 @@
             box-shadow: 0 0 8px var(--accent, rgba(59, 130, 246, 0.4));
         }
 
-        /* 正在处理中的表格行与动效 */
+
         .processor-table-row.is-processing {
             background: var(--accent-soft, rgba(59, 130, 246, 0.08)) !important;
             outline: 1px solid var(--accent, rgba(59, 130, 246, 0.35));
@@ -2848,7 +2924,7 @@
             vertical-align: middle;
         }
 
-        /* 左右主分栏 */
+
         .processor-main-split {
             display: flex;
             gap: 12px;
@@ -2858,7 +2934,7 @@
             align-items: stretch;
         }
 
-        /* 左侧文件表格区域 (约 68%) */
+
         .processor-left-col {
             flex: 68 1 0%;
             min-width: 0;
@@ -2879,7 +2955,7 @@
             overflow: hidden;
         }
 
-        /* 表头与列宽 */
+
         .processor-table-head {
             display: flex;
             align-items: center;
@@ -2934,7 +3010,7 @@
             user-select: none;
         }
 
-        /* 表格内容行 */
+
         .processor-table-body {
             flex: 1 1 auto;
             overflow-y: auto;
@@ -2996,7 +3072,7 @@
             user-select: none;
         }
 
-        /* 左侧底部栏 */
+
         .processor-bottom-bar {
             display: flex;
             align-items: center;
@@ -3066,7 +3142,7 @@
             cursor: not-allowed;
         }
 
-        /* 右侧设置控制面板 (约 32%) */
+
         .processor-right-col {
             flex: 32 1 0%;
             min-width: 220px;
@@ -3087,7 +3163,7 @@
             gap: 12px;
         }
 
-        /* 设置分组 */
+
         .processor-setting-group {
             display: flex;
             flex-direction: column;
@@ -3115,7 +3191,7 @@
             user-select: none;
         }
 
-        /* 单选框列表 */
+
         .processor-radios {
             display: flex;
             flex-direction: column;
@@ -3162,7 +3238,7 @@
             line-height: 1.2;
         }
 
-        /* 目标体积数值与单位输入 */
+
         .processor-target-row {
             display: flex;
             align-items: flex-end;
@@ -3209,7 +3285,7 @@
             border-color: var(--accent);
         }
 
-        /* 分辨率控制 */
+
         .processor-dim-row {
             display: flex;
             align-items: center;
@@ -3254,7 +3330,7 @@
             margin: 0;
         }
 
-        /* 格式转换 Segmented Control */
+
         .processor-format-grid {
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3305,7 +3381,7 @@
             box-shadow: 0 1px 3px rgba(37, 99, 235, 0.28) !important;
         }
 
-        /* 输出到子文件夹 */
+
         .processor-folder-input {
             width: 100%;
             height: 26px;
@@ -3322,11 +3398,11 @@
             border-color: #2563eb;
         }
 
-        /* ================== AI 智能对话节点样式 (精简系统化版) ================== */
+
         .node-type-chat { min-width: 520px; min-height: 380px; }
         .chat-container { display: flex; flex: 1 1 auto; height: 100%; min-height: 0; flex-direction: column; gap: 8px; padding: 0; box-sizing: border-box; min-width: 0; overflow: hidden; background: transparent; }
         
-        /* 顶部配置栏 (面板级圆角规范 var(--node-panel-radius)) */
+
         .chat-config-bar {
             position: relative;
             z-index: 5;
@@ -3350,7 +3426,7 @@
         .chat-bar-left { flex: 1 1 auto; }
         .chat-bar-right { flex: 0 0 auto; }
         
-        /* 模型下拉选择器 (继承系统 ai-model-selector 统一规范) */
+
         .chat-model-selector {
             position: relative;
             flex: 1 1 auto;
@@ -3358,7 +3434,7 @@
             max-width: 240px;
         }
 
-        /* 上下文轮数调节胶囊 (控件级圆角规范 var(--node-control-radius)) */
+
         .chat-history-pill {
             display: inline-flex;
             align-items: center;
@@ -3394,7 +3470,7 @@
             margin: 0;
         }
 
-        /* 清空历史按钮 (控件级圆角规范 var(--node-control-radius)) */
+
         .chat-clear-btn {
             width: 24px;
             height: 24px;
@@ -3422,7 +3498,7 @@
             height: 13px;
         }
 
-        /* 消息列表区域 (高度 100% 响应式随节点缩放全联动撑满，彻底移除死 max-height) */
+
         .chat-list {
             flex: 1 1 0px;
             height: 100%;
@@ -3451,7 +3527,7 @@
             background: var(--text-muted);
         }
 
-        /* 空态引导 */
+
         .chat-empty-placeholder {
             margin: auto;
             display: flex;
@@ -3465,7 +3541,7 @@
             user-select: none;
         }
 
-        /* 消息行与头像 */
+
         .chat-msg {
             display: flex;
             gap: 8px;
@@ -3525,7 +3601,7 @@
             opacity: 0.8;
         }
 
-        /* 气泡与交互操作 */
+
         .chat-bubble-wrap {
             position: relative;
             max-width: 100%;
@@ -3587,7 +3663,7 @@
             height: 12px;
         }
 
-        /* 气泡本体视觉 */
+
         .chat-bubble {
             padding: 8px 12px;
             border-radius: 14px;
@@ -3621,7 +3697,7 @@
             margin: 0 auto;
         }
 
-        /* AI 思考中流体动画气泡 */
+
         .chat-thinking-bubble {
             display: inline-flex;
             align-items: center;
@@ -3657,7 +3733,7 @@
             font-weight: 500;
         }
 
-        /* Markdown 内容渲染 */
+
         .chat-bubble-text { white-space: pre-wrap; }
         .chat-bubble-md { white-space: normal; }
         .chat-bubble-md p,
@@ -3702,7 +3778,7 @@
         .chat-bubble-media { margin-top: 6px; }
         .chat-bubble-image { display: block; width: min(100%, 200px); max-height: 200px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,0.08); cursor: pointer; }
 
-        /* 底部一体化输入舱：绝对同心圆角与无套娃打字区 */
+
         .chat-composer {
             display: flex;
             align-items: stretch;
@@ -3720,7 +3796,7 @@
             border-color: var(--accent);
             box-shadow: var(--shadow-focus);
         }
-        /* 左侧打字区：100% 消除内层嵌套胶囊框 */
+
         .chat-composer .chat-rich-input {
             flex: 1 1 auto;
             margin: 0 !important;
@@ -3736,7 +3812,7 @@
             line-height: 1.5;
             color: var(--text);
         }
-        /* 右侧发送按钮：齐平由外框黑色分界线裁切出 100% 几何绝对同心弧 */
+
         .chat-send-btn {
             flex: 0 0 42px;
             width: 42px;
@@ -3779,7 +3855,7 @@
             100% { transform: rotate(360deg); }
         }
 
-        /* 图片对比模块 */
+
         .compare-wrapper { position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; border-radius: inherit; background: var(--text); cursor: move; }
         .compare-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
         .compare-wrapper img { width: auto; height: auto; max-width: none; max-height: none; object-fit: contain; pointer-events: none; user-select: none; }
@@ -3808,7 +3884,7 @@
         .hist-btn:hover { background: #f1f5f9; color: #0f172a; }
         .hist-btn.delete:hover { background: #fef2f2; color: #ef4444; }
 
-        /* 节点内交互控件轻量反馈：只改颜色与描边，不引入重效果 */
+
         #canvas-viewport .node button,
         #canvas-viewport .node select,
         #canvas-viewport .node input[type="button"],
@@ -3922,7 +3998,7 @@
             outline-offset: 2px;
         }
 
-        /* V1.80 performance floor: mouse hover must not re-rasterize scaled image nodes. */
+
         #canvas-viewport .node,
         #canvas-viewport .node * {
             backdrop-filter: none !important;
@@ -3946,7 +4022,7 @@
             will-change: auto !important;
         }
 
-        /* === Group Node & New Resize Handles === */
+
         #canvas-viewport .node.node-type-group {
             background: color-mix(in srgb, var(--accent-soft) 40%, transparent) !important;
             border: 2.5px dashed var(--accent) !important;
@@ -4025,7 +4101,7 @@
             cursor: ew-resize;
         }
 
-        /* === 机位与视角控制器节点 (Camera Angle Node) === */
+
         .node-type-camera {
             min-width: 360px;
             min-height: 730px;
@@ -4042,7 +4118,7 @@
             user-select: none;
         }
 
-        /* 3D 空间视口卡片 */
+
         .camera-viewport-card {
             position: relative;
             width: 100%;
@@ -4069,7 +4145,7 @@
             cursor: grabbing;
         }
 
-        /* 3D 舞台与立方体 */
+
         .camera-viewport-3d {
             width: 100%;
             height: 100%;
@@ -4141,7 +4217,7 @@
             border-radius: 2px;
         }
 
-        /* 视口浮层：角度读数与重置 */
+
         .camera-viewport-overlay {
             position: absolute;
             top: 8px;
@@ -4198,7 +4274,7 @@
             transform: scale(var(--press-scale, 0.97));
         }
 
-        /* 预设与控制段 */
+
         .camera-section {
             display: flex;
             flex-direction: column;
@@ -4241,7 +4317,7 @@
             font-weight: 700;
         }
 
-        /* 胶囊分段器 */
+
         .camera-segmented-group {
             display: flex;
             background: var(--surface-soft);
@@ -4276,7 +4352,7 @@
             box-shadow: var(--shadow-sm);
         }
 
-        /* 题材模式芯片 */
+
         .camera-mode-chips {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
@@ -4324,7 +4400,7 @@
             cursor: pointer;
         }
 
-        /* 提示词输出卡片 */
+
         .camera-prompt-card {
             display: flex;
             flex-direction: column;
@@ -4384,9 +4460,9 @@
             border-bottom-right-radius: var(--node-panel-radius, 18px);
         }
 
-        /* ==========================================================================
-           PS 同款经典透明背景棋盘网格 (Photoshop Checkerboard Pattern & Micro Flow)
-           ========================================================================== */
+
+
+
         :root {
             --kaguya-cb-light: #ffffff;
             --kaguya-cb-dark: #e8e8e8;
@@ -4402,7 +4478,7 @@
             --kaguya-cb-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Crect width='14' height='14' fill='%231c1c1f'/%3E%3Crect x='14' width='14' height='14' fill='%2328282c'/%3E%3Crect y='14' width='14' height='14' fill='%2328282c'/%3E%3Crect x='14' y='14' width='14' height='14' fill='%231c1c1f'/%3E%3C/svg%3E");
         }
 
-        /* 棋盘格基础纹理：使用 28x28 纯静态矢量贴图，GPU 显存直接硬件采样，0 CPU 渐变计算 */
+
         .kaguya-checkerboard,
         .kaguya-has-transparency,
         .full-img-area.kaguya-has-transparency,
@@ -4415,7 +4491,7 @@
             contain: paint;
         }
 
-        /* 容器内图片自身必须透明以露出棋盘格底层 */
+
         .full-img-area.kaguya-has-transparency > img,
         .preview-img-frame.kaguya-has-transparency > img,
         .preview-img-container.kaguya-has-transparency img,
@@ -4424,7 +4500,7 @@
             background: transparent !important;
         }
 
-        /* 微流动动效：纯水平单向平移（锁定 Y 轴为 0），杜绝任何斜角错觉与形变，永远保持横平竖直 */
+
         @keyframes kaguya-checker-flow {
             0% {
                 background-position: 0 0;
@@ -4434,7 +4510,7 @@
             }
         }
 
-        /* 性能铁律：默认静止 0 额外开销；仅在 悬浮 (hover) / 节点选中 (selected) 时启动微流动（灯箱大图使用纯静态高质感纹理，0 循环重绘） */
+
         .kaguya-has-transparency:hover,
         .full-img-area.kaguya-has-transparency:hover,
         .preview-img-container.kaguya-has-transparency:hover,
@@ -4466,7 +4542,7 @@
             }
         }
 
-        /* 视口缩放、画布平移与后台静置保护：强制冻结一切棋盘动画，保证120fps满血响应与0%后台GPU占用 */
+
         html.is-canvas-background .kaguya-has-transparency,
         html.is-canvas-background .kaguya-checkerboard,
         #canvas-viewport.is-zooming .kaguya-has-transparency,

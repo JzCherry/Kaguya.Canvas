@@ -1,4 +1,4 @@
-// === 辉夜姬.Canvas - 增强版调试与性能监控器 (Debug & Performance Monitor) ===
+
 (function initDebugMonitor() {
     const SAMPLE_INTERVAL = 1000;
     const MAX_LOGS = 1200;
@@ -25,8 +25,8 @@
     const stateRef = {
         enabled: false,
         minimized: false,
-        currentTab: 'overview', // 'overview' | 'tasks' | 'logs' | 'assets' | 'animtest'
-        logFilter: 'all',       // 'all' | 'longtask' | 'perf' | 'error' | 'native'
+        currentTab: 'overview',
+        logFilter: 'all',
         panel: null,
         head: null,
         body: null,
@@ -44,19 +44,11 @@
         lastWatchdogTs: performance.now(),
         nativeStats: null,
         logs: [],
+        droppedLogs: 0,
         activeTasks: new Map(),
         recentTasks: [],
         taskCounter: 0,
-        metrics: {
-            renderNodes: createCostBucket(),
-            renderEdges: createCostBucket(),
-            updateNavigator: createCostBucket(),
-            recordHistory: createCostBucket(),
-            nativeBridge: createCostBucket(),
-            fetchAIResult: createCostBucket(),
-            saveWorkspace: createCostBucket(),
-            imageDecode: createCostBucket()
-        },
+        metrics: Object.create(null),
         counters: {
             longTasks: 0,
             errors: 0,
@@ -69,7 +61,7 @@
         longTaskObserver: null
     };
 
-    // === 160Hz 流畅度与输入采样自测探针 (零侵入环形缓冲) ===
+
     const HZ_DT_RING_LEN = 120;
     const hzProbe = {
         listenersInstalled: false,
@@ -418,17 +410,24 @@
         }
     }
 
+
+    function brief(value, limit = 200) {
+        const text = compactImageDebugText(value);
+        return text.length > limit ? text.slice(0, limit) + '…' : text;
+    }
+
     function summarizeArg(arg) {
         if (arg == null) return arg;
-        if (typeof arg === 'string') return arg.length > 200 ? arg.slice(0, 200) + '...' : arg;
+        if (typeof arg === 'string') return brief(arg);
         if (typeof arg === 'number' || typeof arg === 'boolean') return arg;
-        if (arg instanceof Error) return { message: arg.message, stack: String(arg.stack || '').slice(0, 500) };
+        if (arg instanceof Error) return { message: brief(arg.message), stack: brief(arg.stack, 500) };
         if (Array.isArray(arg)) return { type: 'array', length: arg.length };
         if (typeof arg === 'object') {
             const out = {};
             Object.keys(arg).slice(0, 15).forEach(key => {
                 const value = arg[key];
-                if (typeof value === 'string') out[key] = value.length > 160 ? value.slice(0, 160) + '...' : value;
+                if (/authorization|key|password|token|secret|cookie|prompt|提示词|密钥/i.test(key)) return;
+                if (typeof value === 'string') out[key] = brief(value, 160);
                 else if (typeof value === 'number' || typeof value === 'boolean' || value == null) out[key] = value;
                 else if (Array.isArray(value)) out[key] = `[array:${value.length}]`;
                 else out[key] = `[${typeof value}]`;
@@ -438,7 +437,7 @@
         return String(arg);
     }
 
-    // === 活动与任务追踪系统 (Task & Breadcrumb Tracker) ===
+
     function startTask(name, meta = {}, category = '通用') {
         const taskId = ++stateRef.taskCounter;
         const task = {
@@ -446,7 +445,7 @@
             name,
             category,
             startTime: performance.now(),
-            meta: meta || {},
+            meta: summarizeArg(meta) || {},
             updatedAt: performance.now(),
             isAsyncPending: false
         };
@@ -461,7 +460,7 @@
                 updateBanner();
             },
             update: (extraMeta) => {
-                Object.assign(task.meta, extraMeta || {});
+                Object.assign(task.meta, summarizeArg(extraMeta) || {});
                 task.updatedAt = performance.now();
                 updateBanner();
             },
@@ -472,7 +471,7 @@
                     name: task.name,
                     category: task.category,
                     duration,
-                    meta: Object.assign({}, task.meta, resultMeta || {}),
+                    meta: Object.assign({}, task.meta, summarizeArg(resultMeta) || {}),
                     endedAt: nowIso()
                 };
                 stateRef.recentTasks.push(finished);
@@ -498,19 +497,30 @@
         }).join(' ； ');
     }
 
+    let logPaintPending = false;
     function addLog(type, message, detail) {
+        if (type === 'image') window.operationLog?.image(message, detail);
         if (!stateRef.enabled && type !== 'debug') return;
         const item = {
             id: Date.now() + Math.random(),
             time: nowIso(),
             type,
-            message,
+            message: brief(message, 480),
             detail: detail === undefined ? null : summarizeArg(detail)
         };
         stateRef.logs.push(item);
-        if (stateRef.logs.length > MAX_LOGS) stateRef.logs.shift();
+        if (stateRef.logs.length > MAX_LOGS) {
+            stateRef.logs.shift();
+            stateRef.droppedLogs++;
+        }
         if (type === 'error') stateRef.counters.errors++;
-        renderLogList();
+        if (!logPaintPending) {
+            logPaintPending = true;
+            requestAnimationFrame(() => {
+                logPaintPending = false;
+                renderLogList();
+            });
+        }
     }
 
     function measure(name, fn, thisArg, args, category = '引擎', metaExtractor = null) {
@@ -521,7 +531,8 @@
             if (result && typeof result.then === 'function') {
                 taskToken.markAsyncPending();
                 return result.then(value => {
-                    const cost = taskToken.end({ status: 'ok' });
+                    const status = name === '保存工程到磁盘' && value === false ? 'incomplete' : 'ok';
+                    const cost = taskToken.end({ status });
                     recordCost(name, cost);
                     return value;
                 }).catch(error => {
@@ -560,30 +571,42 @@
                 return originalRequest(type, payload, options);
             }
             stateRef.counters.nativeRequests++;
+            const agent = type === 'localAgent';
             const byteHint = estimatePayloadBytes(payload);
             const taskToken = startTask(`Native:${type}`, { byteHint }, 'Native');
             taskToken.markAsyncPending();
             return originalRequest(type, payload, options).then(result => {
                 const cost = taskToken.end({ status: 'ok' });
-                recordCost('nativeBridge', cost);
-                addLog('native', `${type} 完成 ${formatMs(cost)}`, { type, byteHint, result: summarizeArg(result) });
+                recordCost('桌面接口', cost);
+                addLog('native', `${type} 完成 ${formatMs(cost)}`, agent ? { type, action: payload.action, byteHint } : { type, byteHint, result: summarizeArg(result) });
                 return result;
             }).catch(error => {
                 const cost = taskToken.end({ status: 'failed', error: error?.message });
                 stateRef.counters.nativeFailures++;
-                recordCost('nativeBridge', cost);
-                addLog('error', `${type} 失败 ${formatMs(cost)}`, error);
+                recordCost('桌面接口', cost);
+                addLog('error', `${type} 失败 ${formatMs(cost)}`, agent ? { type, action: payload.action } : error);
                 throw error;
             });
         };
     }
 
     function estimatePayloadBytes(value) {
-        try {
-            return new Blob([JSON.stringify(value || {})]).size;
-        } catch (e) {
-            return 0;
+
+        let budget = 96;
+        function estimate(data, depth) {
+            if (typeof data === 'string') return data.length;
+            if (!data || typeof data !== 'object') return 8;
+            if (data instanceof Blob) return data.size;
+            if (ArrayBuffer.isView(data) || data instanceof ArrayBuffer) return data.byteLength;
+            if (!depth) return 0;
+            let sum = 0;
+            for (const key in data) {
+                if (--budget < 0) break;
+                if (Object.hasOwn(data, key)) sum += key.length + estimate(data[key], depth - 1);
+            }
+            return sum;
         }
+        try { return estimate(value, 4); } catch { return 0; }
     }
 
     function estimateStringBytes(value) {
@@ -849,7 +872,7 @@
         };
     }
 
-    // === 拦截与监视包装器安装（中文全链路追踪） ===
+
     const WRAPPED_FUNCTION_CONFIGS = [
         { name: 'renderEdges', label: '计算与绘制连线', category: '连线渲染', meta: (args) => ({ 模式: args?.[0] ? '局部' : '全量', 连线数: (window.state?.edges || []).length }) },
         { name: 'renderNodes', label: '渲染节点 DOM', category: '节点渲染', meta: () => ({ 节点数: (window.state?.nodes || []).length }) },
@@ -956,7 +979,7 @@
                         : '';
                     const baseHint = syncDesc
                         ? `阻塞发生时正在执行: ${syncDesc}`
-                        : (evtHint ? `${evtHint} · 刚完成: [${lastTask ? lastTask.name : 'render'}]` : (lastTask ? `阻塞发生时刚完成: [${lastTask.name} ${formatMs(lastTask.duration)}]` : '主线程繁忙 (大量DOM重绘或复杂运算)'));
+                        : [evtHint, lastTask && '上次完成 ' + lastTask.name].filter(Boolean).join(' · ') || '暂无关联任务';
                     const contextHint = !syncDesc && asyncDesc
                         ? `${baseHint}（后台异步等待中: ${asyncDesc}）`
                         : baseHint;
@@ -1003,7 +1026,7 @@
         stateRef.watchdogTimer = null;
     }
 
-    // === 拖拽与窗口位置控制 (Draggable & Resizable Window) ===
+
     function restorePanelSize() {
         if (!stateRef.panel) return;
         try {
@@ -1173,7 +1196,7 @@
         });
     }
 
-    // === 面板 DOM 创建与管理 ===
+
     function ensurePanel() {
         if (stateRef.panel) return;
         const panel = document.createElement('div');
@@ -1188,9 +1211,7 @@
                 </div>
                 <div class="debug-monitor-actions">
                     <button type="button" class="debug-action-btn" data-debug-action="minimize" title="极简 HUD 模式切换">HUD</button>
-                    <button type="button" class="debug-action-btn" data-debug-action="diagnostic" title="导出完整诊断报告">诊断</button>
-                    <button type="button" class="debug-action-btn" data-debug-action="copy" title="复制当前诊断数据">复制</button>
-                    <button type="button" class="debug-action-btn" data-debug-action="clear" title="清空日志">清空</button>
+                    <button type="button" class="debug-action-btn" data-debug-action="clear" title="仅清空本窗口的调试面板记录">清空</button>
                     <button type="button" class="debug-action-btn btn-close" data-debug-action="close" title="退出调试模式">✕</button>
                 </div>
             </div>
@@ -1238,14 +1259,12 @@
         restorePanelSize();
         initPanelResizing(panel);
 
-        // 按钮交互
+
         panel.addEventListener('click', event => {
             const actionBtn = event.target.closest('[data-debug-action]');
             if (actionBtn) {
                 const action = actionBtn.dataset.debugAction;
                 if (action === 'clear') clearLogs();
-                if (action === 'copy') copyLogs();
-                if (action === 'diagnostic') exportDiagnosticReport();
                 if (action === 'minimize') toggleMinimize();
                 if (action === 'close') setEnabled(false);
                 return;
@@ -1313,7 +1332,7 @@
         const activeCount = activeTasks.length;
         if (bannerFps) bannerFps.textContent = `${stateRef.fps ? stateRef.fps.toFixed(0) : '--'} FPS`;
 
-        // 区分主线程同步任务与后台异步等待任务（如生图网络请求等待返回，不占用主线程）
+
         const syncTasks = activeTasks.filter(t => !t.isAsyncPending);
         let longestSyncTask = null;
         let maxSyncElapsed = 0;
@@ -1376,7 +1395,7 @@
         }
     }
 
-    // === 面板各标签页视图渲染 ===
+
     function renderOverviewTab() {
         const memory = readMemoryStats();
         const animStats = getDebugTestNodeStats();
@@ -1387,7 +1406,7 @@
         const mountedImages = getVisibleImageCount();
         const payloadBytes = estimateCanvasPayloadBytesCached();
 
-        // 智能诊断建议分析
+
         const advice = [];
         const heavyMetrics = Object.keys(stateRef.metrics)
             .filter(name => stateRef.metrics[name].max > 16)
@@ -1453,7 +1472,7 @@
                 </ul>
             </div>
 
-            <!-- 动效节点快捷调试栏 -->
+
             <div class="debug-overview-anim-quickbar">
                 <div class="debug-quickbar-title">
                     <span class="debug-quickbar-label">${SVG_ICONS.sparkles} 动效节点仿真测试:</span>
@@ -1590,7 +1609,7 @@
         `;
     }
 
-    // === 调试模式：动画节点生成与压力测试引擎 ===
+
     let animProgressSimTimer = null;
 
     function getDebugTestNodes() {
@@ -1617,7 +1636,7 @@
     function addDebugAnimationNode(mode = 'generating-quad', customPos = null) {
         if (!window.state || !Array.isArray(window.state.nodes)) return null;
 
-        // 计算当前视口中心世界坐标
+
         let worldPos = customPos ? { ...customPos } : null;
         if (!worldPos) {
             const cx = window.innerWidth / 2;
@@ -1625,7 +1644,7 @@
             worldPos = typeof window.screenToWorld === 'function'
                 ? window.screenToWorld(cx, cy)
                 : { x: (window.state.panX || 0) + 300, y: (window.state.panY || 0) + 200 };
-            // 轻微随机偏移，避免多个连续点击添加的节点完全重叠
+
             const jitterX = (Math.random() - 0.5) * 60;
             const jitterY = (Math.random() - 0.5) * 60;
             worldPos.x += jitterX;
@@ -1704,16 +1723,7 @@
             window.fitPreviewNodeToGrid(newNode);
         }
 
-        window.state.nodes.push(newNode);
-
-        if (window.state.selectedNodes) {
-            window.state.selectedNodes.clear();
-            window.state.selectedNodes.add(newId);
-        }
-
-        if (typeof window.markNodeDirty === 'function') {
-            window.markNodeDirty(newId);
-        }
+        insertCanvasGraph([newNode], [], { selection: [newId] });
         if (typeof window.renderNodes === 'function') {
             window.renderNodes();
         }
@@ -1771,14 +1781,7 @@
         }
 
         const testIds = new Set(testNodes.map(n => n.id));
-        window.state.nodes = window.state.nodes.filter(n => !n || !n.__isDebugTestNode);
-        if (Array.isArray(window.state.edges)) {
-            window.state.edges = window.state.edges.filter(e => !testIds.has(e.source) && !testIds.has(e.target));
-        }
-
-        if (window.state.selectedNodes) {
-            testIds.forEach(id => window.state.selectedNodes.delete(id));
-        }
+        removeCanvasGraphNodes(window.state, testIds);
 
         if (animProgressSimTimer) {
             clearInterval(animProgressSimTimer);
@@ -1951,7 +1954,7 @@
 
         return `
             <div class="debug-animtest-dashboard">
-                <!-- 实时指标横幅 -->
+
                 <div class="debug-anim-metrics-banner">
                     <div class="debug-anim-metric-item">
                         <span class="debug-anim-metric-num">${stats.nodeCount}</span>
@@ -1971,7 +1974,7 @@
                     </div>
                 </div>
 
-                <!-- 160Hz 抖动定位自测（滑块对比 + 鼠标采样率） -->
+
                 <div class="debug-anim-section debug-hz-probe-section">
                     <div class="debug-section-title">${SVG_ICONS.tasks}<span>160Hz 抖动定位自测（滑块对比 + 鼠标采样率${snap ? ` · ${escapeHtml(snap.scene)}` : ''}）</span></div>
                     <div class="debug-anim-ctrl-group">
@@ -2011,7 +2014,7 @@
                     <div class="debug-hz-verdict">${escapeHtml(getHzProbeVerdict(snap))}</div>
                 </div>
 
-                <!-- 预设动效节点快捷生成 -->
+
                 <div class="debug-anim-section">
                     <div class="debug-section-title">${SVG_ICONS.sparkles}<span>自由添加动效节点 (以当前视野居中生成)</span></div>
                     <div class="debug-anim-button-grid">
@@ -2053,7 +2056,7 @@
                     </div>
                 </div>
 
-                <!-- 高并发压力测试区 -->
+
                 <div class="debug-anim-section">
                     <div class="debug-section-title">${SVG_ICONS.tasks}<span>高压负载与多节点并发测试</span></div>
                     <div class="debug-anim-stress-bar">
@@ -2066,7 +2069,7 @@
                     </div>
                 </div>
 
-                <!-- 仿真动态驱动与阶段切换 -->
+
                 <div class="debug-anim-section">
                     <div class="debug-section-title">${SVG_ICONS.clock}<span>动态仿真与全节点阶段切换</span></div>
                     <div class="debug-anim-ctrl-group">
@@ -2079,7 +2082,7 @@
                     </div>
                 </div>
 
-                <!-- 清理与复位 -->
+
                 <div class="debug-anim-section debug-anim-clean-section">
                     <button type="button" class="debug-clean-btn" data-anim-action="clear-all" ${stats.nodeCount === 0 ? 'disabled' : ''}>
                         ${SVG_ICONS.trash}<span>清空当前全部测试节点 (${stats.nodeCount})</span>
@@ -2187,15 +2190,14 @@
             .catch(() => { stateRef.nativeStats = null; });
     }
 
-    function setEnabled(enabled) {
+    function setEnabled(enabled, { persist = true } = {}) {
         const next = !!enabled;
-        if (window.appSettings) window.appSettings.debugMode = next;
+        if (persist && !commitAppPreference('debugMode', next)) return false;
         if (typeof syncDebugModeClass === 'function') syncDebugModeClass();
-        localStorage.setItem('sys_debug_mode', String(next));
         const debugModeEl = document.getElementById('cfg-debug-mode');
         if (debugModeEl) debugModeEl.checked = next;
 
-        if (stateRef.enabled === next) return;
+        if (stateRef.enabled === next) return true;
         stateRef.enabled = next;
 
         if (next) {
@@ -2216,6 +2218,7 @@
             if (stateRef.panel) stateRef.panel.classList.remove('show');
             restoreWrappers();
         }
+        return true;
     }
 
     function toggle() {
@@ -2225,6 +2228,7 @@
 
     function clearLogs() {
         stateRef.logs = [];
+        stateRef.droppedLogs = 0;
         renderLogList();
         addLog('debug', '诊断日志已清空');
     }
@@ -2233,35 +2237,48 @@
         return JSON.stringify(buildDiagnosticSnapshot(), null, 2);
     }
 
-    function copyLogs() {
-        const text = getLogText();
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => {
-                if (typeof showToast === 'function') showToast('调试诊断数据已复制到剪贴板');
-            }).catch(() => fallbackDownloadLog(text));
-        } else {
-            fallbackDownloadLog(text);
+    function submitLogDownload(blob, name) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        try {
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+        } finally {
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
         }
     }
 
-    function fallbackDownloadLog(text) {
-        const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Kaguya_Debug_Diagnostic_${Date.now()}.json`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    async function exportLogPackage(button) {
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+            const labels = WRAPPED_FUNCTION_CONFIGS.map(config => config.label).concat('桌面接口');
+            const log = await window.operationLog.snapshot();
+            const images = summarizeImageInventory();
+            const packed = getWorkspaceImageResourceSummary();
+            const archive = await buildDebugLogPackage(stateRef, labels, log, {
+                imageCount: images.count, imageBytes: images.totalBytes, thumbOnly: images.thumbOnlyCount,
+                resourceCount: packed.count, resourceBytes: packed.totalBytes,
+                mountedNodes: getMountedNodeCount(), visibleImages: getVisibleImageCount(),
+                heapBytes: readMemoryStats()?.used, viewportWidth: innerWidth, viewportHeight: innerHeight
+            });
+            const suffix = crypto.getRandomValues(new Uint32Array(1))[0].toString(16);
+            submitLogDownload(archive, `Kaguya_Logs_${Date.now()}_${suffix}.zip`);
+            window.showToast?.(log.persistent ? '已发起日志包下载，请在下载目录查看' : '本机日志存储不可用，仅导出本窗口临时记录', log.persistent ? 'success' : 'warning');
+        } catch {
+            window.showToast?.('日志包导出失败，请重试', 'warning');
+        } finally {
+            button.disabled = false;
+        }
     }
 
-    function exportDiagnosticReport() {
-        fallbackDownloadLog(JSON.stringify(buildDiagnosticSnapshot(), null, 2));
-        if (typeof showToast === 'function') showToast('性能与诊断报告已导出为 JSON');
-    }
+    const exportButton = document.getElementById('export-operation-log');
+    exportButton?.addEventListener('click', () => exportLogPackage(exportButton));
 
-    // 全局导出与挂载
+
     window.debugMonitor = {
         enable: () => setEnabled(true),
         disable: () => setEnabled(false),
@@ -2270,14 +2287,12 @@
         startTask,
         addLog,
         getLogText,
-        exportDiagnosticReport,
         getDiagnosticSnapshot: buildDiagnosticSnapshot,
         getState: () => stateRef
     };
 
-    window.exportPerformanceDiagnostic = exportDiagnosticReport;
 
     window.addEventListener('DOMContentLoaded', () => {
-        if (window.appSettings && window.appSettings.debugMode) setEnabled(true);
+        if (window.appSettings && window.appSettings.debugMode) setEnabled(true, { persist: false });
     });
 })();

@@ -1,4 +1,4 @@
-// === 预览节点打散 ===
+
 (function() {
     function getSplitPreviewImageItems(node) {
         if (!node || !Array.isArray(node.results)) return [];
@@ -53,7 +53,7 @@
             const safeGeneratedThumb = getSafePreviewSplitThumb(cloned, generatedThumb);
             if (safeGeneratedThumb) {
                 cloned.thumb = safeGeneratedThumb;
-                cloned.canvasThumbMaxSize = Number(window.CANVAS_PREVIEW_IMAGE_SIZE) || 420;
+                cloned.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
             }
         } catch (e) {}
         return cloned;
@@ -69,7 +69,8 @@
     }
 
     async function splitPreviewNode(nodeId) {
-        const node = state.nodes.find(item => item.id === nodeId);
+        const owner = CanvasDocument.active;
+        const node = owner.nodes.find(item => item.id === nodeId);
         const imageItems = getSplitPreviewImageItems(node);
         if (!node || !canSplitPreviewNode(node)) {
             showToast('当前预览节点没有可打散的成功图片结果');
@@ -86,16 +87,20 @@
         const totalH = rows * itemH + (rows - 1) * gap;
         const startX = (Number(node.x) || 0) + sourceW + 72;
         const startY = (Number(node.y) || 0) + (sourceH - totalH) / 2;
-        const newNodeIds = [];
+        const sourceKeys = imageItems.map(({ res }) => [res.imageRef, res.originalUrl, res.fullImage, res.url]);
         const preparedItems = await Promise.all(imageItems.map(async item => ({
             ...item,
             res: await preparePreviewResultForSplit(item.res)
         })));
 
-        preparedItems.forEach((item, idx) => {
+
+        if (!canvasTabs.isOpen(owner) || !owner.owns(node) ||
+            imageItems.some(({ index, res }, i) => node.results?.[index] !== res ||
+                [res.imageRef, res.originalUrl, res.fullImage, res.url].some((value, j) => value !== sourceKeys[i][j]))) return [];
+        const nodes = preparedItems.map((item, idx) => {
             const col = idx % cols;
             const row = Math.floor(idx / cols);
-            const newNodeId = createNode({
+            return buildCanvasNode({
                 x: startX + col * (itemW + gap),
                 y: startY + row * (itemH + gap),
                 title: `${node.title || '预览'} ${item.index + 1}`,
@@ -108,17 +113,19 @@
                 fromAutoChain: true,
                 deferRender: true
             });
-            if (newNodeId) newNodeIds.push(newNodeId);
         });
+        const newNodeIds = nodes.map(item => item.id);
 
         if (newNodeIds.length > 0) {
+            insertCanvasGraph(nodes, [], { graph: owner });
+            canvasTabs.recordChange(owner, { changedNodeIds: newNodeIds, label: '打散预览' });
+            if (owner !== CanvasDocument.active) return newNodeIds;
             state.selectedNodes.clear();
             newNodeIds.forEach(id => state.selectedNodes.add(id));
             markNodesDirtyByIds(newNodeIds);
             renderNodes();
             renderEdges();
             updateAlignPanelVisibility();
-            recordHistory();
             showToast(`已打散为 ${newNodeIds.length} 个单图预览节点`);
         }
 

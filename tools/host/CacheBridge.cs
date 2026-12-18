@@ -1,0 +1,181 @@
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace KaguyaCanvasHost;
+
+internal static class ProgramCache
+{
+    private static readonly string Root = DesktopLaunch.Enabled ? DesktopLaunch.Root :
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            BuildConfig.AppDataSubdirectoryName, "versions", "Local-" + BuildConfig.Edition);
+    private static readonly ResourceCache Cache = new(new VersionStore(Root));
+    private static bool confirmed;
+    internal static void Release() => Cache.Release();
+
+    internal static string Extract(string path, string prefix, string version, Assembly assembly)
+    {
+        string[] resources = assembly.GetManifestResourceNames()
+            .Where(name => name.StartsWith("app/", StringComparison.OrdinalIgnoreCase)).ToArray();
+        return Cache.Extract(path, prefix, version, resources, name =>
+            assembly.GetManifestResourceStream(name) ?? throw new InvalidDataException());
+    }
+
+    internal static async Task ConfirmAsync(string temp)
+    {
+        try
+        {
+            await Task.Run(Cache.Confirm);
+            confirmed = true;
+            await Task.Run(() => Sweep(temp,true));
+        }
+        catch {   }
+    }
+
+    internal static ResourceCache.Result Sweep(string temp, bool apply)
+    {
+        var result = new ResourceCache.Result();
+        if (!confirmed) return result;
+        try
+        {
+            result = Cache.Sweep(Path.Combine(temp,"AppFiles"),apply);
+            new VersionStore(Root).InterruptedWrites(apply,result);
+            if (DesktopLaunch.Primary)
+            {
+                var store = new VersionStore(Root);
+                using (store.Lock("start",0))
+                {
+                    store.Read();
+                    if (store.Trial == "") store.Reclaim(apply,result);
+                }
+            }
+        }
+        catch { result.Held++; }
+        return result;
+    }
+}
+
+internal sealed partial class CanvasForm
+{
+    private bool programCleanup;
+    private bool factorySettingsRestored;
+
+
+
+    private async Task ClearPreviousDefaultProfileAsync()
+    {
+        string data = GetDefaultMainDataDirectory();
+        if (SameDirectory(mainDataDirectory, data) || !Directory.Exists(data)) return;
+        string profile = Path.Combine(data, "WebView2Data");
+        DirectoryTransfer.RejectLinks(profile);
+        if (Directory.Exists(profile))
+        {
+            using FileStream gate = new(Path.Combine(profile, ".kaguya_process_lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
+            using WebView2 previous = new();
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            await previous.EnsureCoreWebView2Async(environment);
+            await previous.CoreWebView2.Profile.ClearBrowsingDataAsync(
+                CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.DiskCache);
+        }
+        if (!ClearLocalGoogleFile(Path.Combine(data, BuildConfig.GoogleTokenFileName), null))
+            throw new IOException("无法确认默认目录的登录记录。");
+    }
+
+    private static bool SameDirectory(string path, string expected) => Path.IsPathFullyQualified(path) &&
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(expected)), StringComparison.OrdinalIgnoreCase);
+
+    private async Task ResetLocalDataAsync(string requestId, JsonElement root)
+    {
+        string temp = tempDirectory;
+        string data = mainDataDirectory;
+        if (!SameDirectory(ReadJsonString(root, "main"), data) ||
+            !root.TryGetProperty("protectPaths", out var paths) || paths.ValueKind != JsonValueKind.Array ||
+            !root.TryGetProperty("cleanImages", out var clean) || clean.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new IOException("请重新核对当前目录。");
+        if (programCleanup || _imageCleanupPending || googleDriveDisconnecting || googleOAuthInProgress ||
+            closeAttempt != "" || closeConfirmed) throw new IOException("操作尚未结束，请稍后重试。");
+        programCleanup = _imageCleanupPending = googleDriveDisconnecting = true;
+        try
+        {
+            bool googleCleared = false, settingsReset = false;
+            int failedCount = 0;
+            long freedBytes = 0;
+            try { googleCleared = ForgetLocalGoogleLogin(); }
+            catch {   }
+            bool current = SameDirectory(ReadJsonString(root, "path"), temp) && SameDirectory(GetConfiguredTempDirectory(), temp) &&
+                SameDirectory(GetConfiguredMainDataDirectory(), data);
+            if (clean.GetBoolean() && current && HasExclusiveProfile())
+            {
+                try
+                {
+                    HashSet<string> keep = new(StringComparer.OrdinalIgnoreCase);
+                    foreach (var item in paths.EnumerateArray())
+                    {
+                        string value = item.GetString() ?? "";
+                        if (value.Length > 0) keep.Add(Path.IsPathFullyQualified(value) ? Path.GetFullPath(value) : value);
+                    }
+                    foreach (string? file in System.Windows.Forms.Clipboard.GetFileDropList())
+                        if (!string.IsNullOrEmpty(file)) keep.Add(Path.GetFullPath(file));
+                    lock (photoshopImportLock)
+                        if (photoshopImports.Count > 0) keep.Add(Path.GetFullPath(Path.Combine(temp, "PhotoshopImport")));
+                    var cutoff = DateTime.UtcNow;
+                    if (ReadJsonBool(root, "busy", true)) cutoff = cutoff.AddMinutes(-1);
+                    var result = await Task.Run(() => ManagedImageCache.Clean(data, temp, "factory", cutoff, keep, HasExclusiveProfile));
+                    failedCount += result.Failed;
+                    freedBytes += result.Bytes;
+                }
+                catch { failedCount++; }
+            }
+            else failedCount++;
+            bool imageCleanupComplete = failedCount == 0;
+            try
+            {
+                var result = await Task.Run(() => ProgramCache.Sweep(temp, true));
+                freedBytes += result.Removed;
+                failedCount += result.Held;
+            }
+            catch { failedCount++; }
+            try { await webView.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
+            catch { failedCount++; }
+
+            bool updateReset = true;
+            try { desktopUpdates?.ResetPreferences(); }
+            catch { updateReset = false; }
+
+            bool defaultMain = SameDirectory(data, GetDefaultMainDataDirectory());
+            bool defaultTemp = SameDirectory(temp, GetDefaultTempDirectory());
+            if (current && HasExclusiveProfile() && (googleCleared || defaultMain) &&
+                (imageCleanupComplete || (defaultMain && defaultTemp)))
+            {
+                try
+                {
+                    await ClearPreviousDefaultProfileAsync();
+                    RestoreDefaultDirectories();
+                    tempDirectory = GetDefaultTempDirectory();
+                    settingsReset = factorySettingsRestored = true;
+                }
+                catch {   }
+            }
+            SendNativeSuccess(requestId, new { googleCleared, settingsReset, failedCount, freedBytes, tempDirectory,
+                updateReset, restartRequired = !defaultMain || !defaultTemp });
+        }
+        finally { programCleanup = _imageCleanupPending = googleDriveDisconnecting = false; }
+    }
+
+    private async Task CleanProgramCacheAsync(string requestId)
+    {
+        if (programCleanup || closeAttempt != "" || closeConfirmed)
+            throw new IOException("其他操作正在进行。");
+        programCleanup = true;
+        try
+        {
+            string temp = tempDirectory;
+            var result = await Task.Run(() => ProgramCache.Sweep(temp,true));
+            SendNativeSuccess(requestId,new { removed = result.Removed, held = result.Held + result.Protected });
+        }
+        finally { programCleanup = false; }
+    }
+}

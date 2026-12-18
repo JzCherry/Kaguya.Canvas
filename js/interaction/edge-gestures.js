@@ -5,7 +5,7 @@ let hoveredCanvasEdgeNodeIds = [];
 let shiftEdgeCursorNodeId = '';
 let canvasScissorSession = {
     active: false,
-    cutKeys: new Set(),
+    cutEdges: new Map(),
     cutCount: 0,
     dirty: false,
     lastPoint: null
@@ -92,7 +92,7 @@ function isCanvasScissorModifierActive() {
 function beginCanvasScissorSession(clientX, clientY) {
     if (canvasScissorSession.active) return;
     canvasScissorSession.active = true;
-    canvasScissorSession.cutKeys = new Set();
+    canvasScissorSession.cutEdges.clear();
     canvasScissorSession.cutCount = 0;
     canvasScissorSession.dirty = false;
     canvasScissorSession.lastPoint = {
@@ -109,16 +109,13 @@ function finishCanvasScissorSession(options = {}) {
     const cutCount = canvasScissorSession.cutCount;
 
     canvasScissorSession.active = false;
-    canvasScissorSession.cutKeys = new Set();
+    canvasScissorSession.cutEdges.clear();
     canvasScissorSession.cutCount = 0;
     canvasScissorSession.dirty = false;
     canvasScissorSession.lastPoint = null;
 
     if (didCutEdges) {
-        if (typeof renderNodes === 'function') renderNodes();
-        if (typeof renderEdges === 'function') renderEdges();
-        if (typeof updateAlignPanelVisibility === 'function') updateAlignPanelVisibility();
-        if (shouldRecordHistory && typeof recordHistory === 'function') recordHistory();
+        commitCanvasEdit({}, { edges: true, align: true, record: shouldRecordHistory });
         if (shouldNotify && typeof showToast === 'function') showToast(`已切断 ${cutCount} 条连线`);
     }
     return didCutEdges;
@@ -141,14 +138,14 @@ function cutCanvasEdgesAlongStroke(clientX, clientY) {
     let removedAnyEdge = false;
     hitEdges.forEach(edge => {
         const edgeKey = typeof getCanvasEdgeKey === 'function' ? getCanvasEdgeKey(edge) : `${edge.source || ''}::${edge.target || ''}`;
-        if (!edgeKey || canvasScissorSession.cutKeys.has(edgeKey)) return;
+        if (!edgeKey || canvasScissorSession.cutEdges.has(edgeKey)) return;
         if (typeof removeEdgeAndRecord !== 'function') return;
         const removed = removeEdgeAndRecord(edge, {
             skipRender: true,
             recordHistory: false
         });
         if (!removed) return;
-        canvasScissorSession.cutKeys.add(edgeKey);
+        canvasScissorSession.cutEdges.set(edgeKey, edge);
         canvasScissorSession.cutCount += 1;
         canvasScissorSession.dirty = true;
         removedAnyEdge = true;

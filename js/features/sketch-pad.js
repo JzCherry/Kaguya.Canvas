@@ -1,13 +1,13 @@
-// ==========================================================
-// 草图节点画板 (sketch-pad.js) — 2026 现代专业版
-// 左侧工具栏 + 右侧属性面板 + 颜色轮 + 笔刷光标环 + HUD
-// 数位板压感笔（Wacom / Huion / Surface Pen 等）
-// ==========================================================
+
+
+
+
+
 
 (function() {
     'use strict';
 
-    // ----- 工具数据 -----
+
     const TOOLS = ['brush', 'pencil', 'marker', 'eraser', 'crop', 'line', 'picker', 'rect', 'ellipse'];
     const COLOR_PALETTE = [
         '#1F2933', '#FFFFFF', '#CBD5E1', '#64748B',
@@ -18,7 +18,7 @@
 
     const STORAGE_KEY = 'sketch_pad_prefs_v2';
 
-    // ----- 状态 -----
+
     const padState = {
         nodeId: null,
         sourceMode: 'sketch-node',
@@ -45,7 +45,7 @@
         fillColor: '#3b82f6',
         strokeEnabled: true,
         fillEnabled: false,
-        activeColorTarget: 'stroke', // 'stroke' 或 'fill'
+        activeColorTarget: 'stroke',
         size: 8,
         opacity: 1,
         usePressure: true,
@@ -65,13 +65,13 @@
         suppressPan: false,
         spaceDown: false,
         shiftDown: false,
-        // HUD
+
         hudActive: false,
         hudType: null,
         hudStartValue: 0,
         hudStartX: 0,
         hudStartY: 0,
-        // 面板
+
     };
 
     let dom = null;
@@ -85,7 +85,7 @@
     const BRUSH_SIZE_SLIDER_MAX = 512;
     const BRUSH_CURSOR_DISPLAY_MAX = 960;
 
-    // ----- 工具函数 -----
+
     function loadPrefs() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
@@ -128,7 +128,7 @@
     }
     function isImageSketchMode() { return padState.sourceMode === 'image-annotation'; }
 
-    // HSL 转 HEX（用于颜色轮）
+
     function hslToHex(h, s, l) {
         h = ((h % 360) + 360) % 360;
         s = clamp(s, 0, 1);
@@ -162,15 +162,15 @@
         return { h: h * 360, s, l };
     }
 
-    // ----- DOM 构建 -----
+
     function buildDom() {
         if (dom) return dom;
         const overlay = document.createElement('div');
         overlay.id = 'sketch-pad-overlay';
 
-        // 浮动卡片窗口
+
         overlay.innerHTML = `<div class="sketch-window">
-            <!-- 顶部操作栏 -->
+
             <div class="sketch-topbar" data-role="topbar">
                 <div class="sketch-topbar-left">
                     <span class="sketch-topbar-name" data-role="name" title="点击修改名称">草图</span>
@@ -191,9 +191,9 @@
                 </div>
             </div>
 
-            <!-- 主体：左工具栏 + 画布 + 右面板 -->
+
             <div class="sketch-body">
-                <!-- 左侧工具栏 -->
+
                 <div class="sketch-toolbar" data-role="toolbar">
                     <button class="sketch-tool-btn" data-tool="brush" title="画笔 (B)">
                         <svg class="svg-icon sketch-tool-icon sketch-tool-icon-head" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/></svg>
@@ -234,7 +234,7 @@
                     </button>
                 </div>
 
-                <!-- 画布舞台 -->
+
                 <div class="sketch-pad-stage" data-role="stage">
                     <div class="sketch-canvas-host" data-role="canvas-host">
                         <canvas data-role="main"></canvas>
@@ -369,10 +369,10 @@
                     </div>
                 </div>
 
-                <!-- 右侧属性面板 -->
+
                 <div class="sketch-panel" data-role="panel">
                     <div class="sketch-panel-inner">
-                        <!-- 颜色轮 (Material: Hue bar + S/B field) -->
+
                         <div class="sketch-panel-section">
                             <div class="sketch-color-tabs">
                                 <button type="button" class="sketch-color-tab active" data-color-target="stroke" title="设定描边颜色">
@@ -399,13 +399,13 @@
                             </div>
                         </div>
 
-                        <!-- 快捷色板 -->
+
                         <div class="sketch-panel-section">
                             <div class="sketch-panel-label">色板</div>
                             <div class="sketch-quick-palette" data-role="quick-palette"></div>
                         </div>
 
-                        <!-- 笔刷设置 -->
+
                         <div class="sketch-panel-section">
                             <div class="sketch-panel-label">笔刷</div>
                             <div class="sketch-slider-group">
@@ -436,7 +436,7 @@
                             </div>
                         </div>
 
-                        <!-- 压感 -->
+
                         <div class="sketch-panel-section">
                             <div class="sketch-toggle-row" data-role="pressure-toggle">
                                 <div class="sketch-toggle-label">
@@ -447,7 +447,7 @@
                             </div>
                         </div>
 
-                        <!-- 画布设置 -->
+
                         <div class="sketch-panel-section">
                             <div class="sketch-panel-label">画布</div>
                             <div class="sketch-canvas-size-row">
@@ -484,7 +484,7 @@
 
             </div>
 
-            <!-- 笔刷光标环 & HUD（absolute-pos，放在 window 层级） -->
+
             <div class="sketch-brush-cursor" data-role="brush-cursor">
                 <canvas class="sketch-brush-hardness-preview" data-role="brush-hardness-preview"></canvas>
                 <div class="crosshair-h"></div>
@@ -498,7 +498,7 @@
                 <div class="sketch-hud-preview" data-role="hud-preview"></div>
             </div>
 
-            <!-- 底部状态栏 -->
+
             <div class="sketch-statusbar" data-role="statusbar">
                 <div class="sketch-statusbar-actions" data-role="statusbar-actions">
                     <button class="sketch-topbar-btn" data-action="undo" data-role="undo-btn" title="撤销 (Ctrl+Z)">
@@ -570,7 +570,7 @@
             liveCanvas: overlay.querySelector('canvas[data-role="live"]'),
             toolbar: overlay.querySelector('[data-role="toolbar"]'),
             panel: overlay.querySelector('[data-role="panel"]'),
-            // 颜色轮 (Material: Hue bar + S/B field)
+
             cwHueBar: overlay.querySelector('[data-role="cw-hue-bar"]'),
             cwHueThumb: overlay.querySelector('[data-role="cw-hue-thumb"]'),
             cwSBField: overlay.querySelector('[data-role="cw-sb-field"]'),
@@ -578,7 +578,7 @@
             currentColorDot: overlay.querySelector('[data-role="current-color-dot"]'),
             colorHex: overlay.querySelector('[data-role="color-hex"]'),
             quickPalette: overlay.querySelector('[data-role="quick-palette"]'),
-            // 滑块
+
             sizeSlider: overlay.querySelector('[data-role="size-slider"]'),
             sizeInput: overlay.querySelector('[data-role="size-input"]'),
             sizeValue: overlay.querySelector('[data-role="size-value"]'),
@@ -591,9 +591,9 @@
             hardnessSlider: overlay.querySelector('[data-role="hardness-slider"]'),
             hardnessInput: overlay.querySelector('[data-role="hardness-input"]'),
             hardnessValue: overlay.querySelector('[data-role="hardness-value"]'),
-            // 开关
+
             pressureToggle: overlay.querySelector('[data-role="pressure-toggle"]'),
-            // 画布设置
+
             bgPicker: overlay.querySelector('[data-role="bg-picker"]'),
             bgPreview: overlay.querySelector('[data-role="bg-color-preview"]'),
             bgHex: overlay.querySelector('[data-role="bg-hex"]'),
@@ -607,26 +607,26 @@
             canvasW: overlay.querySelector('[data-role="canvas-w"]'),
             canvasH: overlay.querySelector('[data-role="canvas-h"]'),
             canvasInfo: overlay.querySelector('[data-role="canvas-info"]'),
-            // 状态栏
+
             statusCursor: overlay.querySelector('[data-role="status-cursor"]'),
             statusPressure: overlay.querySelector('[data-role="status-pressure"]'),
             statusStrokes: overlay.querySelector('[data-role="status-strokes"]'),
             statusZoom: overlay.querySelector('[data-role="status-zoom"]'),
             pressureBarFill: overlay.querySelector('[data-role="pressure-bar-fill"]'),
-            // HUD / 光标
+
             brushCursor: overlay.querySelector('[data-role="brush-cursor"]'),
             brushHardnessPreview: overlay.querySelector('[data-role="brush-hardness-preview"]'),
             hud: overlay.querySelector('[data-role="hud"]'),
             hudValue: overlay.querySelector('[data-role="hud-value"]'),
             hudPreview: overlay.querySelector('[data-role="hud-preview"]'),
-            // 名称
+
             nameLabel: overlay.querySelector('[data-role="name"]'),
-            // 选项卡与无颜色按钮
+
             colorNoneBtn: overlay.querySelector('[data-role="color-none"]'),
             colorTabs: overlay.querySelector('.sketch-color-tabs'),
             tabStrokeDot: overlay.querySelector('[data-role="tab-stroke-dot"]'),
             tabFillDot: overlay.querySelector('[data-role="tab-fill-dot"]'),
-            // 裁剪系统
+
             cropOverlay: overlay.querySelector('[data-role="crop-overlay"]'),
             cropBox: overlay.querySelector('[data-role="crop-box"]'),
             maskTop: overlay.querySelector('.mask-top'),
@@ -646,7 +646,7 @@
             cropRotBadge: overlay.querySelector('[data-role="crop-rotate-badge"]')
         };
 
-        // 填充快捷色板
+
         COLOR_PALETTE.forEach(c => {
             const sw = document.createElement('div');
             sw.className = 'sketch-quick-swatch';
@@ -657,26 +657,26 @@
             dom.quickPalette.appendChild(sw);
         });
 
-        // 初始化颜色轮 UI
+
         updatePickerUI();
 
         bindEvents();
         return dom;
     }
 
-    // ================================================================
-    //  Material 色环 — Hue 滑条 + S/B 矩形 (纯 CSS 渐变，无 Canvas)
-    //  模型: HSB (Hue-Saturation-Brightness)
-    // ================================================================
 
-    // HSB 三通道缓存（交互期间保持自洽，外部 setColor 时从 hex 同步）
+
+
+
+
+
     let _hue = 0, _sat = 1, _bri = 0.5;
     let _bgHue = 0, _bgSat = 0, _bgBri = 1;
     let _pickerDragging = false;
     let _bgPickerDragging = false;
     let _bgPickerTarget = null;
 
-    // ---- HSV/HSB 颜色转换 ----
+
     function hsvToRgb(h, s, v) {
         h = ((h % 360) + 360) % 360;
         s = clamp(s, 0, 1); v = clamp(v, 0, 1);
@@ -721,7 +721,7 @@
         return rgbToHsv(r, g, b);
     }
 
-    // ---- 从当前 HSB 计算颜色并推送到 padState ----
+
     function pickerCommit() {
         const hex = hsvToHex(_hue, _sat, _bri);
         if (!isHex(hex)) return;
@@ -740,28 +740,28 @@
         updateBrushCursor();
     }
 
-    // ---- 更新 Hue 滑条 UI ----
+
     function updateHueUI() {
         const pct = (_hue / 360) * 100;
         dom.cwHueThumb.style.left = pct + '%';
-        // 同步 S/B 矩形底色渐变（白 → 当前色相纯色）
+
         const pure = hsvToHex(_hue, 1, 1);
         dom.cwSBField.style.background = 'linear-gradient(to right, #fff, ' + pure + ')';
     }
 
-    // ---- 更新 S/B 矩形 UI ----
+
     function updateSBUI() {
         dom.cwSBDot.style.left = (_sat * 100) + '%';
         dom.cwSBDot.style.top = ((1 - _bri) * 100) + '%';
     }
 
-    // ---- 统一更新 picker 全部 UI ----
+
     function updatePickerUI() {
         updateHueUI();
         updateSBUI();
     }
 
-    // ---- 从外部 hex 同步 HSB 三通道 ----
+
     function syncHsvFromColor() {
         const activeColor = padState.activeColorTarget === 'stroke' ? padState.strokeColor : padState.fillColor;
         const hsv = hexToHsv(activeColor || '#000000');
@@ -770,7 +770,7 @@
         _bri = hsv.v;
     }
 
-    // ---- Hue 滑条交互 ----
+
     function hueFromEvent(e) {
         const rect = dom.cwHueBar.getBoundingClientRect();
         return clamp((e.clientX - rect.left) / rect.width, 0, 1) * 360;
@@ -801,7 +801,7 @@
         savePrefs();
     }
 
-    // ---- S/B 矩形交互 ----
+
     function sbFromEvent(e) {
         const rect = dom.cwSBField.getBoundingClientRect();
         return {
@@ -964,9 +964,9 @@
         savePrefs();
     }
 
-    // ----- 事件绑定 -----
+
     function bindEvents() {
-        // 操作按钮；点击遮罩空白走关闭流程（有未保存修改时弹出自定义确认）
+
         dom.overlay.addEventListener('click', (e) => {
             if (e.target === dom.overlay) { requestClosePad(); return; }
             const btn = e.target.closest('[data-action]');
@@ -1014,7 +1014,7 @@
             requestClosePad();
         });
 
-        // 裁剪比例与裁剪交互
+
         dom.cropRatioSelect?.addEventListener('change', (e) => {
             setCropRatio(e.target.value);
         });
@@ -1025,7 +1025,7 @@
             applyCrop();
         });
 
-        // 自由旋转面板滑动条与步进
+
         if (dom.cropRotSlider) {
             dom.cropRotSlider.addEventListener('input', (e) => {
                 const val = parseFloat(e.target.value) || 0;
@@ -1088,7 +1088,7 @@
             if (padState.cropDragging) onCropPointerUp(e);
         }, true);
 
-        // 左侧工具栏
+
         dom.toolbar.querySelectorAll('.sketch-tool-btn').forEach(btn => {
             btn.tabIndex = -1;
             btn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1102,7 +1102,7 @@
         });
 
 
-        // 颜色轮 (Hue bar + S/B field)
+
         dom.cwHueBar.addEventListener('pointerdown', onHueBarDown);
         dom.cwHueBar.addEventListener('pointermove', onHueBarMove);
         dom.cwHueBar.addEventListener('pointerup', onHueBarUp);
@@ -1112,7 +1112,7 @@
         dom.cwSBField.addEventListener('pointerup', onSBFieldUp);
         dom.cwSBField.addEventListener('pointercancel', onSBFieldUp);
 
-        // 颜色 Hex 输入
+
         dom.colorHex.addEventListener('change', () => {
             const v = dom.colorHex.value.trim();
             if (isHex(v)) {
@@ -1125,7 +1125,7 @@
             }
         });
 
-        // 描边/填充选项卡切换
+
         dom.colorTabs.addEventListener('click', (e) => {
             const tab = e.target.closest('.sketch-color-tab');
             if (!tab) return;
@@ -1138,7 +1138,7 @@
             updateBrushCursor();
         });
 
-        // 无（透明）颜色按钮
+
         dom.colorNoneBtn.addEventListener('click', () => {
             const isStroke = padState.activeColorTarget === 'stroke';
             if (isStroke) {
@@ -1159,7 +1159,7 @@
             savePrefs();
         });
 
-        // 背景色：使用自定义 HSB 弹出拾色器，避免原生系统拾色器样式不统一
+
         dom.bgPicker.addEventListener('click', (e) => {
             e.preventDefault();
             toggleBgPicker(true);
@@ -1179,7 +1179,7 @@
             else dom.bgHex.value = padState.bgColor.toUpperCase();
         });
 
-        // 笔刷大小
+
         const onSize = (val) => {
             const v = normalizeBrushSize(val, padState.size || 8);
             padState.size = v;
@@ -1190,7 +1190,7 @@
         dom.sizeSlider.addEventListener('input', (e) => onSize(e.target.value));
         dom.sizeInput.addEventListener('change', (e) => onSize(e.target.value));
 
-        // 不透明度
+
         const onOpacity = (val) => {
             const v = clamp(parseInt(val, 10) || 5, 5, 100);
             padState.opacity = v / 100;
@@ -1203,7 +1203,7 @@
         dom.opacitySlider.addEventListener('input', (e) => onOpacity(e.target.value));
         dom.opacityInput.addEventListener('change', (e) => onOpacity(e.target.value));
 
-        // 平滑
+
         const onSmooth = (val) => {
             const v = clamp(parseInt(val, 10) || 0, 0, 100);
             padState.smoothing = v;
@@ -1216,7 +1216,7 @@
         dom.smoothSlider.addEventListener('input', (e) => onSmooth(e.target.value));
         dom.smoothInput.addEventListener('change', (e) => onSmooth(e.target.value));
 
-        // 画笔硬度（仅 brush 使用；pencil 固定硬边）
+
         const onHardness = (val) => {
             const v = clamp(parseInt(val, 10) || 0, 0, 100);
             padState.hardness = v / 100;
@@ -1230,18 +1230,18 @@
         dom.hardnessSlider.addEventListener('input', (e) => onHardness(e.target.value));
         dom.hardnessInput.addEventListener('change', (e) => onHardness(e.target.value));
 
-        // 压感开关
+
         dom.pressureToggle.addEventListener('click', () => {
             padState.usePressure = !padState.usePressure;
             dom.pressureToggle.classList.toggle('active', padState.usePressure);
             savePrefs();
         });
 
-        // 画布尺寸
+
         dom.canvasW.addEventListener('change', () => updateCanvasSize());
         dom.canvasH.addEventListener('change', () => updateCanvasSize());
 
-        // 名称编辑
+
         dom.nameLabel.addEventListener('click', () => {
             dom.nameLabel.contentEditable = 'true';
             dom.nameLabel.classList.add('editing');
@@ -1257,7 +1257,7 @@
             if (e.key === 'Escape') { e.preventDefault(); dom.nameLabel.textContent = padState.title || '草图'; dom.nameLabel.blur(); }
         });
 
-        // 画布输入：PointerEvents
+
         const live = dom.liveCanvas;
         live.addEventListener('pointerdown', onPointerDown);
         live.addEventListener('pointermove', onPointerMove);
@@ -1266,30 +1266,30 @@
         live.addEventListener('pointerleave', onPointerLeave);
         live.addEventListener('contextmenu', onSketchContextMenu);
         dom.overlay.addEventListener('contextmenu', onSketchContextMenu);
-        // capture 阶段只需在 window 上拦一道即可覆盖整棵文档树，
-        // 同时挂 window + document 会让同一次右键重复进入处理函数
+
+
         window.addEventListener('contextmenu', onSketchContextMenu, true);
         window.addEventListener('pointerdown', onSketchPointerFirewall, true);
         window.addEventListener('pointerup', onSketchPointerFirewall, true);
         window.addEventListener('mousedown', onSketchPointerFirewall, true);
         window.addEventListener('mouseup', onSketchPointerFirewall, true);
         window.addEventListener('auxclick', onSketchPointerFirewall, true);
-        // 光标跟踪
+
         live.addEventListener('pointermove', updateBrushCursorPos);
         live.addEventListener('pointerenter', () => updateBrushCursorVisibility(true));
         live.addEventListener('pointerleave', () => updateBrushCursorVisibility(false));
 
-        // 滚轮缩放：在 window capture 阶段全局精准调度画板与裁剪视图缩放，彻底杜绝穿透与子元素吞噬
+
         window.addEventListener('wheel', onSketchWheelFirewall, { capture: true, passive: false });
 
-        // 全局键盘：capture 阶段建立草图画板快捷键防火墙，避免主画布先消费 Ctrl+Z / Ctrl+Y 等快捷键
+
         window.addEventListener('keydown', onKeydown, true);
         window.addEventListener('keyup', onKeyup, true);
         document.addEventListener('keydown', onKeydown, true);
         document.addEventListener('keyup', onKeyup, true);
     }
 
-    // ----- 笔刷光标环 -----
+
     function getCanvasScale() {
         if (!dom || !dom.mainCanvas) return 1;
         return dom.mainCanvas.getBoundingClientRect().width / padState.canvasW;
@@ -1305,8 +1305,8 @@
         const q = clamp(radiusRatio, 0, 1);
         const hard = clamp(typeof hardness === 'number' ? hardness : 0.8, 0, 1);
         if (hard >= 0.995) return 1 - smoothstep(0.985, 1, q);
-        // 设计软件式画笔遮罩：hardness 是不透明核心半径的比例。
-        // 0%：中心仍为 100%，但更快衰减到柔边；100%：接近硬边，只保留极窄抗锯齿过渡。
+
+
         const t = clamp((q - hard) / Math.max(0.0001, 1 - hard), 0, 1);
         const featherT = Math.pow(t, 0.8);
         return 1 - smoothstep(0, 1, featherT);
@@ -1321,7 +1321,7 @@
         dom.brushCursor.style.width = pxSize + 'px';
         dom.brushCursor.style.height = pxSize + 'px';
 
-        // 颜色
+
         const isErase = padState.tool === 'eraser';
         const color = isErase ? '#ffffff' : padState.color;
         dom.brushCursor.style.setProperty('--cursor-color', color);
@@ -1335,12 +1335,12 @@
 
         const showAdjustGuide = padState.hudActive && padState.hudType === 'brushAdjust';
 
-        // 十字准星：普通绘画只在小笔刷显示；HUD 调参时强制显示，方便看中心点和半径。
+
         const crossOpacity = showAdjustGuide ? 0.92 : (pxSize < 40 ? 0.55 : 0);
         const crossEls = dom.brushCursor.querySelectorAll('.crosshair-h, .crosshair-v');
         crossEls.forEach(el => { el.style.opacity = crossOpacity; });
 
-        // 内部点：HUD 调参时也强制显示。
+
         const inner = dom.brushCursor.querySelector('.sketch-brush-cursor-inner');
         if (inner) inner.style.opacity = showAdjustGuide || pxSize < 20 ? '1' : '0';
     }
@@ -1368,7 +1368,7 @@
         const srcSize = tip.size * tip.dpr;
         const srcX = (colored.width - srcSize) / 2;
         const srcY = (colored.height - srcSize) / 2;
-        // tip mask 内部带 padding；预览时裁掉 padding，只把真实笔刷直径居中铺满圆圈。
+
         ctx.drawImage(colored, srcX, srcY, srcSize, srcSize, 0, 0, pixelSize, pixelSize);
         const cx = pixelSize / 2;
         const cy = pixelSize / 2;
@@ -1432,7 +1432,7 @@
             dom.brushCursor.classList.remove('visible');
             return;
         }
-        // 仅画笔类与形状类工具显示光标环
+
         if (['brush', 'pencil', 'marker', 'eraser', 'line', 'rect', 'ellipse'].includes(padState.tool)) {
             dom.brushCursor.classList.add('visible');
         } else {
@@ -1475,7 +1475,7 @@
         dom.hudPreview.style.background = `radial-gradient(circle, var(--sk-accent-dim) 0 ${inner}%, color-mix(in srgb, var(--sk-accent-dim) 30%, transparent) 88%, transparent 100%)`;
     }
 
-    // ----- HUD 交互（Alt + 拖拽）-----
+
     function startHud(e, type) {
         padState.hudActive = true;
         padState.hudType = type;
@@ -1572,7 +1572,7 @@
         if (dom.overlay) dom.overlay.classList.remove('sketch-show-system-cursor');
         updateBrushCursor();
         updateBrushCursorVisibility(true);
-        // 同步 UI
+
         syncSizeUI();
         const opPct = Math.round(padState.opacity * 100);
         dom.opacitySlider.value = opPct;
@@ -1587,7 +1587,7 @@
         savePrefs();
     }
 
-    // ----- 名称提交 -----
+
     function commitName() {
         dom.nameLabel.contentEditable = 'false';
         dom.nameLabel.classList.remove('editing');
@@ -1596,10 +1596,10 @@
         dom.nameLabel.textContent = next;
     }
 
-    // ----- 设置工具 -----
+
     function setTool(tool) {
         if (!TOOLS.includes(tool)) return;
-        // 切换到辅助工具前记住当前绘画工具
+
         if (tool === 'picker' || tool === 'crop') {
             if (padState.tool !== 'picker' && padState.tool !== 'crop') padState._prevTool = padState.tool;
         } else {
@@ -1630,12 +1630,12 @@
         const activeColor = isStroke ? padState.strokeColor : padState.fillColor;
         const activeEnabled = isStroke ? padState.strokeEnabled : padState.fillEnabled;
 
-        // 1. 更新选项卡的激活状态
+
         dom.colorTabs.querySelectorAll('.sketch-color-tab').forEach(tab => {
             tab.classList.toggle('active', tab.dataset.colorTarget === padState.activeColorTarget);
         });
 
-        // 2. 更新小色圈背景与禁用标识
+
         if (dom.tabStrokeDot) {
             dom.tabStrokeDot.style.background = padState.strokeColor;
             dom.tabStrokeDot.classList.toggle('disabled', !padState.strokeEnabled);
@@ -1645,7 +1645,7 @@
             dom.tabFillDot.classList.toggle('disabled', !padState.fillEnabled);
         }
 
-        // 3. 更新大色点和 Hex 输入框
+
         if (activeEnabled) {
             dom.currentColorDot.style.background = activeColor;
             dom.colorHex.value = activeColor.toUpperCase();
@@ -1654,12 +1654,12 @@
             dom.colorHex.value = '';
         }
 
-        // 4. 更新“无”按钮状态
+
         if (dom.colorNoneBtn) {
             dom.colorNoneBtn.classList.toggle('active', !activeEnabled);
         }
 
-        // 5. 置灰禁用色轮与色板
+
         const wheelWrap = dom.overlay.querySelector('.sketch-color-wheel-wrap');
         if (wheelWrap) {
             wheelWrap.classList.toggle('disabled', !activeEnabled);
@@ -1668,13 +1668,13 @@
             dom.quickPalette.classList.toggle('disabled', !activeEnabled);
         }
 
-        // 6. 色板 Swatch 的激活态同步
+
         dom.quickPalette.querySelectorAll('.sketch-quick-swatch').forEach(sw => {
             const isMatch = activeEnabled && (sw.dataset.color || '').toLowerCase() === activeColor;
             sw.classList.toggle('active', isMatch);
         });
 
-        // 同步 HSB，以便色轮能指到对的色值上（当有颜色且启用时）
+
         if (activeEnabled) {
             const hsv = hexToHsv(activeColor);
             _hue = hsv.h;
@@ -1709,7 +1709,7 @@
         renderAll();
     }
 
-    // ----- 画布尺寸 -----
+
     function updateCanvasSize(skipRender) {
         const w = clamp(parseInt(dom.canvasW.value, 10) || padState.canvasW, 64, 8192);
         const h = clamp(parseInt(dom.canvasH.value, 10) || padState.canvasH, 64, 8192);
@@ -1734,8 +1734,8 @@
         const availH = Math.max(64, stageH - margin * 2);
         const baseScale = Math.min(availW / padState.canvasW, availH / padState.canvasH);
         padState.baseScale = baseScale;
-        // host 的布局尺寸永远只表示“适配舞台”的基础尺寸；用户缩放只走 CSS 等比 scale，
-        // 避免反复改宽高参与 flex 布局导致画布比例看起来被拉伸/变形。
+
+
         dom.host.style.width = (padState.canvasW * baseScale) + 'px';
         dom.host.style.height = (padState.canvasH * baseScale) + 'px';
         constrainViewOffset();
@@ -1760,7 +1760,7 @@
         if (padState.tool === 'crop') updateCropUI();
     }
 
-    // ----- 渲染（核心绘制引擎，保持不变）-----
+
     function clearCanvasContext(ctx, w, h, fillColor) {
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1781,9 +1781,9 @@
         return paintLayerCanvas;
     }
 
-    // 半透明笔触需要先画进离屏层再整体合成，避免同一笔内部自相叠加加深。
-    // 该离屏层全局复用一张：此前每次 drawStroke 都新建全尺寸 canvas，
-    // renderAll 重绘 N 条半透明笔触就会瞬时产生 N 张等尺寸位图。
+
+
+
     function acquireStrokeBlendCanvas(width, height) {
         if (!strokeBlendCanvas) strokeBlendCanvas = document.createElement('canvas');
         if (strokeBlendCanvas.width !== width || strokeBlendCanvas.height !== height) {
@@ -1918,7 +1918,7 @@
                 const first = brushTipCache.keys().next().value;
                 const evicted = brushTipCache.get(first);
                 brushTipCache.delete(first);
-                // 淘汰笔尖时同时释放其着色副本，避免 80 项上限被隐性放大 17 倍
+
                 if (evicted && evicted.colorCache) evicted.colorCache.clear();
             }
         }
@@ -2053,9 +2053,9 @@
             ctx.restore();
             return;
         }
-        // 设计软件式硬度遮罩：目标 alpha 是中心 100%，边缘 0%，硬度只改变衰减曲线。
-        // Canvas source-over 不是线性相加，必须用合成公式反推每层 source alpha，
-        // 否则最低硬度会变成整体半透明、中心也叠不到 100%。
+
+
+
         let accumulatedAlpha = 0;
         for (let i = layers; i >= 1; i--) {
             const inner = (i - 1) / layers;
@@ -2092,7 +2092,7 @@
             const rA = radii[i - 1];
             const rB = radii[i];
             const dist = Math.hypot(b.x - a.x, b.y - a.y);
-            // 更密集采样，避免软笔刷表现成一个个盖章点。
+
             const step = Math.max(0.18, Math.min(rA, rB) * 0.18);
             const samples = Math.max(1, Math.ceil(dist / step));
             for (let s = 0; s <= samples; s++) {
@@ -2209,7 +2209,7 @@
             const b = pts[pts.length - 1];
             const cx = (a.x + b.x) / 2;
             const cy = (a.y + b.y) / 2;
-            // 单击不拖拽时 rx/ry 为 0，部分实现下 ellipse() 会抛异常，下限保底一个亚像素半径
+
             const rx = Math.max(0.01, Math.abs(b.x - a.x) / 2);
             const ry = Math.max(0.01, Math.abs(b.y - a.y) / 2);
             drawCtx.beginPath();
@@ -2390,7 +2390,7 @@
         repaintMainFromLayer();
     }
 
-    // ----- PointerEvents -----
+
     function eventToCanvasPoint(e, clampToCanvas = true) {
         if (!dom || !dom.host) return { x: 0, y: 0, rawX: 0, rawY: 0, p: 0.5, pointerType: e?.pointerType || 'mouse' };
         const rect = dom.host.getBoundingClientRect();
@@ -2409,7 +2409,7 @@
     function onPointerDown(e) {
         e.preventDefault();
 
-        // HUD 激活中，结束 HUD
+
         if (padState.hudActive) {
             endHud();
             return;
@@ -2420,13 +2420,13 @@
             return;
         }
 
-        // 裁剪工具拦截
+
         if (padState.tool === 'crop') {
             onCropPointerDown(e);
             return;
         }
 
-        // Alt 交互：左键单击临时取色；右键拖动 HUD 左右调大小、上下调硬度。
+
         const pt = eventToCanvasPoint(e);
         if (e.altKey && e.button === 2 && ['brush', 'pencil', 'marker', 'eraser'].includes(padState.tool)) {
             e.preventDefault();
@@ -2544,7 +2544,7 @@
         updateBrushCursorPos(e);
         if (!padState.hudActive && !padState.suppressPan) updateBrushCursorVisibility(true);
 
-        // HUD 更新
+
         if (padState.hudActive) {
             updateHud(e);
             return;
@@ -2555,7 +2555,7 @@
             return;
         }
 
-        // 裁剪拖拽更新
+
         if (padState.tool === 'crop' || padState.cropDragging) {
             onCropPointerMove(e);
             return;
@@ -2626,7 +2626,7 @@
 
     function onPointerLeave() {}
 
-    // ----- 平移 -----
+
     function startPan(e) {
         padState.suppressPan = true;
         padState.lastPanX = e.clientX;
@@ -2679,10 +2679,10 @@
         dom.host.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
     }
 
-    // ----- 滚轮缩放 -----
+
     function onSketchWheelFirewall(e) {
         if (!isPadOpen()) return;
-        // 如果在侧边面板内部滚动，允许其自身原生滚动
+
         if (e.target.closest && (
             e.target.closest('.sketch-panel') || 
             e.target.closest('.sketch-toolbar') || 
@@ -2694,7 +2694,7 @@
         }
         e.preventDefault();
         stopCanvasShortcut(e);
-        // 直接在 capture 阶段调度画板与裁剪全周期缩放，避免被任何子元素拦截吞噬
+
         onWheel(e);
     }
 
@@ -2733,7 +2733,7 @@
         }
     }
 
-    // ----- 取色 -----
+
     function pickColorAt(pt, temporary) {
         const main = dom.mainCanvas;
         const ctx = main.getContext('2d');
@@ -2752,7 +2752,7 @@
         } catch (_) {}
     }
 
-    // ----- 裁剪系统 (Photoshop 风格框选与空间变换) -----
+
     function getNumericRatio(ratioStr) {
         if (!ratioStr || ratioStr === 'free') return null;
         if (ratioStr === 'original') return padState.canvasW / padState.canvasH;
@@ -2800,7 +2800,7 @@
         updateCropUI();
     }
 
-    // 将当前裁剪旋转角度永久应用到整张图片本身 (自适应外接矩形扩充画布)
+
     function applyCropRotationToImage() {
         const deg = padState.crop ? (padState.crop.rotation || 0) : 0;
         if (Math.abs(deg) < 0.05) {
@@ -2813,7 +2813,7 @@
         updateCropUI();
     }
 
-    // 直接旋转图片本身 (支持任意角度并自动以 Bounding Box 扩充画布，完全无损)
+
     function rotateImageFree(degrees, recordHistory = true) {
         degrees = Number(degrees) || 0;
         if (Math.abs(degrees) < 0.001) return;
@@ -2823,14 +2823,14 @@
         const rad = Math.abs(degrees) * Math.PI / 180;
         const rotRad = degrees * Math.PI / 180;
 
-        // 计算新外接矩形尺寸 (Bounding Box)
+
         const newW = Math.max(16, Math.ceil(prevW * Math.cos(rad) + prevH * Math.sin(rad)));
         const newH = Math.max(16, Math.ceil(prevW * Math.sin(rad) + prevH * Math.cos(rad)));
 
         const prevBaseDataUrl = padState.baseImageDataUrl;
         let newBaseDataUrl = '';
 
-        // 1. 底图无损旋转并居中绘制于新外接画布
+
         if (isImageSketchMode() && padState.baseImageEl && padState.baseImageLoaded) {
             try {
                 const off = document.createElement('canvas');
@@ -2852,7 +2852,7 @@
             }
         }
 
-        // 2. 存量笔触绕旧画布中心旋转并平移至新画布中心
+
         const cxOld = prevW / 2;
         const cyOld = prevH / 2;
         const cxNew = newW / 2;
@@ -2871,7 +2871,7 @@
             }
         });
 
-        // 3. 裁剪选区变换
+
         if (padState.crop) {
             if (padState.crop.active) {
                 const cropCxOld = padState.crop.x + padState.crop.w / 2;
@@ -2886,14 +2886,14 @@
             padState.crop.rotation = 0;
         }
 
-        // 4. 更新画布尺寸与界面
+
         padState.canvasW = newW;
         padState.canvasH = newH;
         if (dom.canvasW) dom.canvasW.value = newW;
         if (dom.canvasH) dom.canvasH.value = newH;
         if (dom.canvasInfo) dom.canvasInfo.textContent = newW + ' × ' + newH;
 
-        // 5. 记录历史
+
         if (recordHistory) {
             if (!padState.undoStack) padState.undoStack = [];
             padState.undoStack.push({
@@ -2932,7 +2932,7 @@
         const hasRot = Math.abs(rot) > 0.05;
         const rotTarget = padState.cropRotateTarget || 'image';
 
-        // 更新 HUD 角度徽章与自由旋转面板
+
         const rotText = (rot === 0 ? '0.0°' : ((rot > 0 ? '+' : '') + rot.toFixed(1) + '°'));
         if (dom.cropHudAngleVal) dom.cropHudAngleVal.textContent = rotText;
         if (dom.cropHudAngle) dom.cropHudAngle.classList.toggle('active', hasRot);
@@ -2967,7 +2967,7 @@
             return;
         }
 
-        // 处于有效选区状态：选区旋转渲染
+
         dom.cropBox.style.display = 'block';
         resetCropPreviewTransform();
         dom.cropBox.style.transform = hasRot ? `rotate(${rot}deg)` : '';
@@ -2983,7 +2983,7 @@
         dom.cropBox.style.width = widthPct + '%';
         dom.cropBox.style.height = heightPct + '%';
 
-        // 遮罩渲染
+
         if (hasRot && dom.cropSvgMask && dom.cropSvgMaskPath) {
             if (dom.maskTop) dom.maskTop.style.display = 'none';
             if (dom.maskBottom) dom.maskBottom.style.display = 'none';
@@ -3106,14 +3106,14 @@
         updateCropUI();
     }
 
-    // 水平镜像翻转 (左右对称)
+
     function flipCanvasHorizontal(recordHistory = true) {
         const prevW = padState.canvasW;
         const prevH = padState.canvasH;
         const prevBaseDataUrl = padState.baseImageDataUrl;
         let newBaseDataUrl = '';
 
-        // 1. 翻转底图
+
         if (isImageSketchMode() && padState.baseImageEl && padState.baseImageLoaded) {
             try {
                 const off = document.createElement('canvas');
@@ -3131,7 +3131,7 @@
             }
         }
 
-        // 2. 翻转所有笔触坐标
+
         padState.strokes.forEach(stroke => {
             if (Array.isArray(stroke.points)) {
                 stroke.points.forEach(pt => {
@@ -3140,7 +3140,7 @@
             }
         });
 
-        // 3. 翻转裁剪框选区坐标
+
         if (padState.crop && padState.crop.active) {
             padState.crop.x = prevW - padState.crop.x - padState.crop.w;
             if (padState.crop.rotation) {
@@ -3148,7 +3148,7 @@
             }
         }
 
-        // 4. 记录历史记录
+
         if (recordHistory) {
             if (!padState.undoStack) padState.undoStack = [];
             padState.undoStack.push({
@@ -3166,14 +3166,14 @@
         if (typeof showToast === 'function') showToast('已水平镜像图片');
     }
 
-    // 垂直镜像翻转 (上下对称)
+
     function flipCanvasVertical(recordHistory = true) {
         const prevW = padState.canvasW;
         const prevH = padState.canvasH;
         const prevBaseDataUrl = padState.baseImageDataUrl;
         let newBaseDataUrl = '';
 
-        // 1. 翻转底图
+
         if (isImageSketchMode() && padState.baseImageEl && padState.baseImageLoaded) {
             try {
                 const off = document.createElement('canvas');
@@ -3191,7 +3191,7 @@
             }
         }
 
-        // 2. 翻转所有笔触坐标
+
         padState.strokes.forEach(stroke => {
             if (Array.isArray(stroke.points)) {
                 stroke.points.forEach(pt => {
@@ -3200,7 +3200,7 @@
             }
         });
 
-        // 3. 翻转裁剪框选区坐标
+
         if (padState.crop && padState.crop.active) {
             padState.crop.y = prevH - padState.crop.y - padState.crop.h;
             if (padState.crop.rotation) {
@@ -3208,7 +3208,7 @@
             }
         }
 
-        // 4. 记录历史记录
+
         if (recordHistory) {
             if (!padState.undoStack) padState.undoStack = [];
             padState.undoStack.push({
@@ -3226,7 +3226,7 @@
         if (typeof showToast === 'function') showToast('已垂直镜像图片');
     }
 
-    // 旋转 90 度 (cw: 顺时针, ccw: 逆时针)
+
     function rotateCanvas90(direction = 'cw', recordHistory = true) {
         const prevW = padState.canvasW;
         const prevH = padState.canvasH;
@@ -3235,7 +3235,7 @@
         const prevBaseDataUrl = padState.baseImageDataUrl;
         let newBaseDataUrl = '';
 
-        // 1. 底图旋转
+
         if (isImageSketchMode() && padState.baseImageEl && padState.baseImageLoaded) {
             try {
                 const off = document.createElement('canvas');
@@ -3258,7 +3258,7 @@
             }
         }
 
-        // 2. 笔触旋转
+
         padState.strokes.forEach(stroke => {
             if (Array.isArray(stroke.points)) {
                 stroke.points.forEach(pt => {
@@ -3275,7 +3275,7 @@
             }
         });
 
-        // 3. 选区旋转
+
         if (padState.crop && padState.crop.active) {
             const ox = padState.crop.x;
             const oy = padState.crop.y;
@@ -3292,14 +3292,14 @@
             padState.crop.h = ow;
         }
 
-        // 4. 更新画布尺寸
+
         padState.canvasW = newW;
         padState.canvasH = newH;
         if (dom.canvasW) dom.canvasW.value = newW;
         if (dom.canvasH) dom.canvasH.value = newH;
         if (dom.canvasInfo) dom.canvasInfo.textContent = newW + ' × ' + newH;
 
-        // 5. 历史记录
+
         if (recordHistory) {
             if (!padState.undoStack) padState.undoStack = [];
             padState.undoStack.push({
@@ -3325,7 +3325,7 @@
         }
     }
 
-    // Photoshop 风格裁剪右键菜单处理
+
     function onCropContextMenu(e) {
         if (!isPadOpen() || padState.tool !== 'crop' || !dom.cropMenu) return;
         e.preventDefault();
@@ -3408,7 +3408,7 @@
                 const scaleY = naturalH / prevH;
 
                 if (hasRotation) {
-                    // 带旋转角的高精度切片取样 (双模式：转图片顺转采样，转选框逆转回正)
+
                     octx.save();
                     octx.translate(cropW / 2, cropH / 2);
                     octx.rotate(effectiveRad);
@@ -3430,7 +3430,7 @@
             }
         }
 
-        // 平移或旋转映射已有笔触
+
         const cosTheta = Math.cos(effectiveRad);
         const sinTheta = Math.sin(effectiveRad);
         padState.strokes.forEach(stroke => {
@@ -3449,7 +3449,7 @@
             }
         });
 
-        // 裁剪历史入栈
+
         const historyAction = {
             type: 'crop',
             prevW,
@@ -3492,7 +3492,7 @@
 
     function onCropPointerDown(e) {
         if (e.__cropHandled) return;
-        // 如果点击发生在底部裁剪控制栏、旋转面板、裁剪右键菜单或侧边栏工具栏内部，允许其原生点击与交互，绝不拦截！
+
         if (e.target.closest && (
             e.target.closest('.sketch-crop-hud') ||
             e.target.closest('.sketch-crop-rotate-panel') ||
@@ -3505,9 +3505,9 @@
         }
 
         e.__cropHandled = true;
-        if (e.button === 2) return; // 右键由 contextmenu 处理
+        if (e.button === 2) return;
 
-        // 缩放/平移快捷手势支持：按住空格+左键，或者鼠标中键拖拽画布
+
         if (e.button === 1 || (padState.spaceDown && e.button === 0)) {
             startPan(e);
             return;
@@ -3520,9 +3520,9 @@
         const cw = padState.canvasW;
         const ch = padState.canvasH;
 
-        // 场景 1：有选区状态 (Has active crop selection)
+
         if (padState.crop && padState.crop.active && padState.crop.w > 0 && padState.crop.h > 0) {
-            // 1.1 选区四角外围手柄 -> 旋转选区！
+
             if (rotHandleEl && rotHandleEl.dataset.rotHandle) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -3541,7 +3541,7 @@
                 return;
             }
 
-            // 1.2 缩放选区手柄
+
             if (handleEl && handleEl.dataset.handle) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -3566,7 +3566,7 @@
                 return;
             }
 
-            // 1.3 选框内部 -> 平移选区位置
+
             if (boxEl) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -3586,7 +3586,7 @@
             }
         }
 
-        // 场景 2：无选区状态 (或者在有选区时点击了选框外部)
+
         const cornerMargin = 32;
         const isOutsideImage = pt.rawX < 0 || pt.rawX > cw || pt.rawY < 0 || pt.rawY > ch;
         const isNearImageCorner = (
@@ -3596,7 +3596,7 @@
 
         const hasActiveSelection = !!(padState.crop && padState.crop.active && padState.crop.w > 0 && padState.crop.h > 0);
 
-        // 如果【没有选区】且【鼠标在图片外部边缘】：直接旋转图片本身！
+
         if (!hasActiveSelection && (isOutsideImage || isNearImageCorner)) {
             e.preventDefault();
             const cx = cw / 2;
@@ -3619,7 +3619,7 @@
             return;
         }
 
-        // 否则（在图片内部点击）：开始拖拽创建新的裁剪选区
+
         e.preventDefault();
         padState.cropDragging = {
             mode: 'create',
@@ -3650,7 +3650,7 @@
 
     function onCropPointerMove(e) {
         if (!padState.cropDragging) {
-            // 如果鼠标移动在底部控制栏或弹窗面板上，恢复默认指针，不显示旋转光标
+
             if (e.target.closest && (
                 e.target.closest('.sketch-crop-hud') ||
                 e.target.closest('.sketch-crop-rotate-panel') ||
@@ -3664,7 +3664,7 @@
                 return;
             }
 
-            // 未拖拽时更新光标形态
+
             const hasSelection = !!(padState.crop && padState.crop.active && padState.crop.w > 0 && padState.crop.h > 0);
             if (!hasSelection) {
                 const pt = eventToCanvasPoint(e, false);
@@ -3693,7 +3693,7 @@
         const drag = padState.cropDragging;
         const pt = eventToCanvasPoint(e, false);
 
-        // 1. 无选区：直接旋转整张图片本身 (60fps GPU 预览)
+
         if (drag.mode === 'rotate_image_direct') {
             const currentAngleRad = Math.atan2(pt.rawY - drag.cy, pt.rawX - drag.cx);
             let diffDeg = (currentAngleRad - drag.initialAngleRad) * 180 / Math.PI;
@@ -3718,14 +3718,14 @@
             return;
         }
 
-        // 2. 有选区：旋转裁剪选区
+
         if (drag.mode === 'rotate') {
             const currentAngleRad = Math.atan2(pt.rawY - drag.cy, pt.rawX - drag.cx);
             let diffDeg = (currentAngleRad - drag.initialAngleRad) * 180 / Math.PI;
             let nextRotation = drag.origRotation + diffDeg;
             while (nextRotation > 180) nextRotation -= 360;
             while (nextRotation < -180) nextRotation += 360;
-            // 按住 Shift 锁定 15° 步进
+
             if (padState.shiftDown || e.shiftKey) {
                 nextRotation = Math.round(nextRotation / 15) * 15;
             }
@@ -3852,7 +3852,7 @@
                 else { y = orig.b - h; if (ratioVal) x = orig.cx - w / 2; }
             }
 
-            // 边界约束
+
             if (x < 0) { w += x; x = 0; }
             if (y < 0) { h += y; y = 0; }
             if (x + w > padState.canvasW) { w = padState.canvasW - x; }
@@ -3881,12 +3881,12 @@
         const mode = drag.mode;
         padState.cropDragging = null;
 
-        // 1. 无选区下的图片直接旋转提交
+
         if (mode === 'rotate_image_direct') {
             const deg = drag.currentDiffDeg || 0;
             resetCropPreviewTransform();
             if (Math.abs(deg) >= 0.1) {
-                // 自动以 Bounding Box 扩宽画布无损旋转整张图片本身
+
                 rotateImageFree(deg, true);
             } else {
                 updateCropUI();
@@ -3894,10 +3894,10 @@
             return;
         }
 
-        // 2. 选区操作
+
         if (mode === 'create') {
             if (padState.crop.w < 10 || padState.crop.h < 10) {
-                // 点击但未实质拖拽，重置为无选区状态
+
                 padState.crop.active = false;
                 padState.crop.w = 0;
                 padState.crop.h = 0;
@@ -3911,8 +3911,8 @@
         }
     }
 
-    // ----- 撤销 / 重做 / 清空 -----
-    // 裁剪历史只存 dataURL，撤销/重做时按需重建底图元素
+
+
     async function restoreCropBaseImage(dataUrl, fallbackUrl) {
         padState.baseImageDataUrl = dataUrl || '';
         padState.baseImageUrl = fallbackUrl != null ? fallbackUrl : padState.baseImageUrl;
@@ -4146,7 +4146,7 @@
         updateStatus();
     }
 
-    // ----- 状态栏 -----
+
     function updateStatus() {
         dom.statusStrokes.textContent = padState.strokes.length;
         if (dom.canvasInfo) dom.canvasInfo.textContent = padState.canvasW + ' × ' + padState.canvasH;
@@ -4155,8 +4155,8 @@
 
     function updateHistoryButtons() {
         if (!dom) return;
-        // 撤销能力只由 undoStack 决定：打开已保存草图时不再把既有笔触塞入撤销栈，
-        // 因此不能再用 strokes.length 兜底，否则按钮会在无可撤销动作时仍处于可点状态
+
+
         const canUndo = !!(padState.undoStack && padState.undoStack.length > 0);
         const canRedo = !!(padState.redoStack && padState.redoStack.length > 0);
         if (dom.undoBtn) dom.undoBtn.disabled = !canUndo;
@@ -4175,7 +4175,7 @@
         }
     }
 
-    // ----- 键盘 -----
+
     function isPadOpen() {
         return !!(dom && dom.overlay && dom.overlay.classList.contains('show'));
     }
@@ -4208,24 +4208,24 @@
         const isRightButton = e.button === 2;
         const isAuxOrContextButton = e.button === 1 || e.button === 2 || e.type === 'auxclick';
 
-        // 画板内部 Space + 左键必须继续交给 liveCanvas 的 pointerdown/pointermove，才能启动平移。
+
         if (insidePad && isLeftButton && (padState.spaceDown || padState.suppressPan)) {
             e.preventDefault();
             return;
         }
 
-        // 裁剪工具下，左键与中键全部允许正常流转，支持背景边缘旋转与中键画布平移
+
         if (insidePad && padState.tool === 'crop' && (isLeftButton || e.button === 1)) {
             return;
         }
 
-        // 画板内部 Alt + 右键必须继续交给 liveCanvas，用于大小/硬度 HUD。
+
         if (insidePad && isRightButton && e.altKey) {
             e.preventDefault();
             return;
         }
 
-        // 穿透到画板外、右键/中键/辅助点击全部吃掉，避免唤醒主画布或 WebView2 菜单。
+
         if (!insidePad || isAuxOrContextButton) {
             e.preventDefault();
             stopCanvasShortcut(e);
@@ -4249,13 +4249,13 @@
         const isCtrl = e.ctrlKey || e.metaKey;
         const editable = isEditableTarget(e.target) || isEditableTarget(document.activeElement);
 
-        // 画板打开时，所有键盘事件都不允许继续传给主画布。
+
         stopCanvasShortcut(e);
 
         if (key === 'Shift') padState.shiftDown = true;
 
-        // Windows/WebView 会把 Alt → Space 当作窗口系统菜单链路。
-        // 草图画板打开时必须在键盘层面直接取消 Alt、Alt+Space 和 Space 默认行为。
+
+
         if (key === 'Alt' || e.altKey) {
             e.preventDefault();
         }
@@ -4277,7 +4277,7 @@
             return;
         }
 
-        // 裁剪模式独立快捷键处理
+
         if (padState.tool === 'crop') {
             if (key === 'Enter' || e.code === 'NumpadEnter') {
                 e.preventDefault();
@@ -4358,10 +4358,10 @@
         savePrefs();
     }
 
-    // ----- 导出 / 保存 / 关闭 -----
-    // 未保存判定使用轻量指纹，不再对全部笔触做完整 JSON 序列化：
-    // 长时间绘画后 strokes 内的点数可达数十万，每次关闭画板都全量 stringify 会造成明显卡顿甚至内存峰值。
-    // 笔触是追加/整条撤销的，不存在中段就地改写，因此按条摘要（工具、颜色、尺寸、点数与首末点）足以识别变化。
+
+
+
+
     function makeStrokeFingerprint(stroke) {
         if (!stroke) return '-';
         const pts = Array.isArray(stroke.points) ? stroke.points : [];
@@ -4485,16 +4485,16 @@
         return out.toDataURL('image/png');
     }
 
-    function getImageSketchTarget() {
-        if (typeof state === 'undefined' || !state || !state.nodes) return null;
-        const node = state.nodes.find(n => n.id === padState.sourceNodeId);
-        if (!node) return null;
-        if (padState.sourceType === 'preview-node') {
-            const idx = Number(padState.sourceResultIndex);
-            const res = Array.isArray(node.results) && Number.isFinite(idx) ? node.results[idx] : null;
-            return res ? { node, res, type: 'preview-node' } : null;
-        }
-        return { node, res: null, type: 'image-node' };
+
+    let imageSketchTarget = null;
+    let sketchTarget = null;
+    function isCurrentSketchTarget(target) {
+        if (!target?.owner.isCurrent(target.node)) return false;
+        if (target.res && !target.node.results?.includes(target.res)) return false;
+        const source = target.res || target.node;
+
+        return source.url === target.url && source.imageRef === target.imageRef &&
+            (!!source.imageRef || source.fullImage === target.fullImage);
     }
 
     function makeImageSketchPayload() {
@@ -4509,14 +4509,27 @@
         };
     }
 
+    function finishSketchEdit({ owner, node }, message) {
+        markNodeDirty(node.id);
+        commitCanvasEdit({}, { owner, node, edges: true });
+        padState.savedSnapshot = makeSaveSnapshot();
+        closePad(true);
+        window.showToast?.(message);
+    }
+
     function saveImageSketchAndClose() {
-        const target = getImageSketchTarget();
-        if (!target) { closePad(false); return; }
+        const target = imageSketchTarget;
+        if (!isCurrentSketchTarget(target)) {
+            window.showToast?.('原图已更换或移除，无法写回。草图仍在编辑器中');
+            return;
+        }
         let cv, fullDataUrl, thumbDataUrl;
         try {
             cv = exportToBlob();
             fullDataUrl = cv.toDataURL('image/png');
             thumbDataUrl = makeThumbnail(cv, 480);
+
+            if (thumbDataUrl === fullDataUrl) thumbDataUrl = '';
         } catch (err) {
             if (typeof showToast === 'function') showToast('图片来源限制，无法导出合成图；请先保存/导入到本地后再编辑');
             return;
@@ -4531,12 +4544,12 @@
             target.res.origW = padState.canvasW;
             target.res.origH = padState.canvasH;
             target.res.sourceQuality = 'image-sketch';
+            target.res.imageRef = '';
             if (typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
                 window.registerWorkspaceImageBlobFromUrl(fullDataUrl, { prefix: 'sketch', filename: target.res.filename || 'sketch.png' }).then(ref => {
-                    if (ref) target.res.imageRef = ref;
+                    if (ref && target.res.imageSketch === sketchPayload && target.res.fullImage === fullDataUrl) target.res.imageRef = ref;
                 }).catch(() => {});
             }
-            if (target.node && typeof markNodeDirty === 'function') markNodeDirty(target.node.id);
         } else {
             const node = target.node;
             node.imageSketch = sketchPayload;
@@ -4547,27 +4560,21 @@
             node.origW = padState.canvasW;
             node.origH = padState.canvasH;
             node.sourceQuality = 'image-sketch';
+            node.imageRef = '';
             node.title = (padState.title || node.title || '图片').replace(/^图片草图：/, '') || node.title || '图片';
             if (typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
                 window.registerWorkspaceImageBlobFromUrl(fullDataUrl, { prefix: 'sketch', filename: (node.title || 'sketch.png') }).then(ref => {
-                    if (ref) node.imageRef = ref;
+                    if (ref && node.imageSketch === sketchPayload && node.fullImage === fullDataUrl) node.imageRef = ref;
                 }).catch(() => {});
             }
-            if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
         }
-        if (typeof renderNodes === 'function') renderNodes();
-        if (typeof renderEdges === 'function') renderEdges();
-        if (typeof markActiveWorkspaceDirty === 'function') markActiveWorkspaceDirty();
-        if (typeof recordHistory === 'function') recordHistory();
-        padState.savedSnapshot = makeSaveSnapshot();
-        if (typeof showToast === 'function') showToast('图片草图已保存');
-        closePad(true);
+        finishSketchEdit(target, '图片草图已保存');
     }
 
     function saveSketchNodeAndClose() {
-        const node = state && state.nodes ? state.nodes.find(n => n.id === padState.nodeId) : null;
-        if (!node) {
-            closePad(false);
+        const { owner, node } = sketchTarget || {};
+        if (!owner?.isCurrent(node)) {
+            window.showToast?.('原图已更换或移除，无法写回。草图仍在编辑器中');
             return;
         }
         const cv = exportToBlob();
@@ -4586,15 +4593,8 @@
         node.origH = padState.canvasH;
         node.sourceQuality = 'sketch';
 
-        if (typeof markNodeDirty === 'function') markNodeDirty(node.id);
-        if (typeof renderNodes === 'function') renderNodes();
-        if (typeof renderEdges === 'function') renderEdges();
-        if (typeof markActiveWorkspaceDirty === 'function') markActiveWorkspaceDirty();
-        if (typeof recordHistory === 'function') recordHistory();
-        padState.savedSnapshot = makeSaveSnapshot();
-        if (typeof showToast === 'function') showToast('草图已保存');
-        if (typeof debugLog === 'function') debugLog('草图节点', '保存草图', '画板内容已写回节点。', 'success', { nodeId: padState.nodeId, strokes: padState.strokes.length });
-        closePad(true);
+        finishSketchEdit(sketchTarget, '草图已保存');
+        if (typeof debugLog === 'function') debugLog('草图节点', '保存草图', '画板内容已写回节点。', 'success', { nodeId: node.id, strokes: node.strokes.length });
     }
 
     function saveAndClose() {
@@ -4609,6 +4609,8 @@
         window.__sketchPadOpen = false;
         padState.nodeId = null;
         padState.sourceMode = 'sketch-node';
+        imageSketchTarget = null;
+        sketchTarget = null;
         padState.sourceNodeId = null;
         padState.sourceResultIndex = null;
         padState.sourceType = '';
@@ -4618,8 +4620,8 @@
         padState.baseImageLoaded = false;
         padState.baseImageError = false;
         clearPaintLayer();
-        // 笔尖蒙版缓存（每项自带最多 16 张着色副本）在会话结束后不再有意义，
-        // 不清理会让反复开关画板时上千张笔尖位图常驻内存
+
+
         brushTipCache.forEach(tip => { if (tip && tip.colorCache) tip.colorCache.clear(); });
         brushTipCache.clear();
         if (strokeBlendCanvas) {
@@ -4647,15 +4649,16 @@
         applyHostTransform();
     }
 
-    // ----- 打开入口 -----
+
     function open(nodeId) {
         if (!nodeId) return;
-        if (typeof state === 'undefined' || !state || !state.nodes) return;
-        const node = state.nodes.find(n => n.id === nodeId);
+        const owner = CanvasDocument.active;
+        const node = owner?.findNode(nodeId);
         if (!node || node.type !== 'sketch') return;
 
         buildDom();
 
+        sketchTarget = { owner, node };
         padState.nodeId = nodeId;
         padState.sourceMode = 'sketch-node';
         padState.sourceNodeId = nodeId;
@@ -4695,7 +4698,7 @@
         padState.hardness = Number.isFinite(hv) ? clamp(hv, 0, 100) / 100 : (typeof prefs.hardness === 'number' ? clamp(prefs.hardness, 0, 1) : 0.8);
         padState.windowMode = prefs.windowMode === 'large' ? 'large' : 'default';
 
-        // 同步 UI
+
         dom.nameLabel.textContent = padState.title;
         dom.canvasW.value = padState.canvasW;
         dom.canvasH.value = padState.canvasH;
@@ -4744,16 +4747,6 @@
                 }
             });
         }
-    }
-
-    function getImageSketchStore(entry, node) {
-        if (!entry || !node) return null;
-        if (entry.sourceType === 'preview-node') {
-            const idx = Number(entry.resultIndex);
-            const res = Array.isArray(node.results) && Number.isFinite(idx) ? node.results[idx] : null;
-            return res ? (res.imageSketch || null) : null;
-        }
-        return node.imageSketch || null;
     }
 
     function loadSketchBaseImage(src) {
@@ -4819,33 +4812,28 @@
 
     async function openImageSketch(entry) {
         if (!entry || !entry.nodeId) return;
-        if (typeof state === 'undefined' || !state || !state.nodes) return;
-        const node = state.nodes.find(n => n.id === entry.nodeId);
+        const owner = CanvasDocument.active;
+        const node = owner?.findNode(entry.nodeId);
         if (!node) return;
         buildDom();
-        const stored = getImageSketchStore(entry, node) || {};
-
-        // 优先通过全分辨率解析器获取真实无损原图，杜绝将 420px 缩略图当作底图进行编辑/裁切
+        const preview = entry.sourceType === 'preview-node';
+        const res = preview ? (entry.sourceResult || node.results?.[entry.resultIndex]) : null;
+        if (preview && (!res || !node.results?.includes(res) || res.type !== 'image')) {
+            window.showToast?.('预览结果已变化，请重新打开图片');
+            return;
+        }
+        const source = res || node;
+        const target = { owner, node, res, type: entry.sourceType, url: source.url, imageRef: source.imageRef, fullImage: source.fullImage };
+        const stored = source.imageSketch || {};
         let baseSrc = stored.baseImageDataUrl || stored.baseImageUrl || '';
-        if (!baseSrc) {
-            if (typeof getNodeOutputImageUrlAsync === 'function') {
-                try {
-                    baseSrc = await getNodeOutputImageUrlAsync(node);
-                } catch (_) {}
-            }
-            if (!baseSrc && (entry.imageRef || node.imageRef) && typeof getWorkspaceImageBlob === 'function') {
-                try {
-                    const blob = await getWorkspaceImageBlob(entry.imageRef || node.imageRef);
-                    if (blob && blob.size > 0) {
-                        baseSrc = URL.createObjectURL(blob);
-                        window.canvasBlobUrls = window.canvasBlobUrls || [];
-                        window.canvasBlobUrls.push(baseSrc);
-                    }
-                } catch (_) {}
-            }
-            if (!baseSrc) {
-                baseSrc = entry.baseImageDataUrl || (entry.baseImageUrl && entry.baseImageUrl !== entry.thumbUrl ? entry.baseImageUrl : '') || entry.url || entry.baseImageUrl || '';
-            }
+        const ref = source.imageRef || entry.imageRef;
+        if (!baseSrc && ref && getWorkspaceImageResource(ref)) {
+            baseSrc = await window.resolveWorkspaceOriginalUrl(ref, () => isCurrentSketchTarget(target));
+        } else if (!baseSrc && preview) {
+            baseSrc = [res.fullImage, res.originalUrl, res.url].find(url => url && url !== res.thumb) || '';
+        } else if (!baseSrc) {
+            baseSrc = await getNodeOutputImageUrlAsync(node);
+            if (!baseSrc) baseSrc = entry.baseImageDataUrl || [entry.baseImageUrl, entry.url].find(url => url && url !== entry.thumbUrl) || '';
         }
 
         if (!baseSrc) {
@@ -4860,33 +4848,20 @@
             return;
         }
 
-        const targetW = Number(stored.canvasW) || Number(entry.width) || Number(node.origW) || 0;
-        // 若当前载入的底图位图尺寸明显小于标称分辨率（加载到了缩略图），触发自愈拉取全分辨率超清原图
-        if (targetW > 500 && img.naturalWidth <= 420 && (node.imageRef || entry.imageRef) && typeof getWorkspaceImageBlob === 'function') {
-            try {
-                const origBlob = await getWorkspaceImageBlob(node.imageRef || entry.imageRef);
-                if (origBlob && origBlob.size > 0) {
-                    const origUrl = URL.createObjectURL(origBlob);
-                    window.canvasBlobUrls = window.canvasBlobUrls || [];
-                    window.canvasBlobUrls.push(origUrl);
-                    const healedImg = await loadSketchBaseImage(origUrl);
-                    if (healedImg && healedImg.naturalWidth > img.naturalWidth) {
-                        img = healedImg;
-                        baseSrc = origUrl;
-                    }
-                }
-            } catch (_) {}
-        }
-
         const prefs = loadPrefs() || {};
-        const w = Number(stored.canvasW) || Number(entry.width) || Number(node.origW) || img.naturalWidth || 1280;
-        const h = Number(stored.canvasH) || Number(entry.height) || Number(node.origH) || img.naturalHeight || 800;
+        if (!isCurrentSketchTarget(target)) {
+            window.showToast?.('原图已更换或移除，请重新打开图片');
+            return;
+        }
+        imageSketchTarget = target;
+        const w = Number(stored.canvasW) || img.naturalWidth || Number(entry.width) || Number(source.origW) || 1280;
+        const h = Number(stored.canvasH) || img.naturalHeight || Number(entry.height) || Number(source.origH) || 800;
         padState.nodeId = null;
         padState.sourceMode = 'image-annotation';
         padState.sourceNodeId = entry.nodeId;
         padState.sourceResultIndex = entry.resultIndex != null ? Number(entry.resultIndex) : null;
         padState.sourceType = entry.sourceType || 'image-node';
-        padState.baseImageUrl = stored.baseImageUrl || entry.baseImageUrl || entry.url || '';
+        padState.baseImageUrl = stored.baseImageUrl || baseSrc;
         padState.baseImageDataUrl = stored.baseImageDataUrl || entry.baseImageDataUrl || '';
         padState.baseImageEl = img;
         padState.baseImageLoaded = true;
@@ -4921,7 +4896,7 @@
         finishOpenPad();
     }
 
-    // ----- 暴露 -----
+
     window.SketchPad = {
         open,
         openImageSketch,

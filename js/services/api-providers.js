@@ -1,4 +1,4 @@
-// 辉夜姬.Canvas - 多平台生图协议、模型尺寸映射与 Payload 适配器 (api-providers.js)
+
 
 function isGPTImage2Model(modelId) {
             const raw = String(modelId || '').trim();
@@ -118,7 +118,7 @@ function isGPTImage2Model(modelId) {
             const isImageModel = id.includes('nano-banana') || id.includes('banana') || (id.includes('gemini') && id.includes('image'));
             if (!isImageModel) return false;
             const urlLower = String(baseUrl || '').trim().toLowerCase();
-            // 仅 Google 官方域名支持 /v1beta/interactions；第三方中转站（如 Apilio/Comfly 等）统一走标准 :generateContent
+
             return !urlLower || urlLower.includes('googleapis.com') || urlLower.includes('google.dev');
         }
 
@@ -833,51 +833,6 @@ function isGPTImage2Model(modelId) {
             return enhanced;
         }
 
-        function buildMookoProFallbackPayload(modelId, payload = {}, node = {}) {
-            const fallback = { ...payload };
-            fallback.size = getMookoImageSizeValue(modelId || payload.model, '2K', node.aspectRatio);
-            fallback.quality = 'auto';
-            return fallback;
-        }
-
-        async function fetchMookoImageWithFallback(taskDebug, label, endpoint, payload, fetchOptions, context = {}) {
-            try {
-                return await trackDebugRequest(
-                    taskDebug,
-                    label,
-                    endpoint,
-                    payload,
-                    fetchAIResult(endpoint, { ...fetchOptions, timeoutMs: 1000000 })
-                );
-            } catch (error) {
-                if (!isMookoPro4KPayload(payload) || !isLikelyTransportError(error)) {
-                    throw enhanceMookoTransportError(error, payload);
-                }
-
-                const modelId = context.modelId || payload.model;
-                const fallbackPayload = buildMookoProFallbackPayload(modelId, payload, context.node || {});
-                const warning = '木瓜 gpt-image-2-pro 4K 同步请求在传输层中断，已自动用 2K/auto 重试一次。';
-                if (!Array.isArray(taskDebug.warnings)) taskDebug.warnings = [];
-                taskDebug.warnings.push(warning);
-                if (typeof showToast === 'function') showToast('木瓜 4K 请求连接中断，已自动降级到 2K 重试');
-
-                try {
-                    return await trackDebugRequest(
-                        taskDebug,
-                        `${label}.fallback-2k-auto`,
-                        endpoint,
-                        fallbackPayload,
-                        fetchAIResult(endpoint, {
-                            ...fetchOptions,
-                            body: JSON.stringify(fallbackPayload),
-                            timeoutMs: 1000000
-                        })
-                    );
-                } catch (fallbackError) {
-                    throw enhanceMookoTransportError(fallbackError, payload);
-                }
-            }
-        }
 
         function normalizeMookoImageUrl(imageUrl, baseUrl = aiConfig.baseUrl) {
             if (isMookoRelativeImageUrl(imageUrl)) return new URL(imageUrl, normalizeMookoImageAssetBaseUrl()).href;
@@ -911,101 +866,12 @@ function isGPTImage2Model(modelId) {
             return url.includes('?') ? `${url}&async=true` : `${url}?async=true`;
         }
 
-        async function submitAsyncImageTask(endpoint, payload, headers, pollBaseUrl, options = {}) {
-            throwIfSignalAborted(options.signal);
-
-            const submitData = await fetchAIResult(appendAsyncQuery(endpoint), {
-                method: 'POST',
-                headers,
-                body: typeof options.serializedBody === 'string' ? options.serializedBody : JSON.stringify(payload),
-                timeoutMs: options.timeoutMs || 1000000,
-                signal: options.signal,
-                debugStep: options.debugStep,
-                debugPayload: options.debugPayload,
-                onRetryStatus: options.onRetryStatus
-            });
-            const directItems = collectImageResultItems(submitData);
-            if (directItems.length > 0) return submitData;
-            const taskId = submitData.task_id || submitData.id || submitData.data?.task_id || submitData.data?.id || submitData.data;
-            if (!taskId || typeof taskId === 'object') {
-                throw new Error(`异步提交未返回任务 ID，网站可能没有创建任务：${JSON.stringify(summarizeDebugValue(submitData)).slice(0, 500)}`);
-            }
-            if (typeof options.onTaskIdReceived === 'function') options.onTaskIdReceived(String(taskId));
-            return pollOpenAIImageTask(String(taskId), pollBaseUrl || endpoint, headers, options);
-        }
 
         function shouldUseAsyncEditEndpoint(modelId, refs = []) {
             const id = (modelId || '').toLowerCase();
             return refs && refs.length > 0 && !id.includes('gpt-image') && id.includes('flux-kontext');
         }
 
-
-
-        async function pollOpenAIImageTask(taskId, baseUrl, headers, options = {}) {
-            const maxPollAttempts = options.maxPollAttempts || 300;
-            const pollInterval = options.pollInterval || 2500;
-            const timeoutMs = options.timeoutMs || 1000000;
-            let queryUrl = baseUrl;
-            // 确保 queryUrl 不带查询参数
-            if (queryUrl.includes('?')) queryUrl = queryUrl.split('?')[0];
-            
-            if (!queryUrl.endsWith('/')) queryUrl += '/';
-            if (queryUrl.includes('images/generations/')) queryUrl = queryUrl.replace('images/generations/', `images/tasks/${taskId}`);
-            else if (queryUrl.includes('images/edits/')) queryUrl = queryUrl.replace('images/edits/', `images/tasks/${taskId}`);
-            else if (queryUrl.includes('chat/completions/')) queryUrl = queryUrl.replace('chat/completions/', `images/tasks/${taskId}`);
-            else queryUrl += `images/tasks/${taskId}`;
-
-            let attempts = 0;
-            while (attempts < maxPollAttempts) {
-                throwIfSignalAborted(options.signal);
-                // 轮询等待：abort 监听必须在每轮结束后主动摘掉。
-                // 只靠 { once: true } 的话，正常完成的那几十上百轮监听会一直挂在同一个 signal 上累积
-                await new Promise((resolve, reject) => {
-                    let onAbort = null;
-                    const cleanup = () => {
-                        if (onAbort && options.signal) options.signal.removeEventListener('abort', onAbort);
-                        onAbort = null;
-                    };
-                    const timer = setTimeout(() => {
-                        cleanup();
-                        resolve();
-                    }, pollInterval);
-                    if (options.signal) {
-                        onAbort = () => {
-                            clearTimeout(timer);
-                            cleanup();
-                            reject(createAbortError());
-                        };
-                        options.signal.addEventListener('abort', onAbort, { once: true });
-                    }
-                });
-                throwIfSignalAborted(options.signal);
-                attempts += 1;
-                const statusData = await fetchAIResult(queryUrl, {
-                    method: 'GET',
-                    headers,
-                    timeoutMs,
-                    signal: options.signal,
-                    debugStep: `轮询任务状态 [任务 ID: ${taskId}] (尝试: ${attempts}/${maxPollAttempts})`,
-                    debugPayload: { taskId, attempts, queryUrl },
-                    onRetryStatus: options.onRetryStatus
-                });
-                const inner = statusData?.data || {};
-                const status = inner?.status || inner?.task_status || statusData?.status || statusData?.task_status || '';
-                const normalizedStatus = String(status || '').toLowerCase();
-                if (['success', 'succeed', 'succeeded', 'completed', 'done'].includes(normalizedStatus)) {
-                    const resultItems = collectImageResultItems(inner?.data || statusData?.data || statusData);
-                    if (resultItems.length > 0) {
-                        return { data: resultItems, task: statusData };
-                    }
-                    throw new Error(`任务成功但无图片数据: ${JSON.stringify(statusData)}`);
-                }
-                if (['failure', 'failed', 'error', 'cancelled', 'canceled'].includes(normalizedStatus)) {
-                    throw new Error(`任务失败: ${inner?.fail_reason || 'Unknown error'}`);
-                }
-            }
-            throw new Error(`轮询超时，任务 ${taskId} 在 ${maxPollAttempts} 次轮询后仍未完成`);
-        }
 
         function getGPTImageSizeOptions() {
             return [
@@ -1056,3 +922,127 @@ function isGPTImage2Model(modelId) {
             return getUnifiedImageSizeValue(modelId, sizeValue, aspectRatio);
         }
 
+
+        function collectImageResultItems(value, output = []) {
+            if (!value) return output;
+            if (typeof value === 'string') {
+                const trimmed = value.trim();
+                if (trimmed.startsWith('data:image/') || trimmed.startsWith('http') || trimmed.startsWith('/')) {
+                    output.push({ url: trimmed });
+                }
+                return output;
+            }
+            if (Array.isArray(value)) {
+                value.forEach(item => collectImageResultItems(item, output));
+                return output;
+            }
+            if (typeof value !== 'object') return output;
+
+            if (value.url || value.b64_json) output.push(value);
+            if (typeof value.image_url === 'string') output.push({ url: value.image_url });
+            else if (value.image_url?.url) output.push({ url: value.image_url.url });
+            const inlineData = value.inlineData || value.inline_data;
+            if (inlineData?.data) {
+                const mimeType = inlineData.mimeType || inlineData.mime_type || 'image/png';
+                output.push({ url: `data:${mimeType};base64,${inlineData.data}` });
+            }
+            ['data', 'output', 'result', 'results', 'images', 'choices', 'message', 'content', 'parts'].forEach(key => {
+                if (value[key] !== undefined && value[key] !== value) {
+                    collectImageResultItems(value[key], output);
+                }
+            });
+            return output;
+        }
+
+        function createImageResultItem(data, fallbackPrompt = '') {
+            const item = collectImageResultItems(data)[0] || {};
+            const imageUrl = item.b64_json ? `data:image/png;base64,${item.b64_json}` : normalizeMookoImageUrl(item.url || '');
+            if (imageUrl) {
+                const result = { type: 'image', url: imageUrl };
+                if (item.width || item.size) {
+                    const w = item.width || (item.size || '').split('x')[0];
+                    const h = item.height || (item.size || '').split('x')[1];
+                    if (w && h) { result.origW = parseInt(w); result.origH = parseInt(h); }
+                }
+                const cost = data?.cost ?? item?.cost ?? data?.usage?.cost ?? data?.task?.cost ?? data?.task?.usage?.cost ?? data?.task?.data?.cost;
+                if (cost != null) {
+                    result.cost = cost;
+                }
+                return result;
+            }
+            const textContent = data?.choices?.[0]?.message?.content || data?.output_text || data?.text || fallbackPrompt;
+            if (typeof textContent === 'string' && textContent.trim()) {
+                const match = textContent.match(/!\[.*?\]\((.*?)\)/);
+                if (match && match[1]) return { type: 'image', url: normalizeMookoImageUrl(match[1].trim()) };
+                const trimmed = textContent.trim();
+                if (trimmed.startsWith('data:image/') || trimmed.startsWith('http') || trimmed.startsWith('/')) return { type: 'image', url: normalizeMookoImageUrl(trimmed) };
+            }
+            return null;
+        }
+
+        function createImageResultItems(data, fallbackPrompt = '') {
+            const items = collectImageResultItems(data);
+            if (items.length > 0) {
+                return items.map(item => {
+                    const result = createImageResultItem({ data: [item] }, fallbackPrompt);
+                    if (result) {
+                        const cost = data?.cost ?? item?.cost ?? data?.usage?.cost ?? data?.task?.cost ?? data?.task?.usage?.cost ?? data?.task?.data?.cost;
+                        if (cost != null) {
+                            result.cost = cost;
+                        }
+                    }
+                    return result;
+                }).filter(Boolean);
+            }
+            const single = createImageResultItem(data, fallbackPrompt);
+            return single ? [single] : [];
+        }
+
+        function parseGenerationCostValue(raw) {
+            if (raw === null || raw === undefined || raw === '') return null;
+            if (typeof raw === 'number') return Number.isFinite(raw) && raw >= 0 ? raw : null;
+            const cleaned = String(raw).replace(/[^\d.-]/g, '').trim();
+            if (!cleaned) return null;
+            const num = Number(cleaned);
+            return Number.isFinite(num) && num >= 0 ? num : null;
+        }
+
+        function collectSuccessfulResponseCostMetrics(data, items) {
+            const images = (Array.isArray(items) ? items : []).filter(item => item && item.type === 'image' && item.url);
+            if (!images.length) return { count: 0, cost: 0, pricedCount: 0 };
+
+            const topCost = parseGenerationCostValue(
+                data?.cost ?? data?.usage?.cost ?? data?.task?.cost ?? data?.task?.usage?.cost ?? data?.task?.data?.cost
+            );
+            const itemCosts = images.map(img => parseGenerationCostValue(img.cost));
+            const hasTopCostOnly = topCost !== null && images.length > 1 && itemCosts.every(c => c === null || Math.abs(c - topCost) < 1e-9);
+
+            if (hasTopCostOnly) {
+                return {
+                    count: images.length,
+                    cost: topCost,
+                    pricedCount: images.length
+                };
+            }
+
+            let totalCost = 0;
+            let pricedCount = 0;
+            itemCosts.forEach(c => {
+                if (c !== null) {
+                    totalCost += c;
+                    pricedCount += 1;
+                }
+            });
+            if (totalCost === 0 && topCost !== null && pricedCount === 0) {
+                totalCost = topCost;
+                pricedCount = images.length;
+            }
+            return {
+                count: images.length,
+                cost: Math.round(totalCost * 1e6) / 1e6,
+                pricedCount
+            };
+        }
+
+window.GPT_IMAGE_SIZE_RATIO_MAP = GPT_IMAGE_SIZE_RATIO_MAP;
+window.GPT_IMAGE_2_POPULAR_SIZES = GPT_IMAGE_2_POPULAR_SIZES;

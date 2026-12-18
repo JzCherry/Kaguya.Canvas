@@ -123,7 +123,7 @@
     <main>
         <a class="back-link" href="index.html">← 返回 辉夜姬.Canvas</a>
         <h1>辉夜姬.Canvas (Kaguya.Canvas) 隐私政策</h1>
-        <p class="meta">生效日期：2026-12-12 · 官方网站：<a href="https://canvas.115775.xyz">https://canvas.115775.xyz</a> · 开源仓库：<a href="https://github.com/JzCherry/Kaguya.Canvas" target="_blank" rel="noopener">GitHub</a></p>
+        <p class="meta">生效日期：2026-12-18 · 官方网站：<a href="https://canvas.115775.xyz">https://canvas.115775.xyz</a> · 开源仓库：<a href="https://github.com/JzCherry/Kaguya.Canvas" target="_blank" rel="noopener">GitHub</a></p>
 
         <div class="callout">
             <strong>核心承诺：</strong>辉夜姬.Canvas 是一款离线优先的本地画布工具，不设任何开发者后台服务器，不收集、不追踪、不存储、不出售用户的任何画布内容、图片素材、API 密钥或个人身份信息。
@@ -131,15 +131,19 @@
 
         <h2>1. 本地数据存储</h2>
         <ul>
-            <li>您的画布节点工程（<code>.kagyv</code>）、图片素材、提示词、自定义模型配置、第三方 AI 接口密钥（API Key）及 WebDAV 凭据均仅保存于您自己的设备本地（浏览器 <code>localStorage</code> 或 Windows 桌面端本地目录）。</li>
-            <li>所有 AI 生成与图片上传请求均由您的客户端直接发送至您自行填写与授权的 API 服务商，不经由本应用开发者中转。</li>
+            <li>工程、素材、提示词和配置默认保存在本机。分享工程或复制文件夹节点时，接收方可能看到本机目录路径、文件名和预览图。换电脑后需重新选择目录。</li>
+            <li>运行日志默认开启，仅在本机保存关键操作、时间、数量和故障分类，最多保留 3 天、10 MB，超限淘汰旧记录。可在设置里关闭。日志不随配置备份或上传，手动导出的日志包附带性能和画布统计，不含图片、提示词、文件名、路径或密钥。</li>
+            <li>手动备份到 Google Drive、开启 Google Drive 自动备份或上传配置到 WebDAV 时，备份包含 API 密钥、图床密钥、WebDAV 账号密码和其他服务令牌。备份文件没有另设密码，请只使用可信的私人存储，勿转发备份文件。Google 登录状态不随备份迁移。</li>
+            <li>使用 API 或图床时，客户端将所需内容直接发给您配置的服务商。使用 Windows 本地 Agent 时，画布把当前任务所需的提示词、对话和图片交给您选择的命令行工具。工具可能通过已登录的账号调用在线服务。</li>
+            <li>选择 Lovart 绘图时，画布通过本机 Codex 已授权的连接向 Lovart 提交提示词和绘图参数。经您确认后，参考图也会上传至 Lovart。生成结果和项目可能保存在该服务中。</li>
+            <li>支持程序更新的官方 Windows 版默认每天向 GitHub 查询一次公开清单，失败后补查一次。可在设置中关闭。仅在你选择后下载程序，点“打开新版”时再次查询。GitHub 及其下载服务会收到 IP 地址等常规请求信息，更新请求不携带画布、配置、账号或密钥。版本、更新记录和用户选择创建的快捷方式信息保存在本机。</li>
         </ul>
 
         <h2>2. Google 账号与 Google Drive 数据使用说明</h2>
         <p>仅当您在桌面端设置中主动点击「连接 Google Drive」用于个人配置备份与恢复时，应用才会发起 Google OAuth 2.0 授权，并申请以下最小权限范围（Scopes）：</p>
         <ul>
-            <li><code>openid</code>、<code>userinfo.email</code>、<code>userinfo.profile</code>：用于在设置界面显示您当前已连接的 Google 账号信息，便于区分同步状态。</li>
-            <li><code>https://www.googleapis.com/auth/drive.file</code>：仅用于在您的 Google Drive 中创建、读取和更新由本应用生成的配置备份文件（<code>kaguyav-canvas-config-v2.json</code> 及每日自动备份）。</li>
+            <li><code>openid</code>、<code>userinfo.email</code>、<code>userinfo.profile</code>：用于在设置中显示已连接账号，并通过账号编号的摘要在本机区分各账号的自动备份开关。该开关不随云备份迁移。</li>
+            <li><code>https://www.googleapis.com/auth/drive.file</code>：仅用于在您的 Google Drive 中创建、读取、更新和清理本应用生成的配置备份文件（<code>kaguyav-canvas-config-v2.json</code> 及每日自动备份）。</li>
         </ul>
         <p>本应用<strong>不会</strong>访问、查看、修改或删除您 Google Drive 网盘中的任何其他文件。</p>
         <ul>
@@ -153,7 +157,7 @@
 
         <section class="lang-en" lang="en">
             <h1>Privacy Policy — Kaguya.Canvas</h1>
-            <p class="meta">Effective Date: 2026-12-12 · Homepage: <a href="https://canvas.115775.xyz">https://canvas.115775.xyz</a> · Repository: <a href="https://github.com/JzCherry/Kaguya.Canvas" target="_blank" rel="noopener">GitHub</a></p>
+            <p class="meta">Effective Date: 2026-12-18 · Homepage: <a href="https://canvas.115775.xyz">https://canvas.115775.xyz</a> · Repository: <a href="https://github.com/JzCherry/Kaguya.Canvas" target="_blank" rel="noopener">GitHub</a></p>
 
             <div class="callout">
                 <strong>Summary:</strong> Kaguya.Canvas is a local-first, offline-capable canvas application. We do not operate any developer backend server and do not collect, track, store, or sell any user data.
@@ -161,15 +165,18 @@
 
             <h2>1. Local Storage &amp; User-Configured Endpoints</h2>
             <ul>
-                <li>All canvas projects (<code>.kagyv</code>), images, prompts, preferences, third-party AI API keys, and WebDAV credentials are stored strictly on your own device (browser <code>localStorage</code> or local Windows application directory).</li>
-                <li>Network requests to AI providers or image hosts are sent directly from your client to the endpoints you configure.</li>
+                <li>Projects, images, prompts, and settings are stored locally by default. Shared projects and copied folder nodes may reveal local paths, file names, and previews. Select the folder again on another computer.</li>
+                <li>Manual and automatic Google Drive backups and WebDAV uploads include API keys, image host keys, WebDAV credentials, and other service tokens. Backup files have no separate password. Use private storage you trust and do not share the files. Your Google sign-in session stays on this device.</li>
+                <li>API and image hosting requests go directly to the services you configure. On Windows, a local agent receives prompts, conversation context and images needed for the task. The selected command-line tool may use online services through your signed-in account.</li>
+                <li>When you select Lovart, the app sends the prompt and image settings to Lovart through the connection you authorized in Codex. Reference images are uploaded to Lovart after confirmation. Lovart may retain generated images and projects.</li>
+                <li>Official Windows builds with updates enabled check GitHub for a public manifest daily, with one retry on failure. You can disable automatic checks in Settings. Downloads require your choice. Pending updates are checked again on exit. GitHub and its download services receive standard request information such as your IP address. Update requests contain no canvas content, settings, accounts or keys. Version and update records stay on your device.</li>
             </ul>
 
             <h2>2. Google User Data &amp; Google Drive Sync</h2>
             <p>Only when you explicitly choose to connect Google Drive for personal configuration backup/restore does the desktop client request the following minimal OAuth 2.0 scopes:</p>
             <ul>
-                <li><code>openid</code>, <code>userinfo.email</code>, <code>userinfo.profile</code>: Used solely to display the signed-in Google account in the Settings panel.</li>
-                <li><code>https://www.googleapis.com/auth/drive.file</code>: Used strictly to create, read, and update configuration backup files created by this application (<code>kaguyav-canvas-config-v2.json</code> and daily backups) in your own Google Drive. The app cannot access other files in your Google Drive.</li>
+                <li><code>openid</code>, <code>userinfo.email</code>, <code>userinfo.profile</code>: Used to display the connected account in Settings and remember the automatic backup preference locally using a hash of the account ID. The preference is excluded from cloud backups.</li>
+                <li><code>https://www.googleapis.com/auth/drive.file</code>: Used strictly to create, read, update, and clean up configuration backup files created by this application (<code>kaguyav-canvas-config-v2.json</code> and daily backups) in your own Google Drive. The app cannot access other files in your Google Drive.</li>
             </ul>
             <p>OAuth refresh tokens are encrypted locally using Windows DPAPI and are never transmitted to the developer or any third party. You may disconnect and revoke access at any time inside the app or via <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Google Account Permissions</a>.</p>
             <p>Kaguya.Canvas's use and transfer of information received from Google APIs strictly adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the <strong>Limited Use</strong> requirements.</p>
