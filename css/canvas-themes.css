@@ -160,20 +160,20 @@
     :root[data-canvas-theme="bumblebee"],
     :root[data-canvas-theme="comic"] {
         --node-radius: 44px;
-        --node-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding) * 1.35));
-        --node-control-radius: max(8px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35));
+        --node-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding)));
+        --node-control-radius: clamp(8px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35), var(--radius-md));
         --node-ai-param-radius: max(7px, calc(var(--node-control-radius) - 4px));
-        --node-chat-panel-radius: max(10px, calc(var(--node-radius) - (var(--node-padding) + 8px) * 1.35));
-        --node-chat-control-radius: max(8px, calc(var(--node-radius) - (var(--node-padding) + 14px) * 1.35));
+        --node-chat-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding) - 8px));
+        --node-chat-control-radius: clamp(8px, calc(var(--node-radius) - var(--node-padding) - 14px), var(--radius-md));
     }
 
     :root[data-canvas-theme="coldgrid"] {
         --node-radius: 50px;
-        --node-panel-radius: max(12px, calc(var(--node-radius) - var(--node-padding) * 1.35));
-        --node-control-radius: max(10px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35));
+        --node-panel-radius: max(12px, calc(var(--node-radius) - var(--node-padding)));
+        --node-control-radius: clamp(10px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35), var(--radius-md));
         --node-ai-param-radius: max(8px, calc(var(--node-control-radius) - 3px));
-        --node-chat-panel-radius: max(12px, calc(var(--node-radius) - (var(--node-padding) + 8px) * 1.35));
-        --node-chat-control-radius: max(10px, calc(var(--node-radius) - (var(--node-padding) + 14px) * 1.35));
+        --node-chat-panel-radius: max(12px, calc(var(--node-radius) - var(--node-padding) - 8px));
+        --node-chat-control-radius: clamp(10px, calc(var(--node-radius) - var(--node-padding) - 14px), var(--radius-md));
     }
 }
 
@@ -217,7 +217,8 @@ html[data-canvas-theme="comic"] #history-sidebar,
 html[data-canvas-theme="comic"] #canvas-navigator,
 html[data-canvas-theme="comic"] #align-panel,
 html[data-canvas-theme="comic"] #status-gen-stats-popover,
-html[data-canvas-theme="comic"] .modal-card {
+html[data-canvas-theme="comic"] .modal-card,
+html[data-canvas-theme="comic"] #update-summary {
     border-width: 2px;
 }
 html[data-canvas-theme="comic"] #canvas-tabs-bar {
@@ -234,7 +235,8 @@ html[data-canvas-theme="coldgrid"] #canvas-navigator,
 html[data-canvas-theme="coldgrid"] #align-panel,
 html[data-canvas-theme="coldgrid"] #dock-customizer-panel,
 html[data-canvas-theme="coldgrid"] #debug-monitor-panel,
-html[data-canvas-theme="coldgrid"] .modal-card {
+html[data-canvas-theme="coldgrid"] .modal-card,
+html[data-canvas-theme="coldgrid"] #update-summary {
     box-shadow: none !important;
 }
 
@@ -249,7 +251,8 @@ html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) #align-panel,
 html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) #dock-customizer-panel,
 html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) #debug-monitor-panel,
 html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) #status-gen-stats-popover,
-html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .modal-card {
+html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .modal-card,
+html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) #update-summary {
     background: var(--surface);
     border-color: var(--line);
     color: var(--text);
@@ -525,6 +528,7 @@ html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .port {
 }
 
 html[data-canvas-theme="coldgrid"] .modal-card,
+html[data-canvas-theme="coldgrid"] #update-summary,
 html[data-canvas-theme="coldgrid"] #history-sidebar,
 html[data-canvas-theme="coldgrid"] #dock-customizer-panel,
 html[data-canvas-theme="coldgrid"] #debug-monitor-panel,
@@ -1322,6 +1326,7 @@ html[data-canvas-theme="coldgrid"][data-canvas-theme]:not([data-canvas-theme="ka
 }
 
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .modal-card,
+html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #update-summary,
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #history-sidebar,
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #dock-customizer-panel,
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #debug-monitor-panel,
@@ -3054,6 +3059,11 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border: 0 !important;
         box-shadow: inset 0 0 0 1px #141414 !important;
     }
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-param-trigger,
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-model-selector .ms-trigger,
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .chat-model-selector .ms-trigger {
+        box-shadow: inset 0 0 0 1.5px #737373 !important;
+    }
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .prompt-fav-menu.disabled .ai-param-trigger,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .reverse-prompt-menu.disabled .ai-param-trigger {
         box-shadow: inset 0 0 0 1px #d0d0d0 !important;
@@ -3068,6 +3078,12 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .reverse-model-select:focus,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .reverse-prompt-input:focus {
         box-shadow: inset 0 0 0 1.25px #000000 !important;
+    }
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-param-trigger:hover,
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-param-menu.open .ai-param-trigger,
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ai-model-selector .ms-trigger:hover,
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .chat-model-selector .ms-trigger:hover {
+        box-shadow: inset 0 0 0 1.5px #262626 !important;
     }
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .prompt-fav-btn:hover,
     html[data-canvas-theme="coldgrid"] #canvas-viewport .node .reverse-prompt-fav-btn:hover,
@@ -3158,6 +3174,11 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         border: 0 !important;
         box-shadow: inset 0 0 0 1px var(--line-strong) !important;
     }
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-trigger,
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-model-selector .ms-trigger,
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .chat-model-selector .ms-trigger {
+        box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.28) !important;
+    }
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-options,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .img-name-tag,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .img-res-tag,
@@ -3192,6 +3213,12 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-fav-chip:hover {
         box-shadow: inset 0 0 0 1px var(--accent-line) !important;
     }
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-trigger:hover,
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-menu.open .ai-param-trigger,
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-model-selector .ms-trigger:hover,
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .chat-model-selector .ms-trigger:hover {
+        box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.52) !important;
+    }
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-fav-chip.active:not(.renaming):not(:has(.ai-param-fav-rename-input)),
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-fav-chip.active:not(.renaming):not(:has(.ai-param-fav-rename-input)):hover,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ai-param-option.active,
@@ -3217,22 +3244,24 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     }
 
 
-    #canvas-viewport .node .model-selector .ms-trigger,
-    #canvas-viewport .node.node-type-ai .ai-param-trigger {
-        corner-shape: round;
-        border-radius: max(var(--radius-sm), var(--node-ai-param-radius)) !important;
-    }
     #canvas-viewport .node .ms-dropdown {
-        corner-shape: round;
-        border-radius: var(--radius-md) !important;
-        border: 1px solid var(--line-strong) !important;
+        border: 0 !important;
         box-shadow: none !important;
     }
-    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ms-dropdown {
-        border-color: var(--accent) !important;
+    #canvas-viewport .node .ms-dropdown::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: 2;
+        box-shadow: inset 0 0 0 1px var(--line-strong);
     }
-    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ms-dropdown {
-        border-color: var(--line-strong) !important;
+    html[data-canvas-theme="coldgrid"] #canvas-viewport .node .ms-dropdown::after {
+        box-shadow: inset 0 0 0 1px #141414;
+    }
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-viewport .node .ms-dropdown::after {
+        box-shadow: inset 0 0 0 1px var(--accent-line);
     }
 
 
@@ -3438,6 +3467,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     #dock-history-context-menu,
     #canvas-theme-panel,
     .modal-card,
+    #update-summary,
     #import-progress-banner,
     .progress-card {
         border-color: transparent !important;
@@ -3460,6 +3490,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     }
 
     html[data-canvas-theme="comic"] .modal-card,
+    html[data-canvas-theme="comic"] #update-summary,
     html[data-canvas-theme="comic"] #context-menu,
     html[data-canvas-theme="comic"] #img-context-menu,
     html[data-canvas-theme="comic"] #selection-context-menu,
@@ -3490,6 +3521,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     html[data-canvas-theme="coldgrid"] #dock-history-context-menu,
     html[data-canvas-theme="coldgrid"] #canvas-theme-panel,
     html[data-canvas-theme="coldgrid"] .modal-card,
+    html[data-canvas-theme="coldgrid"] #update-summary,
     html[data-canvas-theme="coldgrid"] #import-progress-banner,
     html[data-canvas-theme="coldgrid"] .progress-card {
         border: 0 !important;
@@ -3512,6 +3544,7 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #dock-history-context-menu,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #canvas-theme-panel,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .modal-card,
+    html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #update-summary,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] #import-progress-banner,
     html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .progress-card {
         border: 0 !important;

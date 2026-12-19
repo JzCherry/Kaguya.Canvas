@@ -11,9 +11,9 @@ window.alignPanel = document.getElementById('align-panel');
 window.canvasNavigator = document.getElementById('canvas-navigator');
 window.navigatorMap = document.getElementById('navigator-map');
 window.CANVAS_VERSION = (() => {
-    const pathMatch = decodeURIComponent(window.location.pathname || '').match(/_V(\d+(?:\.\d+)?)/i);
-    const titleMatch = document.title.match(/v(\d+\.\d+)/i);
-    const version = pathMatch?.[1] || titleMatch?.[1] || '9.0';
+    const pathMatch = decodeURIComponent(window.location.pathname || '').match(/_V(\d+(?:\.\d+)*)/i);
+    const titleMatch = document.title.match(/v(\d+(?:\.\d+)+)/i);
+    const version = pathMatch?.[1] || titleMatch?.[1] || '9.1';
     return `v${version}`;
 })();
 

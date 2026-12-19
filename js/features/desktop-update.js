@@ -2,6 +2,7 @@
     if (!window.nativeBridge?.isAvailable()) return;
     const byId = id => document.getElementById('update-' + id);
     const tab = document.querySelector('[data-settings-tab="update"]');
+    const statusCard = document.querySelector('[data-update-card="status"]');
     const actions = [...document.querySelectorAll('[data-update]')];
     const mb = bytes => (bytes / 1048576).toFixed(1) + ' MB';
     const compare = (a, b) => {
@@ -14,15 +15,21 @@
         const ol = document.createElement('ol');
         for (const item of items) {
             const li = document.createElement('li');
+            li.dataset.kind = item.kind;
             const kind = document.createElement('span');
             kind.className = 'update-kind';
             kind.textContent = item.kind;
-            const area = '【' + item.area + '】';
+            const area = document.createElement('span');
+            area.className = 'update-area';
+            area.textContent = '【' + item.area + '】';
+            const text = document.createElement('span');
+            text.className = 'update-text';
+            text.textContent = item.text;
             if (item.kind === '新增') {
                 const title = document.createElement('strong');
                 title.append(kind, area);
-                li.append(title, item.text);
-            } else li.append(kind, area, item.text);
+                li.append(title, text);
+            } else li.append(kind, area, text);
             ol.append(li);
         }
         return ol;
@@ -98,10 +105,13 @@
         };
         const downloading = phase === 'downloading';
         tab.hidden = false;
+        if (statusCard) statusCard.dataset.phase = phase;
         document.body.classList.toggle('canvas-update-available', !!target);
         byId('version').textContent = '当前版本 v' + version + ' · ' + (edition === 'Lite' ? '轻量版' : '完整版');
-        byId('auto').checked = state.auto;
-        byId('auto').disabled = phase === 'unavailable';
+        const autoInput = byId('auto');
+        autoInput.checked = state.auto;
+        autoInput.disabled = phase === 'unavailable';
+        autoInput.closest('.toggle-switch')?.classList.toggle('is-disabled', phase === 'unavailable');
         byId('shortcut').disabled = phase === 'unavailable';
         byId('status').textContent = status[phase];
         const progress = byId('progress');

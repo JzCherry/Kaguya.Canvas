@@ -3,16 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>辉夜姬.Canvas v9.0</title>
+    <title>辉夜姬.Canvas v9.1</title>
     <link rel="icon" type="image/webp" href="assets/app-icon.webp">
-    <link rel="stylesheet" href="css/base.css?v=9.0">
+    <link rel="stylesheet" href="css/base.css?v=9.1">
     <link rel="stylesheet" href="css/canvas-ui.css?v=9.0">
     <link rel="stylesheet" href="css/dock-customizer.css?v=9.0">
     <link rel="stylesheet" href="css/nodes.css?v=9.0">
     <link rel="stylesheet" href="css/sketch-pad.css?v=9.0">
-    <link rel="stylesheet" href="css/modals.css?v=9.0">
+    <link rel="stylesheet" href="css/modals.css?v=9.1">
     <link rel="stylesheet" href="css/debug-monitor.css?v=9.0">
-    <link rel="stylesheet" href="css/canvas-themes.css?v=9.0">
+    <link rel="stylesheet" href="css/canvas-themes.css?v=9.1">
 </head>
 <body>
 
@@ -245,44 +245,101 @@
                 </div>
                 <div class="settings-content-area">
                 <div class="settings-panel" data-settings-panel="update">
-                    <section class="settings-group-card">
+                    <section class="settings-group-card update-hero-card">
                         <div class="settings-group-header">
-                            <span class="settings-group-title" id="update-version"></span>
-                            <button class="btn btn-cancel" data-update="check">检查更新</button>
-                        </div>
-                        <div class="settings-group-item">
-                            <label class="settings-group-main" for="update-auto">
-                                <span class="settings-item-title">自动检查更新</span>
-                                <span class="settings-item-desc">每天向 GitHub 查询一次新版，由你决定是否下载。</span>
-                            </label>
-                            <input type="checkbox" id="update-auto">
-                        </div>
-                    </section>
-                    <section class="settings-group-card update-content">
-                        <strong id="update-status" role="status"></strong>
-                        <p class="settings-item-desc" id="update-message"></p>
-                        <progress hidden id="update-progress" aria-label="下载进度"></progress>
-                        <div id="update-notes"></div>
-                        <div class="update-actions">
-                            <button class="btn btn-primary" data-update="download">下载新版</button>
-                            <button class="btn btn-cancel" data-update="later">稍后</button>
-                            <button class="btn btn-cancel" data-update="pause">暂停</button>
-                            <button class="btn btn-primary" data-update="resume">继续下载</button>
-                            <button class="btn btn-primary" data-update="open">打开新版</button>
-                            <button class="btn btn-cancel" data-update="folder">打开所在文件夹</button>
-                            <button class="btn btn-cancel" data-update="cancel">取消更新</button>
-                        </div>
-                    </section>
-                    <details class="settings-group-card update-content"><summary>查看历史版本</summary><div id="update-history"></div></details>
-                    <div class="settings-group-card">
-                        <div class="settings-group-item">
-                            <div class="settings-group-main">
-                                <span class="settings-item-title">桌面快捷方式</span>
-                                <p class="settings-item-desc">更新成功后自动指向新版，保留你修改过的名称。</p>
+                            <div class="settings-group-header-left">
+                                <span class="settings-group-header-icon" aria-hidden="true">
+                                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                                </span>
+                                <span class="settings-group-title" id="update-version"></span>
                             </div>
-                            <button class="btn btn-cancel" id="update-shortcut">创建快捷方式</button>
+                            <button type="button" class="btn btn-cancel update-btn-inline" data-update="check">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                                <span>检查更新</span>
+                            </button>
                         </div>
-                    </div>
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <label class="settings-group-main" for="update-auto">
+                                    <span class="settings-item-title">自动检查更新</span>
+                                    <p class="settings-item-desc">每天向 GitHub 查询一次新版，由你决定是否下载。</p>
+                                </label>
+                                <div class="settings-group-action">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="update-auto">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                    <section class="settings-group-card update-content update-status-card" data-update-card="status" data-phase="idle">
+                        <div class="update-status-head">
+                            <div class="update-status-title-row">
+                                <span class="update-status-dot" aria-hidden="true"></span>
+                                <strong id="update-status" role="status"></strong>
+                            </div>
+                            <p class="update-status-meta" id="update-message"></p>
+                        </div>
+                        <progress hidden id="update-progress" aria-label="下载进度"></progress>
+                        <div id="update-notes" class="update-notes-list"></div>
+                        <div class="update-actions">
+                            <button type="button" class="btn btn-primary update-btn-inline" data-update="download">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                <span>下载新版</span>
+                            </button>
+                            <button type="button" class="btn btn-cancel update-btn-inline" data-update="later">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                                <span>稍后</span>
+                            </button>
+                            <button type="button" class="btn btn-cancel update-btn-inline" data-update="pause">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                                <span>暂停</span>
+                            </button>
+                            <button type="button" class="btn btn-primary update-btn-inline" data-update="resume">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                                <span>继续下载</span>
+                            </button>
+                            <button type="button" class="btn btn-primary update-btn-inline" data-update="open">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                                <span>打开新版</span>
+                            </button>
+                            <button type="button" class="btn btn-cancel update-btn-inline" data-update="folder">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+                                <span>打开所在文件夹</span>
+                            </button>
+                            <button type="button" class="btn btn-cancel update-btn-inline" data-update="cancel">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                                <span>取消更新</span>
+                            </button>
+                        </div>
+                    </section>
+                    <details class="settings-group-card update-content update-history-card">
+                        <summary class="update-history-summary">
+                            <span class="update-history-summary-left">
+                                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+                                <span>查看历史版本</span>
+                            </span>
+                            <svg class="svg-icon update-history-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                        </summary>
+                        <div id="update-history" class="update-history-body"></div>
+                    </details>
+                    <section class="settings-group-card">
+                        <div class="settings-group-list">
+                            <div class="settings-group-item">
+                                <div class="settings-group-main">
+                                    <span class="settings-item-title">桌面快捷方式</span>
+                                    <p class="settings-item-desc">更新成功后自动指向新版，保留你修改过的名称。</p>
+                                </div>
+                                <div class="settings-group-action">
+                                    <button type="button" class="btn btn-cancel update-btn-inline" id="update-shortcut">
+                                        <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                                        <span>创建快捷方式</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
                 </div>
                 <div class="settings-panel active" data-settings-panel="api">
 
@@ -1991,7 +2048,7 @@
     <script src="js/features/text-line-split.js?v=9.0"></script>
     <script src="js/features/canvas-themes.js?v=9.0"></script>
     <script src="js/features/dock-customizer.js?v=9.0"></script>
-    <script src="js/interaction/dom.js?v=9.0"></script>
+    <script src="js/interaction/dom.js?v=9.1"></script>
     <script src="js/interaction/canvas-navigator.js?v=9.0"></script>
     <script src="js/interaction/interaction.js?v=9.0"></script>
     <script src="js/interaction/touch-interaction.js?v=9.0"></script>
@@ -2007,10 +2064,21 @@
     <script src="js/features/debug-monitor.js?v=9.0"></script>
     <script src="js/features/mcp-bridge.js?v=9.0"></script>
     <dialog id="update-summary" aria-labelledby="update-title">
-        <div class="modal-header"><h3 id="update-title"></h3></div>
-        <div class="update-content" id="update-changes"></div>
-        <form method="dialog" class="modal-footer"><button class="btn btn-primary" autofocus>知道了</button></form>
+        <div class="modal-header update-summary-header">
+            <div class="update-summary-title-group">
+                <span class="update-summary-icon" aria-hidden="true">
+                    <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+                </span>
+                <div class="update-summary-heading">
+                    <h3 id="update-title"></h3>
+                    <p class="update-summary-subtitle">更新已完成，以下是本次主要变化</p>
+                </div>
+            </div>
+            <button type="button" class="modal-close-btn" aria-label="关闭" onclick="document.getElementById('update-summary')?.close()"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        </div>
+        <div class="update-content update-summary-body" id="update-changes"></div>
+        <form method="dialog" class="modal-footer update-summary-footer"><button class="btn btn-primary update-summary-ok" autofocus>知道了</button></form>
     </dialog>
-    <script src="js/features/desktop-update.js"></script>
+    <script src="js/features/desktop-update.js?v=9.1"></script>
 </body>
 </html>

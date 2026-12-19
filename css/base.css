@@ -74,6 +74,7 @@
 
 
 
+
         @supports (corner-shape: superellipse(1.5)) {
             :root {
                 --corner-shape: superellipse(1.5);
@@ -85,11 +86,11 @@
                 --radius-lg: 24px;
                 --radius-xl: 32px;
                 --node-radius: 44px;
-                --node-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding) * 1.35));
-                --node-control-radius: max(8px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35));
+                --node-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding)));
+                --node-control-radius: clamp(8px, calc(var(--node-panel-radius) - var(--node-panel-padding) * 1.35), var(--radius-md));
                 --node-ai-param-radius: max(7px, calc(var(--node-control-radius) - 4px));
-                --node-chat-panel-radius: max(10px, calc(var(--node-radius) - (var(--node-padding) + 8px) * 1.35));
-                --node-chat-control-radius: max(8px, calc(var(--node-radius) - (var(--node-padding) + 14px) * 1.35));
+                --node-chat-panel-radius: max(10px, calc(var(--node-radius) - var(--node-padding) - 8px));
+                --node-chat-control-radius: clamp(8px, calc(var(--node-radius) - var(--node-padding) - 14px), var(--radius-md));
             }
 
             *, *::before, *::after {
