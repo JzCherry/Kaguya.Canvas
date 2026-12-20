@@ -107,7 +107,9 @@ internal sealed class Maintenance(VersionStore store, IRegistration registration
         string? previous = record == null ? null : Locate(record);
         if (previous == null && !create) return;
         bool custom = previous != null && (record!.Custom || Path.GetFileName(previous) != record.Name);
-        string name = custom ? Path.GetFileName(previous)! : title + ".lnk";
+        string stableTitle = System.Text.RegularExpressions.Regex.Replace(title, @"\s+[vV]\d+(?:\.\d+)+(?=\s|$)", "").Trim();
+        if (string.IsNullOrWhiteSpace(stableTitle)) stableTitle = title;
+        string name = custom ? Path.GetFileName(previous)! : stableTitle + ".lnk";
         if (name != Path.GetFileName(name)) throw new InvalidDataException();
         string dest = Path.Combine(desktop,name);
         bool same = string.Equals(previous,dest,StringComparison.OrdinalIgnoreCase);

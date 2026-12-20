@@ -1,17 +1,22 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param([string]$Session, [string]$Version, [string]$Runtime, [switch]$Official)
 $ErrorActionPreference = 'Stop'
 $history = Get-Content -LiteralPath "$PSScriptRoot/history.json" -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
 $previous = $null
+function ConvertTo-ComparableVersion([string]$v) {
+    $parts = $v.Split('.')
+    if ($parts.Count -eq 2) { return [version]("$v.0") }
+    return [version]$v
+}
 foreach ($release in $history) {
-    if ($release.version -cnotmatch '^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$' -or
-        ($previous -and [version]$release.version -ge $previous) -or !$release.items.Count) { throw 'Invalid release history.' }
-    $previous = [version]$release.version
+    $parsedVer = if ($release.version -cmatch '^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})(?:\.(0|[1-9]\d{0,4}))?$') { ConvertTo-ComparableVersion $release.version } else { $null }
+    if (!$parsedVer -or ($previous -and $parsedVer -ge $previous) -or !$release.items.Count) { throw 'Invalid release history.' }
+    $previous = $parsedVer
     $ids = @{}
     foreach ($note in $release.items) {
         if ($note.id -cnotmatch '^[a-z0-9-]{1,64}$' -or $ids.ContainsKey($note.id) -or
             $note.kind -cnotin @('新增','优化','修复') -or $note.level -cnotin @($null,'featured','required','silent') -or
-            ($note.through -and $note.through -notmatch '^\d+\.\d+$') -or
+            ($note.through -and $note.through -notmatch '^\d+\.\d+(?:\.\d+)?$') -or
             !$note.area -or !$note.text -or ($note.area + $note.text) -match '[<>\r\n]' -or
             $note.area.Length -gt 40 -or $note.text.Length -gt 500) { throw "Invalid release note in $previous" }
         $ids[$note.id] = $true

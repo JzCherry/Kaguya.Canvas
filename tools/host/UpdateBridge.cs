@@ -56,7 +56,7 @@ internal sealed partial class CanvasForm
                     try
                     {
                         desktopUpdates = new DesktopUpdates(store,new UpdateFeed(BuildConfig.UpdateKey),
-                            state => SendNativeEvent("desktopUpdate",state));
+                            () => tempDirectory, state => SendNativeEvent("desktopUpdate",state));
                         SendNativeEvent("desktopUpdate",desktopUpdates.View());
                     }
                     catch { SendNativeEvent("desktopUpdate", UnavailableUpdateView("无法读取更新记录，请检查目录权限后重新打开画布。")); }
@@ -117,6 +117,26 @@ internal sealed partial class CanvasForm
                     }
                 }
             }
+            else if (action == "switchVersion")
+            {
+                string ver = request.TryGetProperty("version", out var vProp) ? vProp.GetString() ?? "" : "";
+                if (!CanSwitchVersion()) desktopUpdates.Defer();
+                else if (await desktopUpdates.PrepareCachedVersionSwitchAsync(ver))
+                {
+                    if (IsDisposed || Disposing || closeConfirmed || closeAttempt != "") return;
+                    if (!CanSwitchVersion()) desktopUpdates.Defer();
+                    else
+                    {
+                        switchRequested = true;
+                        BeginInvoke(new Action(Close));
+                    }
+                }
+            }
+            else if (action == "fetchVersion")
+            {
+                string ver = request.TryGetProperty("version", out var vProp) ? vProp.GetString() ?? "" : "";
+                desktopUpdates.Command(action, [], ver);
+            }
             else
             {
                 string[] seen = action == "read" && request.TryGetProperty("seen", out var ids)
@@ -134,12 +154,12 @@ internal sealed partial class CanvasForm
         }
     }
 
-    internal string FinishDesktopUpdate()
+    internal UpdateHandoff.SwapRequest? FinishDesktopUpdate()
     {
         try
         {
             ProgramCache.Release();
-            return desktopUpdates?.Finish(switchRequested && closeConfirmed && updateClose && closeAttempt != "", CanSwitchVersion) ?? "";
+            return desktopUpdates?.Finish(switchRequested && closeConfirmed && updateClose && closeAttempt != "", CanSwitchVersion);
         }
         finally { _instanceLockStream?.Dispose(); }
     }

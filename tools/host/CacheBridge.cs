@@ -33,26 +33,83 @@ internal static class ProgramCache
         catch {   }
     }
 
-    internal static ResourceCache.Result Sweep(string temp, bool apply)
+    internal static ResourceCache.Result Sweep(string temp, bool apply, bool includeHistory = false)
     {
         var result = new ResourceCache.Result();
         if (!confirmed) return result;
         try
         {
             result = Cache.Sweep(Path.Combine(temp,"AppFiles"),apply);
-            new VersionStore(Root).InterruptedWrites(apply,result);
+            var store = new VersionStore(Root);
+            store.InterruptedWrites(apply,result);
             if (DesktopLaunch.Primary)
             {
-                var store = new VersionStore(Root);
                 using (store.Lock("start",0))
                 {
                     store.Read();
                     if (store.Trial == "") store.Reclaim(apply,result);
                 }
             }
+            SweepHistoryAndPlans(temp, store, apply, includeHistory, result);
         }
         catch { result.Held++; }
         return result;
+    }
+
+    private static void SweepHistoryAndPlans(string temp, VersionStore store, bool apply, bool includeHistory, ResourceCache.Result result)
+    {
+        try
+        {
+            if (apply && Directory.Exists(Root))
+            {
+                var cutoff = DateTime.UtcNow.AddHours(-1);
+                foreach (string plan in Directory.EnumerateFiles(Root, "swap-plan-*.json"))
+                {
+                    try
+                    {
+                        if (File.GetLastWriteTimeUtc(plan) < cutoff) File.Delete(plan);
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            string historyDir = UpdateHandoff.HistoryDirectory(temp);
+            if (!Directory.Exists(historyDir)) return;
+            ManagedFiles.Plain(historyDir);
+            string keepCurrent = store.Current != "" ? VersionStore.Number(store.Current) : DesktopLaunch.Version;
+            string keepPrevious = store.Previous != "" ? VersionStore.Number(store.Previous) : "";
+            string keepPending = store.Pending != "" ? VersionStore.Number(store.Pending) : "";
+            var rx = new System.Text.RegularExpressions.Regex(
+                @"\AKaguya\.Canvas-v([0-9]+(?:\.[0-9]+){1,2})-win-x64-" + BuildConfig.Edition + @"\.exe\z",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            foreach (string file in Directory.EnumerateFiles(historyDir, "*.exe"))
+            {
+                var m = rx.Match(Path.GetFileName(file));
+                if (!m.Success) continue;
+                string ver = m.Groups[1].Value;
+                if (VersionStore.Compare(ver, keepCurrent) == 0 ||
+                    (!string.IsNullOrEmpty(keepPrevious) && VersionStore.Compare(ver, keepPrevious) == 0) ||
+                    (!string.IsNullOrEmpty(keepPending) && VersionStore.Compare(ver, keepPending) == 0))
+                    continue;
+                try
+                {
+                    var info = new FileInfo(file);
+                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    result.Available += info.Length;
+                    if (apply && includeHistory)
+                    {
+                        File.Delete(file);
+                        result.Removed += info.Length;
+                    }
+                }
+                catch { result.Held++; }
+            }
+        }
+        catch { }
     }
 }
 
@@ -133,7 +190,7 @@ internal sealed partial class CanvasForm
             bool imageCleanupComplete = failedCount == 0;
             try
             {
-                var result = await Task.Run(() => ProgramCache.Sweep(temp, true));
+                var result = await Task.Run(() => ProgramCache.Sweep(temp, true, true));
                 freedBytes += result.Removed;
                 failedCount += result.Held;
             }
@@ -173,7 +230,7 @@ internal sealed partial class CanvasForm
         try
         {
             string temp = tempDirectory;
-            var result = await Task.Run(() => ProgramCache.Sweep(temp,true));
+            var result = await Task.Run(() => ProgramCache.Sweep(temp,true,true));
             SendNativeSuccess(requestId,new { removed = result.Removed, held = result.Held + result.Protected });
         }
         finally { programCleanup = false; }

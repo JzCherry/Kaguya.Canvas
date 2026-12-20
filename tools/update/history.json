@@ -1,5 +1,15 @@
 [
   {
+    "version": "9.3",
+    "items": [
+      { "id": "in-place-update-swap", "kind": "新增", "area": "程序更新", "text": "桌面更新改为原地替换当前程序文件并自动重启验收，失败时自动回滚；原版本文件自动归档至程序缓存目录，桌面快捷方式保持稳定名称无需反复重建。", "level": "featured" },
+      { "id": "history-version-switch", "kind": "新增", "area": "历史版本切换", "text": "设置中的历史版本列表支持查看本地已缓存版本并一键切回；本地未下载的历史版本可直接从 GitHub 拉取签名更新包下载并切换。", "level": "featured" },
+      { "id": "offline-ready-switch", "kind": "修复", "area": "更新切换", "text": "修复点击更新并重启时强制二次联网校验导致断网或云端新发版卡死的问题，改为仅核验本地文件完整性即可直接切换。" },
+      { "id": "resume-state-reliability", "kind": "修复", "area": "下载与续传", "text": "持久化暂停或待切换版本的更新日志与下载进度，改用增量哈希加速断点回执写入，修复 0 字节失败误入暂停状态与下载槽位占满卡死问题。" },
+      { "id": "version-window-flexibility", "kind": "优化", "area": "校验与版本兼容", "text": "放宽更新清单时间窗校验以避免时钟偏差或长期未发版误报，并全链路扩展支持三段式版本号。" }
+    ]
+  },
+  {
     "version": "9.2",
     "items": [
       { "id": "comfy-relay-node", "kind": "新增", "area": "转接节点", "text": "画布新增 ComfyUI 兼容本地转接节点，可在激活当前标签页时于本机端口提供接口，供 Photon Studio 等外部软件直接调用画布绘图与局部重绘/扩图；支持自定义端口、蒙版策略、保持指令与跟随外部模型，结果回传和图片处理均在后台线程异步执行。", "level": "featured" },

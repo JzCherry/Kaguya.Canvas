@@ -32,7 +32,7 @@ internal sealed class UpdateFeed
         client.DefaultRequestHeaders.CacheControl = new() { NoCache = true };
     }
 
-    internal Release Verify(byte[] data, DateTimeOffset now)
+    internal Release Verify(byte[] data, DateTimeOffset now, bool historical = false, string? expectedVersion = null)
     {
         if (data.Length > MaxManifest) throw new InvalidDataException();
         var options = new JsonSerializerOptions { AllowDuplicateProperties = false, MaxDepth = 12 };
@@ -45,10 +45,18 @@ internal sealed class UpdateFeed
         var item = JsonSerializer.Deserialize<Release>(body, options) ?? throw new InvalidDataException();
         long time = now.ToUnixTimeSeconds();
         if (item.schema != 1 || item.product != Product || item.runtime != "win-x64" || !VersionStore.ValidVersion(item.version) ||
-            item.issued > time + 300 || item.expires <= time || item.expires <= item.issued ||
-            item.issued < item.expires - 180L * 86400 || item.notes.ValueKind != JsonValueKind.Array ||
+            item.expires <= item.issued || item.notes.ValueKind != JsonValueKind.Array ||
             item.notes.GetArrayLength() is < 1 or > 128)
             throw new InvalidDataException();
+        if (historical)
+        {
+            if (string.IsNullOrEmpty(expectedVersion) || item.version != expectedVersion)
+                throw new InvalidDataException();
+        }
+        else if (item.issued > time + 86400)
+        {
+            throw new InvalidDataException();
+        }
         foreach (var asset in new[] { item.Full, item.Lite })
         {
             if (asset.size is < 1 or > 536870912 || asset.sha256.Length != 64 ||
@@ -96,36 +104,92 @@ internal sealed class UpdateFeed
         if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxManifest)
             throw new InvalidDataException();
         await response.Content.LoadIntoBufferAsync(MaxManifest, token).ConfigureAwait(false);
-        return Verify(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), DateTimeOffset.UtcNow);
+        DateTimeOffset now = response.Headers.Date ?? DateTimeOffset.UtcNow;
+        return Verify(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), now, false, null);
+    }
+
+    internal async Task<Release> CheckVersionAsync(string version, CancellationToken token)
+    {
+        if (!VersionStore.ValidVersion(version)) throw new InvalidDataException();
+        using var response = await OpenAsync(BaseUrl + "download/v" + version + "/update.json", 0, token).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxManifest)
+            throw new InvalidDataException();
+        await response.Content.LoadIntoBufferAsync(MaxManifest, token).ConfigureAwait(false);
+        DateTimeOffset now = response.Headers.Date ?? DateTimeOffset.UtcNow;
+        return Verify(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), now, true, version);
     }
 
     internal sealed class ChangedDownload : IOException { }
 
-    internal async Task DownloadAsync(Release release, string path, Action<long,long> progress, CancellationToken token)
+    private static void TryDeleteQuiet(string path)
     {
-        string receipt = Path.ChangeExtension(Path.GetFullPath(path), ".sha256");
-        bool resume = File.Exists(path);
-        if (resume) ManagedFiles.Plain(path);
-        if (resume != File.Exists(receipt)) throw new ChangedDownload();
-        using var file = new FileStream(path, resume ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, true);
-        ManagedFiles.SingleFile(file);
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException();
-        if (resume)
+        for (int i = 0; i < 3; i++)
         {
-            ManagedFiles.Plain(receipt);
-            if (new FileInfo(receipt).Length != 64 || file.Length > release.Package.size ||
-                VersionStore.Digest(file) != File.ReadAllText(receipt)) throw new ChangedDownload();
-        }
-        try { await TransferAsync(release,file,progress,token).ConfigureAwait(false); }
-        finally
-        {
-            file.Flush(true);
-            file.Position = 0;
-            VersionStore.AtomicWrite(receipt,System.Text.Encoding.ASCII.GetBytes(VersionStore.Digest(file)));
+            try { if (File.Exists(path)) File.Delete(path); return; }
+            catch { if (i < 2) Thread.Sleep(80); }
         }
     }
 
-    private async Task TransferAsync(Release release, FileStream file, Action<long,long> progress, CancellationToken token)
+    internal async Task DownloadAsync(Release release, string path, Action<long,long> progress, CancellationToken token)
+    {
+        string fullPath = Path.GetFullPath(path);
+        string receipt = Path.ChangeExtension(fullPath, ".sha256");
+        bool hasPart = File.Exists(fullPath);
+        if (hasPart) ManagedFiles.Plain(fullPath);
+        bool hasReceipt = File.Exists(receipt);
+        if (hasPart && !hasReceipt && new FileInfo(fullPath).Length == 0)
+        {
+            TryDeleteQuiet(fullPath);
+            hasPart = false;
+        }
+        bool resume = hasPart;
+        if (resume != hasReceipt) throw new ChangedDownload();
+
+        long finalLength = 0;
+        string? lastDigest = null;
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using (var file = new FileStream(fullPath, resume ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, true))
+        {
+            ManagedFiles.SingleFile(file);
+            if ((File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0) throw new IOException();
+            if (resume)
+            {
+                ManagedFiles.Plain(receipt);
+                if (new FileInfo(receipt).Length != 64 || file.Length > release.Package.size)
+                    throw new ChangedDownload();
+                file.Position = 0;
+                byte[] checkBuf = new byte[65536];
+                int read;
+                while ((read = file.Read(checkBuf, 0, checkBuf.Length)) > 0)
+                    hasher.AppendData(checkBuf, 0, read);
+                string expectedReceipt = File.ReadAllText(receipt);
+                if (Convert.ToHexString(hasher.GetCurrentHash()) != expectedReceipt)
+                    throw new ChangedDownload();
+                file.Position = file.Length;
+            }
+            try
+            {
+                lastDigest = await TransferAsync(release, file, hasher, progress, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                finalLength = file.Length;
+                if (finalLength > 0)
+                {
+                    file.Flush(true);
+                    string digest = lastDigest ?? Convert.ToHexString(hasher.GetCurrentHash());
+                    try { VersionStore.AtomicWrite(receipt, System.Text.Encoding.ASCII.GetBytes(digest)); } catch { }
+                }
+            }
+        }
+        if (finalLength == 0)
+        {
+            TryDeleteQuiet(fullPath);
+            TryDeleteQuiet(receipt);
+        }
+    }
+
+    private async Task<string> TransferAsync(Release release, FileStream file, IncrementalHash hasher, Action<long,long> progress, CancellationToken token)
     {
         var asset = release.Package;
         string url = BaseUrl + "download/v" + release.version + "/Kaguya.Canvas-v" + release.version + "-win-x64-" + BuildConfig.Edition + ".exe";
@@ -140,7 +204,12 @@ internal sealed class UpdateFeed
                 if (range?.Unit != "bytes" || range.From != file.Length || range.To != asset.size - 1 || range.Length != asset.size)
                     throw new InvalidDataException();
             }
-            else file.SetLength(0);
+            else
+            {
+                file.SetLength(0);
+                file.Position = 0;
+                _ = hasher.GetHashAndReset();
+            }
             if (response.Content.Headers.ContentLength is long length && length != asset.size - file.Length)
                 throw new InvalidDataException();
             using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -155,6 +224,7 @@ internal sealed class UpdateFeed
                 if (count == 0) break;
                 if (file.Position + count > asset.size) throw new InvalidDataException();
                 await file.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                hasher.AppendData(buffer, 0, count);
                 if (timer.ElapsedMilliseconds < 300) continue;
                 progress(file.Position, (file.Position - start) * 1000 / timer.ElapsedMilliseconds);
                 start = file.Position;
@@ -162,12 +232,13 @@ internal sealed class UpdateFeed
             }
         }
         if (file.Length != asset.size) throw new EndOfStreamException();
-        file.Position = 0;
-        if (VersionStore.Digest(file) != asset.sha256)
+        string actualDigest = Convert.ToHexString(hasher.GetHashAndReset());
+        if (actualDigest != asset.sha256)
         {
             file.SetLength(0);
             throw new CryptographicException();
         }
         token.ThrowIfCancellationRequested();
+        return actualDigest;
     }
 }

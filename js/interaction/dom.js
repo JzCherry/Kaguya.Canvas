@@ -13,7 +13,7 @@ window.navigatorMap = document.getElementById('navigator-map');
 window.CANVAS_VERSION = (() => {
     const pathMatch = decodeURIComponent(window.location.pathname || '').match(/_V(\d+(?:\.\d+)*)/i);
     const titleMatch = document.title.match(/v(\d+(?:\.\d+)+)/i);
-    const version = pathMatch?.[1] || titleMatch?.[1] || '9.2';
+    const version = pathMatch?.[1] || titleMatch?.[1] || '9.3';
     return `v${version}`;
 })();
 

@@ -3,14 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>辉夜姬.Canvas v9.2</title>
+    <title>辉夜姬.Canvas v9.3</title>
     <link rel="icon" type="image/webp" href="assets/app-icon.webp">
     <link rel="stylesheet" href="css/base.css?v=9.2">
     <link rel="stylesheet" href="css/canvas-ui.css?v=9.0">
     <link rel="stylesheet" href="css/dock-customizer.css?v=9.0">
     <link rel="stylesheet" href="css/nodes.css?v=9.2">
     <link rel="stylesheet" href="css/sketch-pad.css?v=9.0">
-    <link rel="stylesheet" href="css/modals.css?v=9.2">
+    <link rel="stylesheet" href="css/modals.css?v=9.3">
     <link rel="stylesheet" href="css/debug-monitor.css?v=9.0">
     <link rel="stylesheet" href="css/canvas-themes.css?v=9.2">
 </head>
@@ -302,11 +302,11 @@
                             </button>
                             <button type="button" class="btn btn-primary update-btn-inline" data-update="open">
                                 <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
-                                <span>打开新版</span>
+                                <span id="update-open-label">更新并重启</span>
                             </button>
                             <button type="button" class="btn btn-cancel update-btn-inline" data-update="folder">
                                 <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
-                                <span>打开所在文件夹</span>
+                                <span>打开缓存文件夹</span>
                             </button>
                             <button type="button" class="btn btn-cancel update-btn-inline" data-update="cancel">
                                 <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -329,7 +329,7 @@
                             <div class="settings-group-item">
                                 <div class="settings-group-main">
                                     <span class="settings-item-title">桌面快捷方式</span>
-                                    <p class="settings-item-desc">更新成功后自动指向新版，保留你修改过的名称。</p>
+                                    <p class="settings-item-desc">创建指向当前画布程序的桌面快捷方式，原地更新后自动保持有效。</p>
                                 </div>
                                 <div class="settings-group-action">
                                     <button type="button" class="btn btn-cancel update-btn-inline" id="update-shortcut">
@@ -2081,6 +2081,6 @@
         <div class="update-content update-summary-body" id="update-changes"></div>
         <form method="dialog" class="modal-footer update-summary-footer"><button class="btn btn-primary update-summary-ok" autofocus>知道了</button></form>
     </dialog>
-    <script src="js/features/desktop-update.js?v=9.2"></script>
+    <script src="js/features/desktop-update.js?v=9.3"></script>
 </body>
 </html>

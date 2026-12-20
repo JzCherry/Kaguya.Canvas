@@ -514,6 +514,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (UpdateHandoff.TryRunSwapHelper()) return;
         using var session = DesktopLaunch.Enter();
         if (session.Blocked) return;
         string[] cleanedArgs = args
@@ -543,11 +544,11 @@ internal static class Program
         CanvasForm.ApplyPendingMainDirectory();
         using var form = new CanvasForm(initialPath, initialImagePaths, SingleInstancePipeName);
         Application.Run(form);
-        string target = form.FinishDesktopUpdate();
-        if (target.Length != 0)
+        UpdateHandoff.SwapRequest? swap = form.FinishDesktopUpdate();
+        if (swap != null)
         {
             singleInstanceMutex.Dispose();
-            session.Switch(target);
+            session.Switch(swap, CanvasForm.GetConfiguredTempDirectory());
         }
     }
 
@@ -2811,8 +2812,11 @@ internal sealed partial class CanvasForm : Form
         string resources = Path.Combine(resolvedTemp, "AppFiles");
         long localAssets = Directory.Exists(resources) && (File.GetAttributes(resources) & FileAttributes.ReparsePoint) == 0
             ? CalculateDirectorySize(resources) : 0;
+        string versionHistoryDir = Path.Combine(resolvedTemp, "VersionHistory");
+        long versionHistorySize = Directory.Exists(versionHistoryDir) && (File.GetAttributes(versionHistoryDir) & FileAttributes.ReparsePoint) == 0
+            ? CalculateDirectorySize(versionHistoryDir) : 0;
         var cache = ProgramCache.Sweep(resolvedTemp,false);
-        long historyImageSize = Math.Max(0, totalTempSize - stagingSize - localAssets);
+        long historyImageSize = Math.Max(0, totalTempSize - stagingSize - localAssets - versionHistorySize);
 
         return new
         {
@@ -2822,7 +2826,7 @@ internal sealed partial class CanvasForm : Form
             {
                 stagingSizeBytes = stagingSize,
                 historySizeBytes = historyImageSize,
-                programSizeBytes = localAssets + cache.Outside,
+                programSizeBytes = localAssets + versionHistorySize + cache.Outside,
                 programAvailableBytes = cache.Available,
                 tempSizeBytes = totalTempSize
             }

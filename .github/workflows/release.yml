@@ -36,13 +36,18 @@ jobs:
         id: meta
         run: |
           $html = Get-Content -LiteralPath 'index.html' -Raw -Encoding UTF8
-          if ($html -cnotmatch '<title>[^<]*?[vV](\d+\.\d+)</title>') { throw 'Invalid version.' }
+          if ($html -cnotmatch '<title>[^<]*?[vV](\d+\.\d+(?:\.\d+)?)</title>') { throw 'Invalid version.' }
           $ver = $Matches[1]
           $tags = @(git tag --list 'v*')
           if ($LASTEXITCODE) { throw 'Cannot check release tags.' }
           if ($tags -contains "v$ver") { exit 0 }
+          $normVer = [version]($(if ($ver.Split('.').Count -eq 2) { "$ver.0" } else { $ver }))
           foreach ($tag in $tags) {
-            if ($tag -match '^v(\d+\.\d+)$' -and [version]$Matches[1] -ge [version]$ver) { throw 'Version must increase.' }
+            if ($tag -match '^v(\d+\.\d+(?:\.\d+)?)$') {
+              $tv = $Matches[1]
+              $normTag = [version]($(if ($tv.Split('.').Count -eq 2) { "$tv.0" } else { $tv }))
+              if ($normTag -ge $normVer) { throw 'Version must increase.' }
+            }
           }
           $keyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Convert]::FromBase64String($env:KAGUYA_UPDATE_PUBLIC_KEY)))
           "version=$ver" >> $env:GITHUB_OUTPUT

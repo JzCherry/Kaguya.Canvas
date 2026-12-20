@@ -19,17 +19,32 @@ namespace KaguyaCanvasHost
 
         internal VersionStore(string root) { Root = Path.GetFullPath(root); }
         internal static string Number(string id) { return id.Split('-')[0]; }
+        internal static Version ParseVersion(string version)
+        {
+            string[] parts = version.Split('.');
+            int major = int.Parse(parts[0]);
+            int minor = parts.Length > 1 ? int.Parse(parts[1]) : 0;
+            int patch = parts.Length > 2 ? int.Parse(parts[2]) : 0;
+            return new Version(major, minor, patch, 0);
+        }
+        internal static int Compare(string a, string b)
+        {
+            if (a == b) return 0;
+            if (string.IsNullOrEmpty(a)) return -1;
+            if (string.IsNullOrEmpty(b)) return 1;
+            return ParseVersion(Number(a)).CompareTo(ParseVersion(Number(b)));
+        }
         internal static bool Newer(string a, string b)
         {
-            return a != "" && (b == "" || new Version(Number(a)) > new Version(Number(b)));
+            return a != "" && (b == "" || Compare(a, b) > 0);
         }
         internal static bool ValidVersion(string version)
         {
-            return Regex.IsMatch(version, @"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\z");
+            return version != null && Regex.IsMatch(version, @"\A(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4}))?\z");
         }
         internal static bool ValidId(string id)
         {
-            return id != null && id.Length <= 76 && ValidVersion(Number(id)) && Regex.IsMatch(id, @"\A[0-9.]+-[A-F0-9]{64}\z");
+            return id != null && id.Length <= 86 && ValidVersion(Number(id)) && Regex.IsMatch(id, @"\A[0-9.]+-[A-F0-9]{64}\z");
         }
         private static void Validate(string id)
         {
@@ -159,21 +174,60 @@ namespace KaguyaCanvasHost
             }
             catch { input.Dispose(); throw; }
         }
+        internal string SnapshotRaw()
+        {
+            return string.Join("\n", Current, Previous, Pending, Failed, Trial, Notice, Retired) + "\n";
+        }
+        internal void RestoreRaw(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return;
+            string[] v = raw.Replace("\r\n", "\n").Split('\n');
+            if (v.Length > 7 && v[7] == "") v = v.Take(7).ToArray();
+            if (v.Length != 7 || v.Any(id => id != "" && !ValidId(id))) return;
+            Current = v[0]; Previous = v[1]; Pending = v[2]; Failed = v[3];
+            Trial = v[4]; Notice = v[5]; Retired = v[6];
+            Save();
+        }
+        internal void ApplySwitched(string targetId, string previousId, bool isUpgrade)
+        {
+            Validate(targetId);
+            if (previousId != "") Validate(previousId);
+            Trial = "";
+            Pending = "";
+            Notice = "";
+            Retired = "";
+            if (isUpgrade && Newer(targetId, previousId))
+            {
+                Previous = previousId;
+                Current = targetId;
+            }
+            else
+            {
+
+                Current = targetId;
+                Previous = "";
+                if (Failed != "" && !Newer(targetId, Failed)) Failed = "";
+            }
+            if (Previous != "" && !Newer(Current, Previous)) Previous = "";
+            Save();
+        }
 
         internal bool Confirm(string id, bool trial)
         {
             Validate(id);
             if (trial && (id != Trial || id != Pending)) throw new InvalidDataException();
-            if (Newer(Current,id) || (Current != id && Number(Current) == Number(id))) return false;
             if (Trial != "" && Trial != id) Failed = Notice = Retired = Trial;
             Trial = "";
             if (Current != id)
             {
-                Previous = Current;
+                if (Newer(id, Current)) Previous = Current;
+                else Previous = "";
                 Current = id;
                 Notice = "";
             }
-            if (!Newer(Pending,Current) || !Newer(Pending,Failed)) Pending = "";
+            if (Previous != "" && !Newer(Current, Previous)) Previous = "";
+            if (Failed != "" && !Newer(Current, Failed) && trial) Failed = "";
+            if (Pending != "" && (!Newer(Pending, Current) || (Failed != "" && !Newer(Pending, Failed)))) Pending = "";
             Save();
             return true;
         }
@@ -234,7 +288,7 @@ namespace KaguyaCanvasHost
             foreach (var path in Directory.EnumerateFiles(Root,"*.write-*.tmp*").ToArray())
             {
                 var match = Regex.Match(Path.GetFileName(path),
-                    @"\A(?:programs\.txt|versions\.(?:txt|bak)|updates\.json|download(?:\.retry)?\.sha256|shortcut\.json|assets\.keep|assets-[a-f0-9]{16}-[a-f0-9]{32}\.map)\.write-([A-F0-9]{64})\.tmp(?:\.retry)?\z");
+                    @"\A(?:programs\.txt|versions\.(?:txt|bak)|updates\.json|download(?:-[a-f0-9]{8}|\.retry)?\.sha256|shortcut\.json|assets\.keep|assets-[a-f0-9]{16}-[a-f0-9]{32}\.map)\.write-([A-F0-9]{64})\.tmp(?:\.retry)?\z");
                 if (!match.Success) continue;
                 try
                 {
@@ -254,8 +308,27 @@ namespace KaguyaCanvasHost
             bool changed = false;
             foreach (var id in list.ToArray())
             {
-                if (id == Current || id == Previous || id == Pending ||
-                    (id != Retired && !Newer(Previous,id)) || Maintenance.Referenced(Root,Exe(id))) continue;
+                if (id == Current || id == Previous || id == Pending) continue;
+                bool isRetired = id == Retired;
+                if (!isRetired)
+                {
+
+                    try
+                    {
+                        foreach (var path in new[] { Exe(id) + ".staging.retry", Exe(id) + ".staging" })
+                        {
+                            if (!File.Exists(path)) continue;
+                            long length = ManagedFiles.RemoveChecked(path,id.Split('-')[1],apply);
+                            report.Outside += length;
+                            report.Available += length;
+                            if (apply) report.Removed += length;
+                        }
+                    }
+                    catch (InvalidDataException) { report.Protected++; }
+                    catch (Exception) { report.Held++; }
+                    continue;
+                }
+                if (Maintenance.Referenced(Root,Exe(id))) continue;
                 try
                 {
                     foreach (var path in new[] { Exe(id), Exe(id) + ".staging.retry", Exe(id) + ".staging" })

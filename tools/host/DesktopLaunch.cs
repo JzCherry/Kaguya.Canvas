@@ -14,6 +14,7 @@ internal sealed class DesktopLaunch : IDisposable
     internal static string Identity { get; private set; } = "";
     internal bool Blocked { get; private set; }
     private static EventWaitHandle? ready;
+    private static EventWaitHandle? swapReady;
     private FileStream? lease;
 
     internal static DesktopLaunch Enter()
@@ -22,6 +23,8 @@ internal sealed class DesktopLaunch : IDisposable
         if (!Enabled) return session;
         string? token = Environment.GetEnvironmentVariable("CANVAS_UPDATE_READY");
         Environment.SetEnvironmentVariable("CANVAS_UPDATE_READY",null);
+        string? swapToken = Environment.GetEnvironmentVariable("CANVAS_SWAP_VERIFY");
+        Environment.SetEnvironmentVariable("CANVAS_SWAP_VERIFY",null);
         var store = new VersionStore(Root);
         try
         {
@@ -36,6 +39,11 @@ internal sealed class DesktopLaunch : IDisposable
                     !Guid.TryParseExact(token,"N",out _) ||
                     !EventWaitHandle.TryOpenExisting("CanvasReady_" + token,out ready))
                     throw new InvalidDataException();
+            }
+            else if (!string.IsNullOrEmpty(swapToken) && Guid.TryParseExact(swapToken,"N",out _))
+            {
+                try { EventWaitHandle.TryOpenExisting("CanvasSwapReady_" + swapToken, out swapReady); }
+                catch { }
             }
             try { session.lease = store.Lock("run",0); Primary = true; }
             catch (IOException) when (!trial)
@@ -63,48 +71,17 @@ internal sealed class DesktopLaunch : IDisposable
         return store.Confirm(Identity, Trial);
     }
 
-    internal static void Ready() => ready?.Set();
+    internal static void Ready()
+    {
+        try { ready?.Set(); } catch { }
+        try { swapReady?.Set(); } catch { }
+    }
 
-    internal void Switch(string target)
+    internal void Switch(UpdateHandoff.SwapRequest request, string tempDir)
     {
         var store = new VersionStore(Root);
-        try
-        {
-            using (store.Lock("switch",0))
-            {
-                using (store.Lock("start",100))
-                {
-                    store.Read();
-                    if (store.Current != Identity || store.Pending != target || store.Trial != "")
-                        throw new InvalidDataException();
-                    store.Trial = target;
-                    store.Save();
-                }
-                Dispose();
-                if (UpdateHandoff.Open(store,target)) return;
-                using (store.Lock("start",100))
-                {
-                    store.Read();
-                    if (store.Running() || store.Current == target) return;
-                    store.Reject();
-                }
-            }
-        }
-        catch
-        {
-            Dispose();
-            if (store.Running()) return;
-        }
-
-        try
-        {
-            using var input = File.OpenRead(Executable);
-            if (Identity != Version + "-" + VersionStore.Digest(input)) throw new InvalidDataException();
-            using var previous = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Executable)
-                { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Executable)! });
-            if (previous == null) throw new IOException();
-        }
-        catch { MessageBox.Show("未能切换版本，请从原文件重新打开画布。","Canvas"); }
+        Dispose();
+        UpdateHandoff.LaunchSwap(store, tempDir, Executable, Identity, Version, request);
     }
 
     public void Dispose()
@@ -112,5 +89,7 @@ internal sealed class DesktopLaunch : IDisposable
         lease?.Dispose();
         ready?.Dispose();
         ready = null;
+        swapReady?.Dispose();
+        swapReady = null;
     }
 }

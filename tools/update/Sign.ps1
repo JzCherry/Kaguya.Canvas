@@ -1,8 +1,8 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Directory)
 $ErrorActionPreference = 'Stop'
 $history = Get-Content -LiteralPath "$PSScriptRoot/history.json" -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
-if ($Version -cnotmatch '^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$' -or $history[0].version -cne $Version) {
+if ($Version -cnotmatch '^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})(?:\.(0|[1-9]\d{0,4}))?$' -or $history[0].version -cne $Version) {
     throw 'Missing reviewed notes for this release.'
 }
 $issued = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()

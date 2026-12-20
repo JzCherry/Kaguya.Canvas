@@ -6,10 +6,36 @@
     const actions = [...document.querySelectorAll('[data-update]')];
     const mb = bytes => (bytes / 1048576).toFixed(1) + ' MB';
     const compare = (a, b) => {
-        const [major, minor] = a.split('.').map(Number);
-        const [other, patch] = b.split('.').map(Number);
-        return major - other || minor - patch;
+        const pa = String(a || '').split('.').map(Number);
+        const pb = String(b || '').split('.').map(Number);
+        const len = Math.max(pa.length, pb.length);
+        for (let i = 0; i < len; i++) {
+            const diff = (pa[i] || 0) - (pb[i] || 0);
+            if (diff) return diff;
+        }
+        return 0;
     };
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function createSvgIcon(paths) {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('class', 'svg-icon');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        for (const d of paths) {
+            const p = document.createElementNS(SVG_NS, 'path');
+            p.setAttribute('d', d);
+            svg.appendChild(p);
+        }
+        return svg;
+    }
+    const ICON_SWITCH_BACK = ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'];
+    const ICON_CLOUD_DOWNLOAD = ['M12 13v8l-4-4', 'm12 21 4-4', 'M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284'];
 
     function list(items) {
         const ol = document.createElement('ol');
@@ -89,38 +115,138 @@
         setTimeout(show, 1200);
     }
 
+    function renderHistory(state) {
+        const container = byId('history');
+        if (!container) return;
+        const cachedList = Array.isArray(state.cachedVersions) ? state.cachedVersions : [];
+        const cachedSet = new Set(cachedList);
+        const historyRows = Array.isArray(state.history) ? state.history : [];
+        const knownVersions = new Set(historyRows.map(r => r.version));
+        const extraRows = cachedList
+            .filter(v => !knownVersions.has(v))
+            .map(v => ({ version: v, items: [], cachedOnly: true }));
+        const allRows = [...extraRows, ...historyRows].sort((a, b) => compare(b.version, a.version));
+        const busy = state.phase === 'downloading' || state.phase === 'checking';
+        const unavailable = state.phase === 'unavailable';
+        const frag = document.createDocumentFragment();
+
+        for (const row of allRows) {
+            const isCurrent = compare(row.version, state.version) === 0;
+            const isCached = cachedSet.has(row.version);
+            const isTargetBusy = busy && state.target === row.version;
+            const isTargetReady = state.phase === 'ready' && state.target === row.version;
+
+            const heading = document.createElement('div');
+            heading.className = 'update-history-version-head';
+
+            const labelGroup = document.createElement('span');
+            labelGroup.className = 'update-history-version-label';
+            const verText = document.createElement('span');
+            verText.className = 'update-history-ver';
+            verText.textContent = 'v' + row.version;
+            labelGroup.appendChild(verText);
+
+            if (isCurrent) {
+                const badge = document.createElement('span');
+                badge.className = 'update-history-badge is-current';
+                badge.textContent = '当前版本';
+                labelGroup.appendChild(badge);
+            } else if (isCached) {
+                const badge = document.createElement('span');
+                badge.className = 'update-history-badge is-cached';
+                badge.textContent = '本地缓存';
+                labelGroup.appendChild(badge);
+            }
+
+            const divider = document.createElement('span');
+            divider.className = 'update-history-divider';
+            divider.setAttribute('aria-hidden', 'true');
+
+            heading.append(labelGroup, divider);
+
+            if (!isCurrent) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'update-history-switch-btn';
+                if (isCached || isTargetReady) btn.classList.add('is-cached');
+                btn.disabled = unavailable || busy;
+                if (isTargetBusy) {
+                    btn.append(document.createTextNode(state.phase === 'checking' ? '校验中…' : '下载中…'));
+                } else if (isCached || isTargetReady) {
+                    btn.append(createSvgIcon(ICON_SWITCH_BACK), document.createTextNode('切换到此版本'));
+                    btn.onclick = async () => {
+                        if (isTargetReady) {
+                            void send('open');
+                            return;
+                        }
+                        const ok = typeof window.showCustomConfirm === 'function'
+                            ? await window.showCustomConfirm(
+                                `将原地替换当前程序文件为 v${row.version} 并重启。当前版本会保留在程序缓存目录中，随时可再切回。`,
+                                `切换到 v${row.version}`,
+                                '立即切换'
+                            )
+                            : window.confirm(`确认切换到 v${row.version}？当前版本将保留在程序缓存目录中。`);
+                        if (ok) void send('switchVersion', [], row.version);
+                    };
+                } else {
+                    btn.append(createSvgIcon(ICON_CLOUD_DOWNLOAD), document.createTextNode('从云端获取'));
+                    btn.onclick = () => void send('fetchVersion', [], row.version);
+                }
+                heading.appendChild(btn);
+            }
+
+            frag.appendChild(heading);
+            if (row.cachedOnly) {
+                const note = document.createElement('p');
+                note.className = 'update-history-cached-note';
+                note.textContent = '本地缓存的历史版本，可直接切回。';
+                frag.appendChild(note);
+            } else if (row.items && row.items.length) {
+                frag.appendChild(list(row.items));
+            }
+        }
+        container.replaceChildren(frag);
+    }
+
     const visible = {
         available: ['download', 'later'], downloading: ['pause', 'cancel'],
         paused: ['resume', 'cancel'], ready: ['open', 'folder', 'cancel']
     };
-    let lastNotes, lastMessage;
+    let lastNotes, lastMessage, lastHistoryKey;
     function render(state) {
         if (state.error) { showToast(state.error); return; }
-        const { phase, version, edition, target, bytes, speed, size, issued, message, hint } = state;
+        const { phase, version, edition, target, bytes, speed, size, issued, message, hint, isHistoryTarget } = state;
         const status = {
             idle: '当前版本更新日志', checking: '正在检查更新…', current: '已是最新版本',
             blocked: '已暂停更新', unavailable: '暂时无法检查更新',
-            available: '发现新版本 v' + target, ready: '已下载并校验 v' + target,
-            downloading: '正在下载 v' + target, paused: '已暂停下载 v' + target
+            available: '发现新版本 v' + target,
+            ready: (isHistoryTarget ? '已准备就绪 v' : '已下载并校验 v') + target,
+            downloading: '正在下载 v' + target,
+            paused: '已暂停下载 v' + target
         };
         const downloading = phase === 'downloading';
+        const showProgress = downloading || (phase === 'paused' && size > 0 && bytes > 0);
         tab.hidden = false;
         if (statusCard) statusCard.dataset.phase = phase;
-        document.body.classList.toggle('canvas-update-available', !!target);
+        document.body.classList.toggle('canvas-update-available', !!target && !isHistoryTarget);
         byId('version').textContent = '当前版本 v' + version + ' · ' + (edition === 'Lite' ? '轻量版' : '完整版');
         const autoInput = byId('auto');
         autoInput.checked = state.auto;
         autoInput.disabled = phase === 'unavailable';
         autoInput.closest('.toggle-switch')?.classList.toggle('is-disabled', phase === 'unavailable');
         byId('shortcut').disabled = phase === 'unavailable';
-        byId('status').textContent = status[phase];
+        byId('status').textContent = status[phase] || '当前版本更新日志';
+        const openLabel = byId('open-label');
+        if (openLabel) openLabel.textContent = isHistoryTarget && target ? '切换到 v' + target : '更新并重启';
         const progress = byId('progress');
-        progress.hidden = !downloading;
+        progress.hidden = !showProgress;
         progress.max = size || 1;
         progress.value = bytes || 0;
         const description = downloading ? mb(bytes) + ' / ' + mb(size) + ' · ' + mb(speed) + '/s'
-            : phase === 'ready' ? '点“打开新版”将关闭当前画布并尝试新版。普通退出不会切换。'
-            : size ? new Date(issued * 1000).toLocaleDateString('zh-CN') + ' · ' + mb(size) : '';
+            : (phase === 'paused' && size > 0 && bytes > 0) ? '已下载 ' + mb(bytes) + ' / ' + mb(size) + ' · 已暂停'
+            : phase === 'ready' ? '将替换原程序文件并重启，原版本会移入程序缓存目录；普通退出不会切换。'
+            : (size && issued) ? new Date(issued * 1000).toLocaleDateString('zh-CN') + ' · ' + mb(size)
+            : size ? mb(size) : '';
         byId('message').textContent = message || description;
         for (const button of actions) {
             const action = button.dataset.update;
@@ -133,20 +259,26 @@
             const notes = state.notes || (!target && state.history.find(row => row.version === version)?.items);
             byId('notes').replaceChildren(...(notes ? [list(notes)] : []));
         }
-        if (!byId('history').childElementCount) {
-            for (const row of state.history) {
-                const heading = document.createElement('h4');
-                heading.textContent = 'v' + row.version;
-                byId('history').append(heading, list(row.items));
-            }
+        const historyKey = JSON.stringify([
+            state.version,
+            state.phase,
+            state.target,
+            state.cachedVersions || [],
+            (state.history || []).map(r => r.version)
+        ]);
+        if (lastHistoryKey !== historyKey) {
+            lastHistoryKey = historyKey;
+            renderHistory(state);
         }
         if (hint || (message && message !== lastMessage)) showToast(hint || message);
         lastMessage = message;
         afterStartup(state);
     }
 
-    async function send(action, seen = []) {
-        try { render(await window.nativeBridge.request('desktopUpdate', { action, seen })); }
+    async function send(action, seen = [], version = '') {
+        const payload = { action, seen };
+        if (version) payload.version = version;
+        try { render(await window.nativeBridge.request('desktopUpdate', payload)); }
         catch (error) { showToast(error?.message || '未完成操作，请稍后重试'); }
     }
     byId('shortcut').onclick = () => send('shortcut');
