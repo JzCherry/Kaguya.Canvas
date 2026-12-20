@@ -679,6 +679,7 @@
             z-index: 190;
             backdrop-filter: blur(12px);
             transform-origin: top center;
+            cursor: pointer;
         }
         .ai-param-menu.open .ai-param-options {
             display: grid;
@@ -719,7 +720,8 @@
         .crop-ratio-select-wrap .ai-param-option:first-child { border-top-right-radius: var(--radius-sm); }
         .node-ai-ratio .ai-param-option:last-child,
         .crop-ratio-select-wrap .ai-param-option:last-child { border-bottom-left-radius: var(--radius-sm); }
-        .ai-param-option:hover {
+        .ai-param-option:hover,
+        .ai-param-option.is-drag-hover {
             background: #eff6ff;
             border-color: rgba(191,219,254,0.94);
             color: var(--accent);
@@ -1302,6 +1304,7 @@
             max-height: 360px;
             overflow: hidden;
             transform-origin: top center;
+            cursor: default;
         }
         .ai-model-selector .ms-dropdown { left: 0; right: auto; width: min(420px, 95vw); }
         .ms-dropdown.show {
@@ -1420,7 +1423,8 @@
             border-bottom-left-radius: max(var(--radius-sm), calc(var(--radius-lg) - 6px));
             border-bottom-right-radius: max(var(--radius-sm), calc(var(--radius-lg) - 6px));
         }
-        .ms-item:hover {
+        .ms-item:hover,
+        .ms-item.is-drag-hover {
             background: var(--accent-soft);
         }
         .ms-item:active {
@@ -3948,7 +3952,9 @@
         #canvas-viewport .node .ai-param-trigger:hover,
         #canvas-viewport .node .ai-param-menu.open .ai-param-trigger,
         #canvas-viewport .node .ai-param-option:hover,
+        #canvas-viewport .node .ai-param-option.is-drag-hover,
         #canvas-viewport .node .ms-item:hover,
+        #canvas-viewport .node .ms-item.is-drag-hover,
         #canvas-viewport .node .processor-preset-chip:hover,
         #canvas-viewport .node .folder-option:hover,
         #canvas-viewport .node .crop-square-toggle:hover {
@@ -4554,3 +4560,182 @@
             animation-play-state: paused !important;
         }
 
+
+
+.relay-bridge-panel {
+    margin: 0 0 8px 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(148, 163, 184, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-primary, #1f2937);
+}
+.relay-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+}
+.relay-row-main {
+    justify-content: space-between;
+}
+.relay-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    background: rgba(100, 116, 139, 0.14);
+    color: #475569;
+}
+.relay-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #94a3b8;
+    flex-shrink: 0;
+}
+.relay-status-badge.status-running {
+    background: rgba(34, 197, 94, 0.14);
+    color: #15803d;
+}
+.relay-status-badge.status-running .relay-status-dot {
+    background: #22c55e;
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.22);
+}
+.relay-status-badge.status-conflict,
+.relay-status-badge.status-offline {
+    background: rgba(239, 68, 68, 0.12);
+    color: #b91c1c;
+}
+.relay-status-badge.status-conflict .relay-status-dot,
+.relay-status-badge.status-offline .relay-status-dot {
+    background: #ef4444;
+}
+.relay-addr-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
+    padding: 2px 4px 2px 7px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(255, 255, 255, 0.65);
+}
+.relay-addr-prefix {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    opacity: 0.72;
+    white-space: nowrap;
+}
+.relay-port-input {
+    width: 58px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 1px 2px;
+    outline: none;
+}
+.relay-copy-btn {
+    border: none;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--accent, #2563eb);
+    background: rgba(37, 99, 235, 0.1);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.relay-copy-btn:hover {
+    background: rgba(37, 99, 235, 0.18);
+}
+.relay-switch {
+    position: relative;
+    display: inline-block;
+    width: 32px;
+    height: 18px;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+.relay-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+.relay-switch-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(100, 116, 139, 0.36);
+    transition: background 0.18s ease;
+}
+.relay-switch-track::before {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    left: 2px;
+    top: 2px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    transition: transform 0.18s ease;
+}
+.relay-switch input:checked + .relay-switch-track {
+    background: #22c55e;
+}
+.relay-switch input:checked + .relay-switch-track::before {
+    transform: translateX(14px);
+}
+.relay-row-opts {
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.relay-opt-select-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    opacity: 0.9;
+}
+.relay-strategy-select {
+    font-size: 11px;
+    padding: 2px 5px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(255, 255, 255, 0.72);
+    color: inherit;
+    outline: none;
+}
+.relay-opt-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+.relay-note {
+    font-size: 10.5px;
+    opacity: 0.68;
+    line-height: 1.35;
+    word-break: break-word;
+}
+.relay-note.is-error {
+    color: #dc2626;
+    opacity: 1;
+}

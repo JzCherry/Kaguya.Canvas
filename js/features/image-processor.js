@@ -1339,24 +1339,56 @@ function bindImageProcessorNode(el, node) {
     const bindProcessorParamMenu = (menu, onSelect) => {
         const trigger = menu.querySelector('.ai-param-trigger');
         const options = menu.querySelectorAll('.ai-param-option');
-        if (trigger) {
-            trigger.addEventListener('mousedown', () => {
-                if (typeof focusNodeSelection === 'function') focusNodeSelection(node.id);
-            });
-        }
         const isMenuDisabled = () => menu.classList.contains('disabled') || !!menu.closest('.processor-grid-controls.disabled') || !!trigger?.disabled;
-        if (trigger) trigger.addEventListener('click', e => {
-            e.stopPropagation();
-            if (isMenuDisabled()) {
+        if (trigger) {
+            const openProcessorMenu = () => {
+                document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
+                    dropdownEl.classList.remove('show');
+                    dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
+                });
+                document.querySelectorAll('.ai-param-menu.open').forEach(openMenu => {
+                    if (openMenu !== menu) {
+                        openMenu.classList.remove('open');
+                        openMenu.closest('.node')?.classList.remove('param-dropdown-open');
+                    }
+                });
+                menu.classList.add('open');
+                el.classList.add('param-dropdown-open');
+                requestAnimationFrame(() => window.KaguyaMotion?.enhanceDropdown?.(menu.querySelector('.ai-param-options'), '.ai-param-option'));
+            };
+            const closeProcessorMenu = () => {
                 menu.classList.remove('open');
                 el.classList.remove('param-dropdown-open');
-                return;
+            };
+            if (window.KaguyaDropdownHold?.bindTrigger) {
+                window.KaguyaDropdownHold.bindTrigger({
+                    trigger,
+                    menuRoot: menu,
+                    getPanel: () => menu.querySelector('.ai-param-options'),
+                    itemSelector: '.ai-param-option',
+                    isDisabled: isMenuDisabled,
+                    isOpen: () => menu.classList.contains('open'),
+                    onBeforeMouseDown: () => {
+                        if (typeof focusNodeSelection === 'function') focusNodeSelection(node.id);
+                    },
+                    open: openProcessorMenu,
+                    close: closeProcessorMenu
+                });
+            } else {
+                trigger.addEventListener('mousedown', () => {
+                    if (typeof focusNodeSelection === 'function') focusNodeSelection(node.id);
+                });
+                trigger.addEventListener('click', e => {
+                    e.stopPropagation();
+                    if (isMenuDisabled()) {
+                        closeProcessorMenu();
+                        return;
+                    }
+                    if (menu.classList.contains('open')) closeProcessorMenu();
+                    else openProcessorMenu();
+                });
             }
-            const shouldOpen = !menu.classList.contains('open');
-            document.querySelectorAll('.ai-param-menu.open').forEach(openMenu => openMenu.classList.remove('open'));
-            menu.classList.toggle('open', shouldOpen);
-            el.classList.toggle('param-dropdown-open', shouldOpen);
-        });
+        }
         options.forEach(option => option.addEventListener('click', e => {
             e.stopPropagation();
             if (isMenuDisabled()) return;

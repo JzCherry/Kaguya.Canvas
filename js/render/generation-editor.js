@@ -387,33 +387,67 @@ const bindGenerationEditor = (() => {
 
         if (msTrigger && msDropdown) {
             if (node.type === 'ai') bindLovartMenu(msList, msSearch, node);
-            const togglePicker = e => {
-                e.stopPropagation();
-                focusNodeSelection(node.id);
-                const isShowing = msDropdown.classList.contains('show');
+            const closeModelDropdown = () => {
+                msDropdown.classList.remove('show');
+                el.classList.remove('model-dropdown-open');
+            };
+            const focusModelSearch = () => {
+                setTimeout(() => { if (msDropdown.classList.contains('show')) msSearch?.focus(); }, 30);
+            };
+            const openModelDropdown = ({ autoFocusSearch = true } = {}) => {
                 document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
                     dropdownEl.classList.remove('show');
                     dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
                 });
-                if (!isShowing) {
-                    if (lovartDrawing.loadingModel(node)) {
-                        lovartDrawing.cancelSelection(node);
-                        syncLovartSelection(el, node);
-                    }
-                    msDropdown.classList.add('show');
-                    el.classList.add('model-dropdown-open');
-                    if (msList.dataset.page === 'lovart') {
-                        msList.dataset.page = '';
-                        msSearch.placeholder = '搜索模型...';
-                        msSearch.value = '';
-                    }
-                    renderDropdownList(msList, node.id, '');
-                    setTimeout(() => { if (msDropdown.classList.contains('show')) msSearch.focus(); }, 50);
+                document.querySelectorAll('.ai-param-menu.open').forEach(menu => {
+                    menu.classList.remove('open');
+                    menu.closest('.node')?.classList.remove('param-dropdown-open');
+                });
+                if (lovartDrawing.loadingModel(node)) {
+                    lovartDrawing.cancelSelection(node);
+                    syncLovartSelection(el, node);
+                }
+                msDropdown.classList.add('show');
+                el.classList.add('model-dropdown-open');
+                if (msList.dataset.page === 'lovart') {
+                    msList.dataset.page = '';
+                    msSearch.placeholder = '搜索模型...';
+                    msSearch.value = '';
+                }
+                renderDropdownList(msList, node.id, '');
+                requestAnimationFrame(() => window.KaguyaMotion?.enhanceDropdown?.(msList, '.ms-item'));
+                if (autoFocusSearch) focusModelSearch();
+            };
+            const togglePicker = e => {
+                e.stopPropagation();
+                focusNodeSelection(node.id);
+                if (msDropdown.classList.contains('show')) {
+                    closeModelDropdown();
                 } else {
-                    el.classList.remove('model-dropdown-open');
+                    openModelDropdown({ autoFocusSearch: true });
                 }
             };
-            msTrigger.addEventListener('mousedown', togglePicker);
+            if (window.KaguyaDropdownHold?.bindTrigger) {
+                window.KaguyaDropdownHold.bindTrigger({
+                    trigger: msTrigger,
+                    menuRoot: msTrigger.closest('.model-selector, .ai-model-selector') || el,
+                    getPanel: () => msList,
+                    itemSelector: '.ms-item',
+                    ignoreItemSelector: '.ms-fav-btn',
+                    keepOpenSelector: '.ms-search',
+                    isOpen: () => msDropdown.classList.contains('show'),
+                    onBeforeMouseDown: () => {
+                        if (typeof hideMenu === 'function') hideMenu();
+                        if (typeof hideImgMenu === 'function') hideImgMenu();
+                        focusNodeSelection(node.id);
+                    },
+                    open: () => openModelDropdown({ autoFocusSearch: false }),
+                    close: () => closeModelDropdown(),
+                    onKeepOpen: () => focusModelSearch()
+                });
+            } else {
+                msTrigger.addEventListener('mousedown', togglePicker);
+            }
             if (node.type === 'ai' && localAgent.enabled(lovartDrawing.codex)) {
                 msTrigger.tabIndex = 0;
                 msTrigger.setAttribute('role', 'button');
@@ -501,7 +535,13 @@ const bindGenerationEditor = (() => {
 
             const triggerText = aiSize.querySelector('.ai-param-trigger span');
             const trigger = aiSize.querySelector('.ai-param-trigger');
-            if (triggerText) triggerText.textContent = activeOption.label;
+            if (triggerText) {
+                if (triggerText.textContent.trim() !== activeOption.label && window.KaguyaMotion?.rotateText) {
+                    window.KaguyaMotion.rotateText(triggerText, activeOption.label);
+                } else {
+                    triggerText.textContent = activeOption.label;
+                }
+            }
             if (trigger) trigger.title = activeOption.label;
             aiSize.dataset.value = activeOption.value;
         };
@@ -545,7 +585,14 @@ const bindGenerationEditor = (() => {
             const activeOption = options.find(option => option.dataset.value === nextValue) || options[0];
             const triggerText = menu.querySelector('.ai-param-trigger span');
             const trigger = menu.querySelector('.ai-param-trigger');
-            if (activeOption && triggerText) triggerText.textContent = activeOption.textContent.trim();
+            if (activeOption && triggerText) {
+                const nextLabel = activeOption.textContent.trim();
+                if (triggerText.textContent.trim() !== nextLabel && window.KaguyaMotion?.rotateText) {
+                    window.KaguyaMotion.rotateText(triggerText, nextLabel);
+                } else {
+                    triggerText.textContent = nextLabel;
+                }
+            }
             if (activeOption && trigger) trigger.title = activeOption.textContent.trim();
         };
 
@@ -629,20 +676,41 @@ const bindGenerationEditor = (() => {
             const trigger = menu.querySelector('.ai-param-trigger');
             const options = menu.querySelectorAll('.ai-param-option');
             if (trigger) {
-                trigger.addEventListener('mousedown', () => {
-                    focusNodeSelection(node.id);
-                });
-                trigger.addEventListener('click', e => {
-                    e.stopPropagation();
+                const openParamMenu = () => {
                     document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
                         dropdownEl.classList.remove('show');
                         dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
                     });
-                    const shouldOpen = !menu.classList.contains('open');
                     closeAIParamMenus(menu);
-                    menu.classList.toggle('open', shouldOpen);
-                    el.classList.toggle('param-dropdown-open', shouldOpen);
-                });
+                    menu.classList.add('open');
+                    el.classList.add('param-dropdown-open');
+                    requestAnimationFrame(() => window.KaguyaMotion?.enhanceDropdown?.(menu.querySelector('.ai-param-options'), '.ai-param-option'));
+                };
+                const closeParamMenu = () => {
+                    menu.classList.remove('open');
+                    el.classList.remove('param-dropdown-open');
+                };
+                if (window.KaguyaDropdownHold?.bindTrigger) {
+                    window.KaguyaDropdownHold.bindTrigger({
+                        trigger,
+                        menuRoot: menu,
+                        getPanel: () => menu.querySelector('.ai-param-options'),
+                        itemSelector: '.ai-param-option',
+                        isOpen: () => menu.classList.contains('open'),
+                        onBeforeMouseDown: () => focusNodeSelection(node.id),
+                        open: openParamMenu,
+                        close: closeParamMenu
+                    });
+                } else {
+                    trigger.addEventListener('mousedown', () => {
+                        focusNodeSelection(node.id);
+                    });
+                    trigger.addEventListener('click', e => {
+                        e.stopPropagation();
+                        if (menu.classList.contains('open')) closeParamMenu();
+                        else openParamMenu();
+                    });
+                }
             }
             options.forEach(option => {
                 option.addEventListener('click', e => {
@@ -666,25 +734,53 @@ const bindGenerationEditor = (() => {
             const trigger = menu.querySelector('.ai-param-trigger');
             const optionButtons = menu.querySelectorAll('.ai-param-option');
             if (trigger) {
-                trigger.addEventListener('mousedown', e => {
-                    if (preserveEditor) {
-                        if (typeof savePromptSelection === 'function') savePromptSelection(preserveEditor);
-                        e.preventDefault();
-                    }
-                    focusNodeSelection(node.id);
-                });
-                trigger.addEventListener('click', e => {
-                    e.stopPropagation();
+                const openFavMenu = () => {
                     if (trigger.disabled) return;
                     document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
                         dropdownEl.classList.remove('show');
                         dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
                     });
-                    const shouldOpen = !menu.classList.contains('open');
                     closeAIParamMenus(menu);
-                    menu.classList.toggle('open', shouldOpen);
-                    el.classList.toggle('param-dropdown-open', shouldOpen);
-                });
+                    menu.classList.add('open');
+                    el.classList.add('param-dropdown-open');
+                    requestAnimationFrame(() => window.KaguyaMotion?.enhanceDropdown?.(menu.querySelector('.ai-param-options'), '.ai-param-option'));
+                };
+                const closeFavMenu = () => {
+                    menu.classList.remove('open');
+                    el.classList.remove('param-dropdown-open');
+                };
+                if (window.KaguyaDropdownHold?.bindTrigger) {
+                    window.KaguyaDropdownHold.bindTrigger({
+                        trigger,
+                        menuRoot: menu,
+                        getPanel: () => menu.querySelector('.ai-param-options'),
+                        itemSelector: '.ai-param-option',
+                        isDisabled: () => !!trigger.disabled || menu.classList.contains('disabled'),
+                        isOpen: () => menu.classList.contains('open'),
+                        onBeforeMouseDown: () => {
+                            if (preserveEditor && typeof savePromptSelection === 'function') {
+                                savePromptSelection(preserveEditor);
+                            }
+                            focusNodeSelection(node.id);
+                        },
+                        open: openFavMenu,
+                        close: closeFavMenu
+                    });
+                } else {
+                    trigger.addEventListener('mousedown', e => {
+                        if (preserveEditor) {
+                            if (typeof savePromptSelection === 'function') savePromptSelection(preserveEditor);
+                            e.preventDefault();
+                        }
+                        focusNodeSelection(node.id);
+                    });
+                    trigger.addEventListener('click', e => {
+                        e.stopPropagation();
+                        if (trigger.disabled) return;
+                        if (menu.classList.contains('open')) closeFavMenu();
+                        else openFavMenu();
+                    });
+                }
             }
             optionButtons.forEach(option => {
                 option.addEventListener('mousedown', e => {
@@ -1035,6 +1131,9 @@ const bindGenerationEditor = (() => {
             aiBtn.addEventListener('click', () => generateAIImage(node.id, {
                 forceNewPreviews: aiBtn.classList.contains('ai-regenerate-btn')
             }));
+        }
+        if (node.isRelay && typeof window.bindComfyRelayPanelEvents === 'function') {
+            window.bindComfyRelayPanelEvents(el, node);
         }
     }
 

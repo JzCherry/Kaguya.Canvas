@@ -18,6 +18,8 @@
             --accent-hover: #1d4ed8;
             --accent-soft: #eff6ff;
             --accent-line: #bfdbfe;
+            --rb-al-bg: var(--accent-soft);
+            --rb-al-border: var(--accent-line);
             --edge-color: #94a3b8;
             --edge-hover: #2563eb;
             --edge-temp: #3b82f6;
@@ -632,5 +634,187 @@
         body.is-canvas-background * {
             animation-play-state: paused !important;
         }
+
+
+
+
+
+
+
+
+
+        #kaguya-motion-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 60000;
+            overflow: hidden;
+        }
+        .rb-split-overlay-mask {
+            position: fixed;
+            overflow: hidden;
+            pointer-events: none;
+            box-sizing: border-box;
+            line-height: 1;
+            white-space: pre;
+        }
+        ::highlight(rb-split-hide) {
+            color: transparent;
+            text-shadow: none;
+        }
+        .rb-split-overlay-char {
+            display: inline-block;
+            transform-origin: left bottom;
+            will-change: transform, opacity;
+            animation: rbSplitOverlayRise 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+        @keyframes rbSplitOverlayRise {
+            0% {
+                opacity: 0;
+                transform: translateY(112%) rotate(2.2deg);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0) rotate(0deg);
+            }
+        }
+
+
+        .rb-val-switch-in {
+            animation: rbValSwitchIn 180ms cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        @keyframes rbValSwitchIn {
+            0% {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+
+        body.rb-dropdown-hold-active {
+            user-select: none !important;
+            -webkit-user-select: none !important;
+        }
+        body.rb-dropdown-hold-active,
+        body.rb-dropdown-hold-active * {
+            cursor: pointer !important;
+        }
+        .ms-list {
+            position: relative;
+        }
+        .rb-al-ready::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            z-index: 0;
+            box-sizing: border-box;
+            background: var(--rb-al-bg);
+            border: 1px solid var(--rb-al-border);
+            border-radius: var(--rb-al-r, var(--radius-sm));
+            width: var(--rb-al-w, 0px);
+            height: var(--rb-al-h, 0px);
+            opacity: var(--rb-al-op, 0);
+            transform: translate3d(var(--rb-al-x, 0px), var(--rb-al-y, 0px), 0);
+            transition:
+                transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+                width 190ms cubic-bezier(0.16, 1, 0.3, 1),
+                height 190ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-radius 190ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 140ms ease;
+        }
+        .rb-al-ready.rb-al-instant::before {
+            transition: none !important;
+        }
+        .rb-al-ready > .ai-param-option,
+        .rb-al-ready > .custom-select-item,
+        .rb-al-ready .ms-item {
+            position: relative;
+            z-index: 1;
+        }
+        .rb-al-item-in {
+            animation: rbAlItemIn 200ms var(--ease-out) both;
+        }
+        @keyframes rbAlItemIn {
+            from {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+
+        .rb-gooey-nav {
+            position: relative;
+            isolation: isolate;
+        }
+        .rb-gooey-nav.rb-gooey-ready::before {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            z-index: 0;
+            box-sizing: border-box;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-line);
+            box-shadow: var(--shadow-pill, 0 1px 2px rgba(0, 0, 0, 0.06));
+            border-radius: var(--rb-tab-r, var(--radius-sm));
+            width: var(--rb-tab-w, 0px);
+            height: var(--rb-tab-h, 0px);
+            opacity: var(--rb-tab-op, 0);
+            transform: translate3d(var(--rb-tab-x, 0px), var(--rb-tab-y, 0px), 0);
+            transition:
+                transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+                width 260ms cubic-bezier(0.16, 1, 0.3, 1),
+                height 260ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-radius 260ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 140ms ease;
+        }
+        .settings-tabs.rb-gooey-ready::before,
+        .help-tabs.rb-gooey-ready::before {
+            background: var(--surface-strong);
+            border: 1px solid var(--line);
+            box-shadow: var(--shadow-pill, 0 1px 3px rgba(15, 23, 42, 0.08));
+        }
+        .rb-gooey-nav.rb-gooey-instant::before {
+            transition: none !important;
+        }
+        .rb-gooey-nav.rb-gooey-ready .history-mode-tab,
+        .rb-gooey-nav.rb-gooey-ready .help-tab,
+        .rb-gooey-nav.rb-gooey-ready .settings-tab,
+        .rb-gooey-nav.rb-gooey-ready .canvas-tab {
+            position: relative;
+            z-index: 1;
+        }
+
+        #canvas-viewport.is-zooming .rb-val-switch-in,
+        #canvas-viewport.is-panning .rb-val-switch-in,
+        #canvas-viewport.is-dragging-node .rb-val-switch-in,
+        #canvas-viewport.zoom-low .rb-val-switch-in {
+            animation: none !important;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            #kaguya-motion-overlay,
+            .rb-split-overlay-mask,
+            .rb-al-ready::before,
+            .rb-gooey-nav.rb-gooey-ready::before {
+                display: none !important;
+            }
+            .rb-val-switch-in,
+            .rb-al-item-in {
+                animation: none !important;
+            }
+        }
+
 
 

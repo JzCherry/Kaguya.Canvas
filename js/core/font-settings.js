@@ -347,6 +347,14 @@ window.initCustomFontSelect = function initCustomFontSelect(containerId, inputId
 
     let activeIndex = -1;
 
+    function selectFont(font) {
+        input.value = font;
+        closeDropdown();
+        if (typeof readAppSettingsFromForm === 'function') {
+            readAppSettingsFromForm();
+        }
+    }
+
     function renderDropdown(filteredFonts) {
         dropdown.innerHTML = '';
         if (filteredFonts.length === 0) {
@@ -376,11 +384,7 @@ window.initCustomFontSelect = function initCustomFontSelect(containerId, inputId
 
             item.addEventListener('mousedown', (e) => {
                 e.preventDefault();
-                input.value = font;
-                closeDropdown();
-                if (typeof readAppSettingsFromForm === 'function') {
-                    readAppSettingsFromForm();
-                }
+                selectFont(font);
             });
 
             dropdown.appendChild(item);
@@ -419,7 +423,11 @@ window.initCustomFontSelect = function initCustomFontSelect(containerId, inputId
     });
 
     input.addEventListener('blur', () => {
-        setTimeout(closeDropdown, 200);
+        setTimeout(() => {
+            if (!document.body.classList.contains('rb-dropdown-hold-active')) {
+                closeDropdown();
+            }
+        }, 200);
     });
 
     input.addEventListener('keydown', (e) => {
@@ -445,11 +453,7 @@ window.initCustomFontSelect = function initCustomFontSelect(containerId, inputId
         } else if (e.key === 'Enter') {
             e.preventDefault();
             if (activeIndex >= 0 && activeIndex < items.length) {
-                input.value = items[activeIndex].getAttribute('data-value');
-                closeDropdown();
-                if (typeof readAppSettingsFromForm === 'function') {
-                    readAppSettingsFromForm();
-                }
+                selectFont(items[activeIndex].getAttribute('data-value'));
             }
         } else if (e.key === 'Escape') {
             closeDropdown();
@@ -471,14 +475,31 @@ window.initCustomFontSelect = function initCustomFontSelect(containerId, inputId
     const arrow = container.querySelector('.custom-font-select-arrow');
     if (arrow) {
         arrow.style.cursor = 'pointer';
-        arrow.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (dropdown.style.display === 'block') {
-                input.blur();
-            } else {
-                input.focus();
-            }
-        });
+        if (window.KaguyaDropdownHold?.bindTrigger) {
+            window.KaguyaDropdownHold.bindTrigger({
+                trigger: arrow,
+                menuRoot: container,
+                getPanel: () => dropdown,
+                itemSelector: '.custom-font-dropdown-item[data-value]',
+                isOpen: () => dropdown.style.display === 'block',
+                open: () => showDropdown(),
+                close: () => closeDropdown(),
+                onKeepOpen: () => input.focus(),
+                selectItem: (item) => {
+                    const val = item.getAttribute('data-value');
+                    if (val) selectFont(val);
+                }
+            });
+        } else {
+            arrow.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (dropdown.style.display === 'block') {
+                    input.blur();
+                } else {
+                    input.focus();
+                }
+            });
+        }
     }
 };
 

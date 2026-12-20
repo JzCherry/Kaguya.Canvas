@@ -400,7 +400,9 @@ html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .ai-param-option {
 }
 
 html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .ai-param-option:hover,
-html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .ms-item:hover {
+html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .ai-param-option.is-drag-hover,
+html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .ms-item:hover,
+html[data-canvas-theme]:not([data-canvas-theme="kaguya"]) .ms-item.is-drag-hover {
     background: var(--accent-soft) !important;
     border-color: var(--accent-line) !important;
     color: var(--accent) !important;
@@ -909,7 +911,9 @@ html[data-canvas-theme="coldgrid"] .node-type-imageProcessor .processor-param-me
 }
 
 html[data-canvas-theme="coldgrid"] .ai-param-option:hover,
-html[data-canvas-theme="coldgrid"] .ms-item:hover {
+html[data-canvas-theme="coldgrid"] .ai-param-option.is-drag-hover,
+html[data-canvas-theme="coldgrid"] .ms-item:hover,
+html[data-canvas-theme="coldgrid"] .ms-item.is-drag-hover {
     background: #e6e6e6 !important;
     border-color: #9a9a9a !important;
     color: #000000 !important;
@@ -1577,7 +1581,9 @@ html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .ai-model-selecto
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .reverse-model-select:focus,
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .reverse-prompt-input:focus,
 html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .ai-param-option:hover,
-html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .ms-item:hover {
+html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .ai-param-option.is-drag-hover,
+html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .ms-item:hover,
+html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"] .ms-item.is-drag-hover {
     background: var(--surface-muted) !important;
     border-color: var(--accent-line) !important;
     color: var(--accent-hover) !important;
@@ -3551,6 +3557,84 @@ html[data-canvas-theme="comic"] .qk-btn-primary.processor-export-btn {
         box-shadow: 0 0 0 1px var(--line) !important;
     }
 }
+
+
+
+
+html[data-canvas-theme="coldgrid"] {
+    --rb-al-bg: #e6e6e6;
+    --rb-al-border: #9a9a9a;
+}
+html[data-canvas-theme="coldgrid"][data-coldgrid-mode="night"],
+html[data-canvas-theme="bumblebee"],
+html[data-canvas-theme="comic"] {
+    --rb-al-bg: var(--surface-muted);
+    --rb-al-border: var(--line-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    html[data-canvas-theme] #canvas-viewport .node .rb-al-ready .ai-param-option:not(.active):hover,
+    html #canvas-viewport .node .rb-al-ready .ai-param-option:not(.active):hover,
+    html[data-canvas-theme] #canvas-viewport .node .rb-al-ready .ms-item:hover,
+    html #canvas-viewport .node .rb-al-ready .ms-item:hover,
+    html .rb-al-ready .custom-select-item:not(.active):hover {
+        background: transparent !important;
+        border-color: transparent !important;
+        box-shadow: none !important;
+    }
+}
+html[data-canvas-theme] #canvas-viewport .node .rb-al-ready .ai-param-option:not(.active).is-drag-hover,
+html #canvas-viewport .node .rb-al-ready .ai-param-option:not(.active).is-drag-hover,
+html[data-canvas-theme] #canvas-viewport .node .rb-al-ready .ms-item.is-drag-hover,
+html #canvas-viewport .node .rb-al-ready .ms-item.is-drag-hover,
+html .rb-al-ready .custom-select-item:not(.active).is-drag-hover {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+}
+
+
+
+
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .history-mode-tab.active,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .history-mode-tab.active:hover,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .help-tab.active,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .help-tab.active:hover,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .settings-tab.active,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .settings-tab.active:hover,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .canvas-tab.active,
+html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .canvas-tab.active:hover,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .history-mode-tab.active,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .history-mode-tab.active:hover,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .help-tab.active,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .help-tab.active:hover,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .settings-tab.active,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .settings-tab.active:hover,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .canvas-tab.active,
+html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .canvas-tab.active:hover {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .history-mode-tab.active,
+    html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .canvas-tab.active,
+    html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .history-mode-tab.active,
+    html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .canvas-tab.active {
+        background: var(--accent-soft) !important;
+        border-color: var(--accent-line) !important;
+    }
+    html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .settings-tab.active,
+    html[data-canvas-theme] .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .help-tab.active,
+    html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .settings-tab.active,
+    html .rb-gooey-nav.rb-gooey-ready.rb-gooey-has-pill .help-tab.active {
+        background: var(--surface-strong) !important;
+        border-color: var(--line) !important;
+    }
+}
+
+
 
 
 

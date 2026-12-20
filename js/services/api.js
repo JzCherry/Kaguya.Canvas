@@ -389,11 +389,18 @@
         const latestGeneration = new WeakMap();
 
         async function generateAIImage(nodeId, options = {}) {
-            const tab = CanvasDocument.active;
+            const externalRelay = options?.externalRelay || null;
+            const notifyRelayFail = (msg) => {
+                if (externalRelay && typeof externalRelay.onSettled === 'function') {
+                    externalRelay.onSettled({ ok: false, error: String(msg || '生成失败') });
+                }
+            };
+            const tab = externalRelay?.tab || CanvasDocument.active;
             const node = tab?.findNode(nodeId);
-            if (!node) return;
+            if (!node) { notifyRelayFail('未找到转接节点'); return; }
             if (lovartDrawing.loadingModel(node)) {
                 CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, { message: '模型正在加载，请稍后再生成。' });
+                notifyRelayFail('模型正在加载，请稍后再生成');
                 return;
             }
             const retry = options.targetPreviewId && options.imageCountOverride === 1 && options.replaceResultIndex != null
@@ -401,19 +408,25 @@
                 : null;
             const retryCurrent = () => !retry || (retry.preview && tab.owns(retry.preview) &&
                 tab.edges.some(e => e.source === node.id && e.target === retry.preview.id));
-            if (!retryCurrent()) return;
+            if (!retryCurrent()) { notifyRelayFail('重试目标已变更'); return; }
             debugConfirmAborted = false;
             const wasGenerating = !!node.isGenerating;
-            if (typeof syncAIPromptEditorToNode === 'function') syncAIPromptEditorToNode(nodeId);
-            saveLastAIParams(node);
+            if (!externalRelay && typeof syncAIPromptEditorToNode === 'function') syncAIPromptEditorToNode(nodeId);
+            if (!externalRelay && !node.isRelay) saveLastAIParams(node);
 
             const priorRun = latestGeneration.get(node);
-            const currentModelRef = node.model || localStorage.getItem('ai_model') || aiConfig.defaultModel;
-            if (!localAgent.check(currentModelRef, options.remote, 'image')) return;
+            const currentModelRef = (externalRelay && externalRelay.modelOverride)
+                ? externalRelay.modelOverride
+                : (node.model || localStorage.getItem('ai_model') || aiConfig.defaultModel);
+            if (!localAgent.check(currentModelRef, options.remote, 'image')) { notifyRelayFail('模型不可用'); return; }
             const apiConfig = getEffectiveApiConfig(currentModelRef);
             const currentModel = apiConfig.modelId || resolveModelIdForApi(currentModelRef);
             const effectiveKey = apiConfig.apiKey;
-            const settings = { ...node, model: currentModelRef };
+            const settings = {
+                ...node,
+                model: currentModelRef,
+                ...(externalRelay ? { imageCount: '1', reverseRefEnabled: false } : {})
+            };
             if (settings.reverseRefEnabled) {
                 settings.reverseModel ||= localAgent.isLocal(currentModelRef) ? lovartDrawing.reverse(currentModelRef) : getDefaultReverseModel();
             }
@@ -447,14 +460,32 @@
                 layout.groups = scope.chosen.map(source => [source]);
             }
             const plan = generationInputs.plan(node, directSources, baseNodePrompt, inputs, retry, layout);
-            if (!plan) return;
-            const { basePrompt } = plan;
+            if (!plan) { notifyRelayFail('输入规划失败'); return; }
+            let { basePrompt } = plan;
             let { tasks } = plan;
+            if (externalRelay) {
+                const extPrompt = String(externalRelay.prompt || '').trim();
+                const extRefs = Array.isArray(externalRelay.extraRefs) ? externalRelay.extraRefs.filter(Boolean) : [];
+                if (tasks.length === 0) {
+                    tasks = [{ prompt: extPrompt, refs: extRefs, sourceNodeIds: [] }];
+                } else {
+                    const first = tasks[0];
+                    const mergedPrompt = [first.prompt, extPrompt].filter(Boolean).join('\n');
+                    const mergedRefs = [...(first.refs || []), ...extRefs];
+                    tasks = [{ ...first, prompt: mergedPrompt, refs: mergedRefs }];
+                }
+                basePrompt = [basePrompt, extPrompt].filter(Boolean).join('\n');
+            }
 
 
-            if (!effectiveKey && !localAgent.isLocal(currentModelRef)) { CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, { message: apiConfig.keyError || '请先配置 API KEY', needsApiSettings: tab === CanvasDocument.active }); return; }
+            if (!effectiveKey && !localAgent.isLocal(currentModelRef)) {
+                const msg = apiConfig.keyError || '请先配置 API KEY';
+                CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, { message: msg, needsApiSettings: tab === CanvasDocument.active });
+                notifyRelayFail(msg);
+                return;
+            }
             const output = generationPreviews.captureOutput(tab, settings, options);
-            if (!output) return;
+            if (!output) { notifyRelayFail('无法创建预览输出节点'); return; }
 
 
             const baseRefImages = plan.baseRefImages;
@@ -521,10 +552,14 @@
                 }
             }
 
-            if (tasks.length === 0 || tasks.every(t => !t.prompt)) { CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, "请先在节点输入提示词，或连接上游文本"); return; }
-            if (!retryCurrent()) return;
+            if (tasks.length === 0 || tasks.every(t => !t.prompt)) {
+                CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, "请先在节点输入提示词，或连接上游文本");
+                notifyRelayFail('提示词为空');
+                return;
+            }
+            if (!retryCurrent()) { notifyRelayFail('重试目标已变更'); return; }
             const previews = generationPreviews.plan(tab, settings, options, tasks, wasGenerating || latestGeneration.get(node) !== priorRun, output);
-            if (!previews) return;
+            if (!previews) { notifyRelayFail('无法规划预览输出'); return; }
             latestGeneration.set(node, {});
             return generationPipeline({ ...previews, node, settings, tab, options, directSources,
                 apiConfig, currentModel, currentModelRef, basePrompt, baseRefImages, referenceSource });

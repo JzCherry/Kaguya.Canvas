@@ -643,7 +643,8 @@ function scheduleRenderNodes(options = {}) {
 }
 
 function getNodeTypeClass(node) {
-    return node.type === "image" ? " node-type-image node-type-img" : ((node.type === "preview" || node.type === "compare" || node.type === "ai" || node.type === "chat" || node.type === "folder" || node.type === "crop" || node.type === "stitch" || node.type === "sketch" || node.type === "imageProcessor" || node.type === "camera" || node.type === "group" || node.type === "text") ? " node-type-" + node.type : "");
+    const base = node.type === "image" ? " node-type-image node-type-img" : ((node.type === "preview" || node.type === "compare" || node.type === "ai" || node.type === "chat" || node.type === "folder" || node.type === "crop" || node.type === "stitch" || node.type === "sketch" || node.type === "imageProcessor" || node.type === "camera" || node.type === "group" || node.type === "text") ? " node-type-" + node.type : "");
+    return node.isRelay ? base + " node-type-relay" : base;
 }
 
 function getNodePortByHalf(nodeEl, clientX) {
@@ -1501,8 +1502,16 @@ function buildAINodeContent(node, refPanelHtml) {
             totalParamCols = 3;
         }
 
+        const relayPanelHtml = node.isRelay && typeof window.buildComfyRelayPanelHtml === 'function'
+            ? window.buildComfyRelayPanelHtml(node)
+            : '';
+        const promptPlaceholder = node.isRelay
+            ? '可选：附加固定前置提示词（外部调用时会自动拼入）'
+            : '描述想要生成的画面内容...';
+
         return `
-            <div class="node-ai-prompt rich-ref-editor" contenteditable="true" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" data-placeholder="描述想要生成的画面内容...">${renderPromptRichText(node.prompt)}</div>
+            ${relayPanelHtml}
+            <div class="node-ai-prompt rich-ref-editor" contenteditable="true" spellcheck="false" autocorrect="off" autocapitalize="off" translate="no" data-placeholder="${promptPlaceholder}">${renderPromptRichText(node.prompt)}</div>
             <div class="prompt-fav-toolbar">
                 <button class="prompt-fav-btn ${promptFavoriteActive ? 'active' : ''}" type="button">${promptFavoriteActive ? '已收藏提示词' : '收藏提示词'}</button>
                 ${buildPromptFavoriteMenu(favoritePrompts)}
@@ -2992,7 +3001,7 @@ function preserveNodeFocusAndSelection(existingEl) {
     const msSearchValue = msSearchInput ? msSearchInput.value : null;
     const msListScrollTop = openMsDropdown ? (openMsDropdown.querySelector('.ms-list')?.scrollTop || 0) : 0;
 
-    const openParamMenus = Array.from(existingEl.querySelectorAll('.ai-param-menu.open, .ai-param-menu.show')).map(menu => {
+    const openParamMenus = Array.from(existingEl.querySelectorAll('.ai-param-menu.open')).map(menu => {
         const classes = Array.from(menu.classList).filter(c => c !== 'open' && c !== 'show').join('.');
         const scrollTop = menu.scrollTop || 0;
         return { selector: classes ? `.${classes}` : '.ai-param-menu', scrollTop };
@@ -3033,7 +3042,6 @@ function preserveNodeFocusAndSelection(existingEl) {
                 const targetMenu = nextEl.querySelector(item.selector);
                 if (targetMenu) {
                     targetMenu.classList.add('open');
-                    targetMenu.classList.add('show');
                     if (item.scrollTop) targetMenu.scrollTop = item.scrollTop;
                 }
             });
@@ -3541,11 +3549,13 @@ function renderDirtyNodesOnly(dirtySet, options = {}) {
     }
 
     const fragment = document.createDocumentFragment();
+    const newlyCreatedEls = [];
 
     dirtyItems.forEach(({ id, node, existingEl }) => {
         if (!existingEl) {
             const newEl = safeCreateRenderedNodeElement(node);
             fragment.appendChild(newEl);
+            newlyCreatedEls.push({ el: newEl, id });
         } else {
             const restoreFocus = preserveNodeFocusAndSelection(existingEl);
             const oldImages = collectNodeImages(existingEl);
@@ -3562,6 +3572,9 @@ function renderDirtyNodesOnly(dirtySet, options = {}) {
 
     if (fragment.childNodes.length > 0) {
         viewport.appendChild(fragment);
+        if (window.KaguyaMotion?.animateNodeIfNew) {
+            newlyCreatedEls.forEach(item => window.KaguyaMotion.animateNodeIfNew(item.el, item.id));
+        }
     }
 
     if (!options.skipNavigator) requestRenderNavigatorUpdate();
@@ -3575,6 +3588,7 @@ function renderNodes(options = {}) {
     const viewportRect = getNodeRenderWorldRect();
     const visibleNodeIds = new Set();
     const fragment = document.createDocumentFragment();
+    const newlyCreatedEls = [];
     const viewportOnly = options.viewportOnly === true;
     const dirtySet = state.dirtyNodes;
     const forceAll = options.forceAll === true;
@@ -3618,7 +3632,9 @@ function renderNodes(options = {}) {
 
         if (!existingEl) {
 
-            fragment.appendChild(safeCreateRenderedNodeElement(node));
+            const newEl = safeCreateRenderedNodeElement(node);
+            fragment.appendChild(newEl);
+            newlyCreatedEls.push({ el: newEl, id: node.id });
             dirtySet.delete(node.id);
             return;
         }
@@ -3667,6 +3683,9 @@ function renderNodes(options = {}) {
 
     if (fragment.childNodes.length > 0) {
         viewport.appendChild(fragment);
+        if (window.KaguyaMotion?.animateNodeIfNew) {
+            newlyCreatedEls.forEach(item => window.KaguyaMotion.animateNodeIfNew(item.el, item.id));
+        }
     }
 
     getMountedNodeElements().forEach(el => {

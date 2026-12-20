@@ -1229,22 +1229,49 @@ function bindCropNode(el, node) {
         const options = ratioMenu.querySelectorAll('.ai-param-option');
         
         if (trigger) {
-            trigger.addEventListener('mousedown', () => {
-                if (typeof focusNodeSelection === 'function') focusNodeSelection(node.id);
-            });
-            trigger.addEventListener('click', e => {
-                e.stopPropagation();
+            const openRatioMenu = () => {
                 document.querySelectorAll('.ms-dropdown.show').forEach(dropdownEl => {
                     dropdownEl.classList.remove('show');
                     dropdownEl.closest('.node')?.classList.remove('model-dropdown-open');
                 });
-                const shouldOpen = !ratioMenu.classList.contains('open');
                 document.querySelectorAll('.ai-param-menu.open').forEach(menu => {
-                    if (menu !== ratioMenu) menu.classList.remove('open');
+                    if (menu !== ratioMenu) {
+                        menu.classList.remove('open');
+                        menu.closest('.node')?.classList.remove('param-dropdown-open');
+                    }
                 });
-                ratioMenu.classList.toggle('open', shouldOpen);
-                el.classList.toggle('param-dropdown-open', shouldOpen);
-            });
+                ratioMenu.classList.add('open');
+                el.classList.add('param-dropdown-open');
+                requestAnimationFrame(() => window.KaguyaMotion?.enhanceDropdown?.(ratioMenu.querySelector('.ai-param-options'), '.ai-param-option'));
+            };
+            const closeRatioMenu = () => {
+                ratioMenu.classList.remove('open');
+                el.classList.remove('param-dropdown-open');
+            };
+            if (window.KaguyaDropdownHold?.bindTrigger) {
+                window.KaguyaDropdownHold.bindTrigger({
+                    trigger,
+                    menuRoot: ratioMenu,
+                    getPanel: () => ratioMenu.querySelector('.ai-param-options'),
+                    itemSelector: '.ai-param-option',
+                    isDisabled: () => !!trigger.disabled,
+                    isOpen: () => ratioMenu.classList.contains('open'),
+                    onBeforeMouseDown: () => {
+                        if (typeof focusNodeSelection === 'function') focusNodeSelection(node.id);
+                    },
+                    open: openRatioMenu,
+                    close: closeRatioMenu
+                });
+            } else {
+                trigger.addEventListener('mousedown', () => {
+                    if (typeof focusNodeSelection === 'function') focusNodeSelection(node.id);
+                });
+                trigger.addEventListener('click', e => {
+                    e.stopPropagation();
+                    if (ratioMenu.classList.contains('open')) closeRatioMenu();
+                    else openRatioMenu();
+                });
+            }
         }
         
         options.forEach(option => {

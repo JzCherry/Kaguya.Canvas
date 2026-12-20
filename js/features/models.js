@@ -359,15 +359,26 @@ try {
                 const nodeEl = document.getElementById(nodeId);
                 nodeEl?.querySelector('.ms-dropdown.show')?.classList.remove('show');
                 nodeEl?.classList.remove('model-dropdown-open');
+                nodeEl?.querySelectorAll('.ai-param-menu.open').forEach(menu => menu.classList.remove('open'));
+                nodeEl?.classList.remove('param-dropdown-open');
                 if (node.type === 'ai') {
                     markNodeDirty(nodeId);
                     renderNodes();
+                    const newTriggerText = document.getElementById(nodeId)?.querySelector('.ms-trigger-text');
+                    if (newTriggerText && window.KaguyaMotion?.rotateText) {
+                        window.KaguyaMotion.rotateText(newTriggerText, newTriggerText.textContent.trim(), { force: true });
+                    }
                 } else if (nodeEl) {
                     const currentModel = getAllModels().find(m => m.id === modelId);
                     const currentModelName = localAgent.isLocal(modelId) ? localAgent.label(modelId) : currentModel ? getModelDisplayName(currentModel) : modelId;
                     const msTriggerText = nodeEl.querySelector('.ms-trigger-text');
                     if (msTriggerText) {
-                        msTriggerText.textContent = currentModelName || '';
+                        const nextName = currentModelName || '';
+                        if (msTriggerText.textContent.trim() !== nextName && window.KaguyaMotion?.rotateText) {
+                            window.KaguyaMotion.rotateText(msTriggerText, nextName);
+                        } else {
+                            msTriggerText.textContent = nextName;
+                        }
                     } else {
                         const msTrigger = nodeEl.querySelector('.ms-trigger');
                         if (msTrigger) msTrigger.textContent = currentModelName || '';

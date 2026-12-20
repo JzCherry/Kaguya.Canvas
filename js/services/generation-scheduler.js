@@ -1,6 +1,7 @@
 
 const generationPipeline = (() => {
     async function countdown(run) {
+        if (run.options?.externalRelay?.skipCountdown) return;
         const waitEnabled = window.appSettings?.generationWaitEnabled !== false;
         const waitTimeSec = Math.max(1, parseInt(window.appSettings?.generationWaitTime ?? 3, 10) || 3);
         if (!waitEnabled) return;
@@ -198,6 +199,13 @@ const generationPipeline = (() => {
         await generationResults.deliver(run, task, tIdx, taskDebug, pn, {
             validResults, imageResults, errorMsgs, retainUnsaved: generationPreviews.retainUnsaved
         });
+        if (tIdx === 0 && run.options?.externalRelay?.onSettled) {
+            if (imageResults.length > 0) {
+                run.options.externalRelay.onSettled({ ok: true, item: imageResults[0], previewNode: pn });
+            } else {
+                run.options.externalRelay.onSettled({ ok: false, error: errorMsgs[0] || '生成完成但未返回图片' });
+            }
+        }
     }
 
     async function submit(run) {
@@ -219,6 +227,9 @@ const generationPipeline = (() => {
                     ? '请求被拦截(CORS)或地址无效。' : reason.message || String(reason);
             generationPreviews.fail(run, index, message, reason.isAbortedByDebug);
             generationResults.failHistory(run, index, reason, message);
+            if (index === 0 && run.options?.externalRelay?.onSettled) {
+                run.options.externalRelay.onSettled({ ok: false, error: message });
+            }
         }
         if (error) throw error;
         return generationResults.complete(run.generationSummary);
@@ -243,6 +254,9 @@ const generationPipeline = (() => {
     return async function runGeneration(run) {
         const { node, options } = run;
         const generationControl = generationRuntime.startImageRun(node, run.tab);
+        if (options?.externalRelay?.onControlCreated) {
+            try { options.externalRelay.onControlCreated(generationControl); } catch { }
+        }
         const generationToken = generationControl.token;
         const generationSummary = generationResults.begin(run.tasks.length, !!run.outputFolderNode);
         Object.assign(run, { generationToken, generationControl, generationSummary, pendingHistoryIds: [],
@@ -268,6 +282,7 @@ const generationPipeline = (() => {
             if (canceled || error?.isAbortedByDebug) {
                 if (outcome !== 'unsubmitted') outcome = 'aborted';
                 if (error?.isAbortedByDebug) CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, '调试生图已手动中止');
+                options?.externalRelay?.onSettled?.({ ok: false, error: '任务已取消' });
                 return false;
             }
             outcome = 'error';
@@ -280,6 +295,7 @@ const generationPipeline = (() => {
                 }
                 CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, '系统分配错误: ' + (error?.message || '生成任务失败'));
             }
+            options?.externalRelay?.onSettled?.({ ok: false, error: error?.message || '生成任务失败' });
             return false;
         } finally {
             try { finish(run); }

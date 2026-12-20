@@ -943,6 +943,7 @@ internal sealed partial class CanvasForm : Form
         if (!e.Cancel)
         {
             StopMcpServer();
+            StopAllComfyRelayServers();
             SaveWindowSettings();
         }
     }
@@ -1553,6 +1554,27 @@ internal sealed partial class CanvasForm : Form
                 return;
             }
 
+            if (rawMessageJson.AsSpan(0, Math.Min(192, rawMessageJson.Length)).IndexOf("\"type\":\"comfyRelayJobUpdate\"", StringComparison.Ordinal) >= 0)
+            {
+                _ = Task.Run(async () =>
+                {
+                    string bgRequestId = string.Empty;
+                    try
+                    {
+                        using JsonDocument bgMessage = JsonDocument.Parse(rawMessageJson);
+                        JsonElement bgRoot = bgMessage.RootElement;
+                        bgRequestId = ReadJsonString(bgRoot, "requestId");
+                        object result = await HandleComfyRelayJobUpdateAsync(bgRoot).ConfigureAwait(false);
+                        SendNativeSuccess(bgRequestId, result);
+                    }
+                    catch (Exception ex)
+                    {
+                        SendNativeError(bgRequestId, ex.Message);
+                    }
+                });
+                return;
+            }
+
             using JsonDocument message = JsonDocument.Parse(rawMessageJson);
             JsonElement root = message.RootElement;
             requestId = ReadJsonString(root, "requestId");
@@ -1965,6 +1987,35 @@ internal sealed partial class CanvasForm : Form
                 {
                     tcs.TrySetResult(string.IsNullOrEmpty(resultJson) ? "{}" : resultJson);
                 }
+                return;
+            }
+
+            if (type == "comfyRelaySync")
+            {
+                SendNativeSuccess(requestId, SyncComfyRelayServers(root));
+                return;
+            }
+
+            if (type == "comfyRelayGetStatus")
+            {
+                SendNativeSuccess(requestId, GetComfyRelayStatusPayload());
+                return;
+            }
+
+            if (type == "comfyRelayJobUpdate")
+            {
+                JsonElement rootClone = root.Clone();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        SendNativeSuccess(requestId, await HandleComfyRelayJobUpdateAsync(rootClone).ConfigureAwait(false));
+                    }
+                    catch (Exception ex)
+                    {
+                        SendNativeError(requestId, FormatExceptionDetails(ex));
+                    }
+                });
                 return;
             }
 
@@ -5190,7 +5241,7 @@ internal static class AssetExtractor
 $programSource | Set-Content -LiteralPath $ProgramFile -Encoding UTF8
 
 
-$HostSourceNames = @('WorkspaceFileCommit.cs', 'ManagedImageCache.cs', 'Directories.cs', 'WorkspaceArchive.cs', 'Photoshop.cs', 'GoogleDrive.cs', 'McpBridge.cs', 'VersionStore.cs', 'DesktopLaunch.cs', 'UpdateFeed.cs', 'DesktopUpdates.cs', 'UpdateBridge.cs', 'ManagedFiles.cs', 'ResourceCache.cs', 'CacheBridge.cs', 'Maintenance.cs', 'LocalAgent.cs', 'ChatAgentClient.cs', 'AgentDrawing.cs', 'LovartClient.cs')
+$HostSourceNames = @('WorkspaceFileCommit.cs', 'ManagedImageCache.cs', 'Directories.cs', 'WorkspaceArchive.cs', 'Photoshop.cs', 'GoogleDrive.cs', 'McpBridge.cs', 'ComfyRelayBridge.cs', 'VersionStore.cs', 'DesktopLaunch.cs', 'UpdateFeed.cs', 'DesktopUpdates.cs', 'UpdateBridge.cs', 'ManagedFiles.cs', 'ResourceCache.cs', 'CacheBridge.cs', 'Maintenance.cs', 'LocalAgent.cs', 'ChatAgentClient.cs', 'AgentDrawing.cs', 'LovartClient.cs')
 foreach ($name in $HostSourceNames) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'host' $name) -Destination $BuildSessionRoot
 }

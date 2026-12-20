@@ -110,9 +110,11 @@
         }
 
         function buildCanvasNode(options) {
+            const isRelayNode = options.type === 'relay' || options.isRelay === true;
+            const effectiveType = isRelayNode ? 'ai' : options.type;
             const newNodeId = 'node_' + Math.random().toString(36).substr(2, 9);
-            const lastAIParams = options.type === 'ai' ? getLastAIParams() : {};
-            const lastProcessorParams = options.type === 'imageProcessor' && typeof getImageProcessorPreset === 'function'
+            const lastAIParams = effectiveType === 'ai' ? getLastAIParams() : {};
+            const lastProcessorParams = effectiveType === 'imageProcessor' && typeof getImageProcessorPreset === 'function'
                 ? (getImageProcessorPreset() || {})
                 : {};
             let actualContent = options.content || '';
@@ -120,14 +122,17 @@
             let actualWidth = options.width;
             let actualHeight = options.height;
 
-            if (options.type === 'ai') {
+            if (effectiveType === 'ai') {
                 const rememberedWidth = Number(lastAIParams.width) || 0;
                 const rememberedHeight = Number(lastAIParams.height) || 0;
                 if (!actualWidth && rememberedWidth > 0) actualWidth = Math.max(AI_NODE_MIN_WIDTH, rememberedWidth);
                 if (!actualHeight && rememberedHeight > 0) actualHeight = Math.max(AI_NODE_MIN_HEIGHT, rememberedHeight);
+                if (isRelayNode) {
+                    actualHeight = Math.max(actualHeight || 690, 690);
+                }
             }
 
-            if (options.type === 'text') {
+            if (effectiveType === 'text') {
 
                 if (options.fromMenu && actualContent && !options._keepContent) {
                     actualPlaceholder = actualContent;
@@ -145,11 +150,32 @@
                 }
             }
 
-            const definition = NodeRegistry.get(options.type);
-            const [width, height] = NodeRegistry.sizeFor(options.type);
+            const definition = NodeRegistry.get(effectiveType);
+            const [width, height] = NodeRegistry.sizeFor(effectiveType);
+            let relayData = {};
+            if (isRelayNode) {
+                const usedPorts = new Set(
+                    (Array.isArray(state?.nodes) ? state.nodes : [])
+                        .filter(n => n && n.isRelay && Number.isFinite(Number(n.relayPort)))
+                        .map(n => Number(n.relayPort))
+                );
+                let defaultPort = Number(options.relayPort);
+                if (!Number.isFinite(defaultPort) || defaultPort < 1024 || defaultPort > 65535) {
+                    defaultPort = 8188;
+                    while (usedPorts.has(defaultPort) && defaultPort < 65535) defaultPort++;
+                }
+                relayData = {
+                    isRelay: true,
+                    relayEnabled: options.relayEnabled !== false,
+                    relayPort: defaultPort,
+                    relayInpaintStrategy: options.relayInpaintStrategy || 'dual',
+                    relayWrapPrompt: options.relayWrapPrompt !== false,
+                    relayFollowExternalModel: !!options.relayFollowExternalModel
+                };
+            }
             return {
                 id: newNodeId, x: options.x, y: options.y,
-                title: options.title || '新节点', type: options.type || 'default', content: actualContent, thumb: options.thumb || '', fullImage: options.fullImage || options.original || '',
+                title: options.title || (isRelayNode ? '转接' : '新节点'), type: effectiveType || 'default', content: actualContent, thumb: options.thumb || '', fullImage: options.fullImage || options.original || '',
                 placeholder: actualPlaceholder,
                 origW: options.origW || null, origH: options.origH || null,
                 imageRef: options.imageRef || '',
@@ -166,7 +192,8 @@
                 debugFilename: options.debugFilename || '',
                 width: actualWidth || width,
                 height: actualHeight || height,
-                ...definition?.createDefaultData(options, options.type === 'imageProcessor' ? lastProcessorParams : lastAIParams)
+                ...definition?.createDefaultData(options, effectiveType === 'imageProcessor' ? lastProcessorParams : lastAIParams),
+                ...relayData
             };
         }
 
@@ -188,10 +215,12 @@
             const added = insertCanvasGraph([newNode], links);
             if (added.length) markCanvasDependenciesDirty([], added);
             window.invalidateEdgePortSizeCache?.(newNodeId);
+            window.KaguyaMotion?.markNodeCreated?.(newNodeId);
             commitCanvasEdit({ changedNodeIds: [newNodeId], historyGroup: options.historyGroup }, {
                 nodes: !options.deferRender, edges: !options.deferRender, record: !options.fromAutoChain
             });
-            if (options.type === 'ai') saveLastAIParams(newNode);
+            if (newNode.type === 'ai' && !newNode.isRelay) saveLastAIParams(newNode);
+            if (newNode.isRelay) window.syncComfyRelayWithHost?.(true);
             return newNodeId;
         }
 

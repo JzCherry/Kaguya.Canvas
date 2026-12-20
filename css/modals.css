@@ -1699,6 +1699,7 @@
             display: none;
             padding: 6px;
             box-sizing: border-box;
+            cursor: pointer;
             transform-origin: top center;
             animation: dropdownFadeIn var(--duration-fast) var(--ease-out);
         }
@@ -1718,6 +1719,7 @@
             text-overflow: ellipsis;
         }
         .custom-font-dropdown-item:hover,
+        .custom-font-dropdown-item.is-drag-hover,
         .custom-font-dropdown-item.active {
             background: var(--accent-soft);
             color: var(--accent);
@@ -2101,6 +2103,7 @@
             display: none;
             padding: 6px;
             box-sizing: border-box;
+            cursor: pointer;
             transform-origin: top center;
             animation: dropdownFadeIn var(--duration-fast) var(--ease-out);
         }
@@ -2136,6 +2139,7 @@
             text-overflow: ellipsis;
         }
         .custom-select-item:hover,
+        .custom-select-item.is-drag-hover,
         .custom-select-item.active {
             background: var(--accent-soft);
             color: var(--accent);
