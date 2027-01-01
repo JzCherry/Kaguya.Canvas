@@ -70,7 +70,7 @@ internal sealed partial class CanvasForm
     private static void SaveHostSettings(HostSettings settings)
     {
         string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-
+        // 只有主配置成功写入才算切换成功。一次性计划不能随备用配置恢复。
         WriteHostConfig(GetHostSettingsFilePath(), json);
         if (!string.IsNullOrWhiteSpace(settings.pendingMainTarget)) return;
         try { WriteHostConfig(GetTempHostSettingsFilePath(), json); } catch { }
@@ -138,7 +138,7 @@ internal sealed partial class CanvasForm
 
     private static void RestoreDefaultDirectories()
     {
-
+        // 显式写入默认路径，也清除未执行的迁移计划，避免下次启动从备用位置重新导入旧设置。
         var settings = new HostSettings { mainDataDirectory = GetDefaultMainDataDirectory(), tempDirectory = GetDefaultTempDirectory() };
         SaveHostSettings(settings);
         var saved = LoadHostSettings();
@@ -194,7 +194,7 @@ internal sealed partial class CanvasForm
         return GetDefaultTempDirectory();
     }
 
-
+    // 只处理本应用的数据。未知文件、宿主配置、运行缓存和其他实例的用户目录保留原地。
     private static class DirectoryTransfer
     {
         internal static void RejectLinks(string path)
@@ -269,7 +269,7 @@ internal sealed partial class CanvasForm
             }
         }
 
-
+        // 两轮都从已核验的同一读句柄取内容，核验通过前不在目标创建图片。
         private static IEnumerable<(string Path, FileStream Input, string Digest, string? Kind)> OpenFiles(
             string source, bool main, string data)
         {
@@ -301,7 +301,7 @@ internal sealed partial class CanvasForm
                 output.Flush(true);
                 copied.Add(path, (input.Length, File.GetLastWriteTimeUtc(input.SafeFileHandle).Ticks, digest, kind));
             }
-
+            // 切换前复查来源、类别和副本。副本按新路径与自身时间登记，失败时保留原设置。
             int count = copied.Count;
             foreach (var (path, input, digest, kind) in OpenFiles(source, main, data))
             {
@@ -361,7 +361,7 @@ internal sealed partial class CanvasForm
         int copied = 0;
         if (main)
         {
-
+            // WebView2 正在使用主目录。只登记计划，下次首次启动、打开资料库之前再执行。
             settings.mainDataDirectory = current;
             settings.pendingMainSource = current;
             settings.pendingMainTarget = target;
@@ -390,7 +390,7 @@ internal sealed partial class CanvasForm
             string source = GetConfiguredMainDataDirectory();
             string? expected = settings.pendingMainSource;
             bool copy = settings.pendingMainCopy;
-
+            // 先消费这一次授权。重启中断或复制失败后不自动重试旧计划。
             settings.pendingMainSource = settings.pendingMainTarget = null;
             settings.pendingMainCopy = false;
             SaveHostSettings(settings);

@@ -1,16 +1,16 @@
 function notifyNodeSelectionChange() {
-
+    // 1. 安全事件总线优先广播（沙箱隔离，绝不波及调用方）
     if (window.CanvasBus && typeof window.CanvasBus.emit === 'function') {
         window.CanvasBus.emit('node:selection-changed', window.state ? window.state.selectedNodes : null);
     }
-
+    // 2. 保持对历史原有单点回调 window.onNodeSelectionChange 的平滑兼容
     if (typeof window.onNodeSelectionChange === 'function') {
         try { window.onNodeSelectionChange(); } catch (e) { console.error('[onNodeSelectionChange Error]', e); }
     }
 }
 window.notifyNodeSelectionChange = notifyNodeSelectionChange;
 
-
+// 恢复整组选区时不要逐项广播半成品，之后的增删仍由 ObservableSet 通知。
 function restoreNodeSelection(ids) {
     const selection = new ObservableSet();
     for (const id of ids || []) Set.prototype.add.call(selection, id);
@@ -43,13 +43,13 @@ class ObservableSet extends Set {
     }
 }
 
-
+        // === 1. 数据状态模型 ===
         window.state = {
             nodes: [
                 { id: 'node_intro', x: 100, y: 100, title: '绘图', type: 'ai', content: '', thumb: '', fullImage: '', placeholder: '', origW: null, origH: null, prompt: '', model: window.aiConfig.defaultModel, aspectRatio: 'Auto', imageSize: 'Auto', imageCount: '1', imageFormat: 'png', transparentBg: false, imageBackground: 'auto', imageModeration: 'auto', generationMode: 'async', reverseRefEnabled: false, compressRefEnabled: false, reverseModel: '', reversePrompt: '', results: [], isGenerating: false, orderedRefImages: null, previewMode: 'grid', activePreviewIndex: null, width: 560, height: 570 }
             ],
             edges: [],
-            dirtyNodes: new Set(),
+            dirtyNodes: new Set(),   // 脏标记：只有标记为脏的节点才会在 renderNodes 中重建 DOM
             selectedNodes: new ObservableSet(),
             keys: { ctrl: false, shift: false, alt: false },
             clipboard: { nodes: [], pasteCount: 0 },
@@ -70,26 +70,26 @@ class ObservableSet extends Set {
             }
         };
 
-
+// === 历史记录系统 (Undo/Redo) ===
 window.historyStates = [];
 window.historyIndex = -1;
 window.canvasHistoryReady = false;
 window.canvasDirty = false;
 let canvasHistorySeq = 0;
 
-
+// 布局与运行时属性列表（内容比对时排除这些纯外观/运行时属性）
 const CANVAS_HISTORY_LAYOUT_KEYS = new Set([
     'x', 'y', 'width', 'height', 'contentMinWidth', 'contentMinHeight', 'zIndex', 'selected',
     'timerId', '__thumbPersistPending', '__thumbPersistTried',
     'isGenerating', 'activeGenerationCount', 'activeGenerationStartTime', 'activeGenerationTokens', 'regeneratingSlots'
 ]);
 
-
+// 纯数据轻量安全克隆单节点：属性隔离并保留不可变长字符串共享，杜绝 structuredClone 阻塞与内存膨胀
 function cloneSingleNode(node) {
     if (!node || typeof node !== 'object') return node;
     const copy = { ...node };
 
-
+    // 优先调用节点插件注册表定义的自定义深拷贝钩子 (实现属性完全解耦)
     if (window.NodeRegistry && typeof window.NodeRegistry.safeCloneCustomData === 'function') {
         const customClone = window.NodeRegistry.safeCloneCustomData(node);
         if (customClone && typeof customClone === 'object') {
@@ -123,7 +123,7 @@ function cloneSingleNode(node) {
 }
 window.cloneSingleNode = cloneSingleNode;
 
-
+// 针对画布数据结构的轻量无损克隆（替换原有的全量 structuredClone）
 function cloneCanvasData(data) {
     if (!data) return data;
     if (Array.isArray(data)) {
@@ -146,7 +146,7 @@ function cloneCanvasData(data) {
     return data;
 }
 
-
+// 快速比对两个数组内容（绝不执行全量 JSON.stringify 避免大 Base64 阻塞）
 function isFastArrayContentEqual(key, arr1, arr2, forHistory = false) {
     if (arr1 === arr2) return true;
     if (!Array.isArray(arr1) || !Array.isArray(arr2)) return false;
@@ -160,7 +160,7 @@ function isFastArrayContentEqual(key, arr1, arr2, forHistory = false) {
             const r2 = arr2[i];
             if (r1 === r2) continue;
             if (!r1 || !r2) return false;
-
+            // 原图引用不变时，渲染器异步补齐的缩略图不构成一次编辑。
             const sameOriginal = forHistory && r1.type === 'image' && r1.imageRef && r1.imageRef === r2.imageRef;
             if (r1.id !== r2.id || r1.url !== r2.url || (!sameOriginal && r1.thumb !== r2.thumb) ||
                 r1.status !== r2.status || r1.seed !== r2.seed || r1.prompt !== r2.prompt ||
@@ -213,7 +213,7 @@ function isFastArrayContentEqual(key, arr1, arr2, forHistory = false) {
     return true;
 }
 
-
+// 快速比对普通配置对象
 function isFastObjectContentEqual(obj1, obj2) {
     if (obj1 === obj2) return true;
     if (!obj1 || !obj2 || typeof obj1 !== 'object' || typeof obj2 !== 'object') return false;
@@ -242,8 +242,8 @@ function isFastObjectContentEqual(obj1, obj2) {
     return true;
 }
 
-
-
+// 快速比对两个节点的内容属性是否一致（排除坐标、尺寸与运行时临时状态）
+// 目录授权随内存历史快照保留，不写入工程或剪贴板 JSON。
 const folderBinding = Symbol('folderBinding');
 
 function isNodeContentEqual(n1, n2, forHistory = false) {
@@ -288,7 +288,7 @@ function isNodeContentEqual(n1, n2, forHistory = false) {
     return true;
 }
 
-
+// 快速比对两条连线列表是否一致
 function areCanvasEdgesEqual(edges1, edges2) {
     if (edges1 === edges2) return true;
     if (!Array.isArray(edges1) || !Array.isArray(edges2)) return false;
@@ -306,7 +306,7 @@ function areCanvasEdgesEqual(edges1, edges2) {
     return true;
 }
 
-
+// 单遍极速差分比对：同时完成【去重判定】+【提取变动节点集合】+【动作标签推导】
 function diffCanvasState(currentSnapshot, currNodes, currEdges, explicitLabel) {
     if (!currentSnapshot) {
         return {
@@ -393,13 +393,13 @@ function canApplyCanvasHistory() {
 }
 window.canApplyCanvasHistory = canApplyCanvasHistory;
 
-
-
+// 输入时更新节点并立即保护未保存状态。到编辑边界再生成一份历史，避免逐字克隆画布。
+// 一张打开的画布只有一组可写数据。旧脚本通过活动视图读写，不再在切页时双向搬运。
 class CanvasDocument {
     static #active = null;
     static get active() { return this.#active; }
 
-
+    // 只在首次启动时接管旧页面的字段。首开、切页和替换共用这一组映射。
     static #fields = [
         ...['nodes','edges','clipboard','zoom','panX','panY','selectedNodes'].map(key => [window.state, key, key]),
         ...Object.entries({
@@ -460,7 +460,7 @@ class CanvasDocument {
     acceptTask() {
         this.taskRevision++;
         this.dirty = true;
-
+        // 接单可能发生在文字编辑中途。撤回这次输入不能抹掉新任务的未保存状态。
         if (this.pendingText) this.pendingText.wasDirty = true;
         CanvasBus.emit(CanvasEvents.CANVAS_DIRTY, { background: this !== CanvasDocument.active });
     }
@@ -486,7 +486,7 @@ window.hasPendingCanvasTextEdit = () => !!textOwner().pendingText;
 
 window.updateCanvasTextEdit = function updateCanvasTextEdit(editor, nodeId, field, value, finalize) {
     if (!editor?.isConnected) return;
-
+    // 撤销可能保留了相同内容的 DOM，但节点对象已换成历史副本。
     const node = window.state.nodes.find(item => item.id === nodeId);
     if (!node || (node[field] ?? '') === value) return;
     if (textOwner().pendingText && (textOwner().pendingText.node !== node || textOwner().pendingText.editor !== editor)) {
@@ -506,7 +506,7 @@ window.updateCanvasTextEdit = function updateCanvasTextEdit(editor, nodeId, fiel
     if (prevDirty !== window.canvasDirty) publishCurrentCanvasState();
 };
 
-
+// 在发起文档自己的历史栈上记录修改。后台任务不得临时切换全局画布。
 const generationRuntimeFields = new Set([
     'isGenerating', 'activeGenerationCount', 'activeGenerationStartTime', 'activeGenerationStarts',
     'activeGenerationTokens', 'activeGenerationTargets', 'generationPhase', 'aiGenerationPhase',
@@ -533,18 +533,18 @@ function appendCanvasHistory(history, documentState, options = {}) {
     const currNodes = documentState.nodes || [];
     const currEdges = documentState.edges || [];
 
-
+    // 保存、切页和其他操作都可能先于控件失焦。联动值要和输入一起写入同一份快照。
     const edit = owner.pendingText;
     if (edit?.finalize && currNodes.includes(edit.node)) edit.finalize(edit.node);
 
-
+    // 调用方能提示直接编辑的节点，联动更新的下游节点仍由差分识别。
     const diff = diffCanvasState(current, currNodes, currEdges, label);
     if (diff.identical) {
         owner.pendingText = null;
         return;
     }
 
-
+    // 结构共享（Structural Sharing）：仅克隆发生修改的节点，未改动节点直接复用上一个快照的历史引用
     const prevMap = current ? new Map((current.nodes || []).map(n => [n.id, n])) : null;
     const changedSet = diff.changedNodeIds;
     if (explicitChangedIds) for (const id of explicitChangedIds) changedSet.add(id);
@@ -557,7 +557,7 @@ function appendCanvasHistory(history, documentState, options = {}) {
         nextNodes[i] = mustClone ? cloneHistoryNode(cn, pn) : pn;
     }
 
-
+    // 连线结构共享
     const nextEdges = (diff.edgesChanged || !current)
         ? currEdges.map(e => ({ ...e }))
         : (current.edges || []);
@@ -570,10 +570,10 @@ function appendCanvasHistory(history, documentState, options = {}) {
         time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     };
 
-
+    // 快照构造成功后再结束编辑、截断重做，失败仍能回到旧分支。
     owner.pendingText = null;
     const retiredVersions = history.historyStates.splice(history.historyIndex + 1);
-
+    // 一次连续导入或自动接线只占一格历史。已经保存或插入了别的操作时，保留那一版。
     const group = options?.historyGroup;
     const dirty = history === window ? window.canvasDirty : history.dirty;
     if (group && current && group.entry === current && dirty) retiredVersions.push(history.historyStates.pop());
@@ -590,12 +590,12 @@ function appendCanvasHistory(history, documentState, options = {}) {
     return true;
 }
 
-
+// 历史与标签状态在数据层提交。状态栏只观察结果，不替换写入函数。
 function publishCurrentCanvasState() {
     CanvasBus.emit(CanvasEvents.CANVAS_DIRTY);
 }
 
-
+// 一次编辑只提交到一个文档。保留启动时尚未挂载标签的初始快照。
 window.recordHistory = function recordHistory(options = {}, owner = CanvasDocument.active) {
     const background = owner !== CanvasDocument.active;
     if (background && (!owner || !window.canvasTabs?.isRetained(owner))) return false;
@@ -611,7 +611,7 @@ window.recordHistory = function recordHistory(options = {}, owner = CanvasDocume
     return !!changed;
 };
 
-
+// 先记撤销再请求刷新。交互只改当前页，延后完成的操作显式传入发起文档及仍须存在的节点。
 function commitCanvasEdit(options = {}, view = {}) {
     const { owner = CanvasDocument.active, node, record = true } = view;
     if (node && !owner?.owns(node)) return;
@@ -619,7 +619,7 @@ function commitCanvasEdit(options = {}, view = {}) {
     if (owner === CanvasDocument.active) workspaceView.refreshEdit(owner, view);
 }
 
-
+// 覆盖文件与回收内存都要保留可撤销和可重做的原图。
 window.getCanvasHistoryImageRefs = function getCanvasHistoryImageRefs() {
     const refs = new Set();
     for (const version of window.historyStates || []) {
@@ -640,16 +640,16 @@ window.markCanvasClean = function markCanvasClean() {
     publishCurrentCanvasState();
 };
 
-
-
+// === 脏标记管理 ===
+// 每次读取只建一次临时索引，保持连线顺序和旧工程重复编号时的首项行为。
 function indexCanvasNodes(nodes) {
     const byId = new Map();
     for (const node of nodes) if (!byId.has(node.id)) byId.set(node.id, node);
     return byId;
 }
 
-
-
+// 活动画布上的一批新增。先按最终节点集合核对端点，再一起落入画布。
+// 选区传入空数组表示清空，省略表示沿用。是否结束一次撤销由发起动作决定。
 function insertCanvasGraph(nodes, edges, { selection, prepend = false, graph = state } = {}) {
     const known = edges.length ? new Set(graph.nodes.map(n => n.id)) : null;
     for (const node of nodes) known?.add(node.id);
@@ -667,7 +667,7 @@ function insertCanvasGraph(nodes, edges, { selection, prepend = false, graph = s
     return connected;
 }
 
-
+// 交互连线按节点对去重，MCP 还要区分端口。两种入口都在写入后同步下游引用。
 function appendCanvasEdges(candidates) {
     if (!candidates.length) return false;
     const added = insertCanvasGraph([], candidates);
@@ -703,7 +703,7 @@ function detachCanvasEdges(matches) {
     return { removed, referencesChanged: removed.length > 0 && markCanvasDependenciesDirty([], removed) };
 }
 
-
+// 调用方确定删除范围和撤销边界。保留的子节点、连线及下游引用在同一处维护。
 function removeCanvasGraphNodes(graph, ids) {
     const detached = [];
     const affected = new Set();
@@ -747,7 +747,7 @@ function getCanvasEdgeSources(edges, nodes = state.nodes) {
     return edges.map(edge => byId.get(edge.source)).filter(Boolean);
 }
 
-
+// 只在一次同步操作内使用。按连线和分组成员原有顺序建立输入表，切画布或改线后不复用。
 function indexCanvasInputs(byId, graph = state) {
     byId ??= indexCanvasNodes(graph.nodes);
     const sources = new Map();
@@ -767,7 +767,7 @@ function indexCanvasInputs(byId, graph = state) {
     return { sources: id => sources.get(id) || [], children: id => children.get(id) || [] };
 }
 
-
+// 批量连线变更与单节点更新共用一次传播。只有通过并行节点的路径会继续向下游传播。
 function markCanvasDependenciesDirty(ids, changedEdges = [], outputChanged = false) {
     const roots = new Set(ids);
     if (!roots.size && !changedEdges.length) return false;
@@ -791,7 +791,7 @@ function markCanvasDependenciesDirty(ids, changedEdges = [], outputChanged = fal
         else outgoing.set(edge.source, [edge.target]);
     }
 
-
+    // 只有实际输出变化才传播到普通连线。位置、选框、缩略图重绘不触发业务更新。
     if (outputChanged) {
         for (const id of roots) {
             const group = byId.get(id)?.groupId;
@@ -847,7 +847,7 @@ window.markNodesDirtyByIds = function markNodesDirtyByIds(ids) {
     ids.forEach(id => window.state.dirtyNodes.add(id));
 };
 
-
+// 同步准备完快照和原图后才改变活动对象与历史位置。准备失败可以重试同一步。
 window.applyCanvasHistoryIndex = function applyCanvasHistoryIndex(index, options = {}) {
     window.flushCanvasTextEdit();
     const nextIndex = Math.max(0, Math.min(Number(index) || 0, window.historyStates.length - 1));
@@ -866,7 +866,7 @@ window.applyCanvasHistoryIndex = function applyCanvasHistoryIndex(index, options
     }
 
     window.stopWorkspaceImageImport?.(CanvasDocument.active);
-
+    // 同内容节点沿用原对象及编辑器绑定。运行中的对象只恢复可撤销内容，历史不能启动任务。
     targetNodes.forEach((target, index) => {
         const old = previous.get(target.id);
         if (retained.has(old)) {

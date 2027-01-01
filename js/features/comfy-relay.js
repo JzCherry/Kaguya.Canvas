@@ -1,9 +1,9 @@
-
+// === 画布内 ComfyUI 伪装转接节点桥接 (comfy-relay.js) ===
 (function () {
     'use strict';
 
-    const nodeStatuses = new Map();
-    const activeRelayJobs = new Map();
+    const nodeStatuses = new Map(); // nodeId -> { nodeId, tabId, port, status, url, error }
+    const activeRelayJobs = new Map(); // promptId -> { control, settled, port, nodeId }
     let syncTimer = 0;
     let lastSyncSignature = '';
     let hasActiveHostRelay = false;
@@ -94,7 +94,7 @@
                             <option value="raw"${strategy === 'raw' ? ' selected' : ''}>仅原图</option>
                         </select>
                     </label>
-                    <label class="relay-opt-check" title="对局部重绘/扩图附加保持未选区不变的英文指令">
+                    <label class="relay-opt-check" title="对局部重绘或扩图附加保持未选区不变的英文指令。关闭后仍会传递负面提示词。">
                         <input type="checkbox" class="relay-wrap-toggle" ${wrapPrompt ? 'checked' : ''}>
                         <span>保持指令</span>
                     </label>
@@ -391,9 +391,8 @@
 
     function buildRelayPrompt(mode, positive, negative, strategy, wrap) {
         const p = String(positive || '').trim() || 'seamless natural continuation matching the surrounding scene';
-        if (!wrap || mode === 'create') return p;
         let out = p;
-        if (mode === 'fill') {
+        if (wrap && mode === 'fill') {
             if (strategy === 'dual') {
                 out = 'Based on the first image, edit ONLY the area marked in white in the second black-and-white mask image. Keep all black (unmasked) regions strictly identical in composition, lighting, color, and details. Editing instruction: ' + p;
             } else if (strategy === 'cutout') {
@@ -403,11 +402,11 @@
             } else {
                 out = 'Seamlessly edit the image while preserving the surrounding lighting, style, and composition. Instruction: ' + p;
             }
-        } else if (mode === 'expand') {
+        } else if (wrap && mode === 'expand') {
             out = 'Outpaint and seamlessly extend the image to fill any empty or transparent borders, matching the existing lighting, perspective, and texture. ' + p;
         }
         const neg = String(negative || '').trim();
-        if (neg && neg.length < 400) out += '. Avoid: ' + neg;
+        if (neg) out += '. Avoid: ' + neg;
         return out;
     }
 
@@ -428,7 +427,7 @@
         let src = item?.url || item?.fullImage || '';
         if (item?.imageRef && typeof window.getWorkspaceImageBlob === 'function') {
             try {
-                const blob = await window.getWorkspaceImageBlob(item.imageRef, tab);
+                const blob = await window.getWorkspaceImageBlob(item.imageRef, window.captureImageSource(tab));
                 if (blob) {
                     const dataUrl = await new Promise((resolve, reject) => {
                         const fr = new FileReader();
@@ -498,7 +497,12 @@
         const nodeId = String(data?.nodeId || '');
         if (!promptId || !nodeId) return;
 
+        const tab = getActiveRelayTab();
+        const node = tab?.findNode?.(nodeId);
         const jobRecord = { control: null, settled: false, port, nodeId };
+        const canSubmit = () => !jobRecord.settled && !!tab && tab === getActiveRelayTab()
+            && tab.id === data.tabId && node?.isRelay && node.relayEnabled !== false
+            && tab.findNode(nodeId) === node && clampPort(node.relayPort, 8188) === port;
         activeRelayJobs.set(promptId, jobRecord);
 
         const settle = async (result) => {
@@ -517,7 +521,7 @@
             try {
                 const encoded = await encodeResultItemToRelayPayload(
                     result.item,
-                    result.tab || getActiveRelayTab(),
+                    tab,
                     Number(data.outputWidth || 0),
                     Number(data.outputHeight || 0)
                 );
@@ -539,9 +543,7 @@
         };
 
         try {
-            const tab = getActiveRelayTab();
-            const node = tab?.findNode?.(nodeId);
-            if (!tab || !node || !node.isRelay || node.relayEnabled === false) {
+            if (!canSubmit()) {
                 await settle({ ok: false, error: '当前激活画布中已不存在该转接节点，或监听已关闭' });
                 return;
             }
@@ -551,6 +553,11 @@
             const mode = String(data.mode || 'create');
             const relayPrompt = buildRelayPrompt(mode, data.positive, data.negative, strategy, wrapPrompt);
             const extraRefs = await prepareRelayRefs(mode, data.imageBase64 || '', data.maskBase64 || '', strategy);
+
+            if (!canSubmit()) {
+                await settle({ ok: false, error: '转接请求已取消或画布已切换' });
+                return;
+            }
 
             let modelOverride = '';
             if (node.relayFollowExternalModel && data.checkpoint) {
@@ -569,16 +576,16 @@
                     modelOverride,
                     skipCountdown: true,
                     promptId,
+                    canSubmit,
                     onControlCreated: (control) => {
                         jobRecord.control = control;
+                        if (jobRecord.settled) abortRelayControl(control);
                     },
-                    onSettled: (res) => {
-                        void settle({ ...res, tab });
-                    }
+                    onSettled: settle
                 }
             });
 
-
+            // 若 generateAIImage 提前返回且未调用 onSettled，及时报错避免外部无限等待
             if (!jobRecord.settled && !jobRecord.control) {
                 await settle({ ok: false, error: '画布未受理本次转接请求（请检查 API Key 或节点状态）' });
             }
@@ -593,9 +600,13 @@
         if (!entry) return;
         entry.settled = true;
         activeRelayJobs.delete(promptId);
-        if (entry.control && entry.control.controller && !entry.control.canceled) {
-            entry.control.canceled = true;
-            try { entry.control.controller.abort(); } catch { }
+        abortRelayControl(entry.control);
+    }
+
+    function abortRelayControl(control) {
+        if (control?.controller && !control.canceled) {
+            control.canceled = true;
+            try { control.controller.abort(); } catch { }
         }
     }
 

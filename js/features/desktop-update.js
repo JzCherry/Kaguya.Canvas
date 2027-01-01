@@ -164,7 +164,7 @@
 
             heading.append(labelGroup, divider);
 
-            if (!isCurrent) {
+            if (!isCurrent && !state.readOnly) {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'update-history-switch-btn';
@@ -224,17 +224,27 @@
             downloading: '正在下载 v' + target,
             paused: '已暂停下载 v' + target
         };
+        const readOnly = !!state.readOnly;
         const downloading = phase === 'downloading';
         const showProgress = downloading || (phase === 'paused' && size > 0 && bytes > 0);
         tab.hidden = false;
         if (statusCard) statusCard.dataset.phase = phase;
-        document.body.classList.toggle('canvas-update-available', !!target && !isHistoryTarget);
-        byId('version').textContent = '当前版本 v' + version + ' · ' + (edition === 'Lite' ? '轻量版' : '完整版');
+        document.body.classList.toggle('canvas-update-available', !!target && !isHistoryTarget && !state.retry && !readOnly);
+        const editionLabel = edition === 'Lite' ? '轻量版' : '完整版';
+        const buildLabel = state.development ? '开发版' : readOnly ? '本地编译版 · ' + editionLabel : editionLabel;
+        byId('version').textContent = '当前版本 v' + version + ' · ' + buildLabel;
         const autoInput = byId('auto');
-        autoInput.checked = state.auto;
-        autoInput.disabled = phase === 'unavailable';
+        autoInput.closest('.settings-group-list').hidden = readOnly;
+        byId('shortcut').closest('.settings-group-card').hidden = readOnly;
+        autoInput.checked = !!state.auto;
+        autoInput.disabled = readOnly || phase === 'unavailable';
         autoInput.closest('.toggle-switch')?.classList.toggle('is-disabled', phase === 'unavailable');
-        byId('shortcut').disabled = phase === 'unavailable';
+        byId('shortcut').disabled = readOnly || phase === 'unavailable';
+        if (readOnly) {
+            status.idle = '查看正式版更新';
+            status.current = '最新正式版 v' + state.latestVersion;
+        }
+        if (state.retry) status.available = '上次启动 v' + target + ' 失败';
         byId('status').textContent = status[phase] || '当前版本更新日志';
         const openLabel = byId('open-label');
         if (openLabel) openLabel.textContent = isHistoryTarget && target ? '切换到 v' + target : '更新并重启';
@@ -247,20 +257,31 @@
             : phase === 'ready' ? '将替换原程序文件并重启，原版本会移入程序缓存目录；普通退出不会切换。'
             : (size && issued) ? new Date(issued * 1000).toLocaleDateString('zh-CN') + ' · ' + mb(size)
             : size ? mb(size) : '';
-        byId('message').textContent = message || description;
+        const guidance = readOnly ? '仅供查看，不会下载或安装正式版。'
+            : state.retry ? '已保留当前版本。可以重新下载，校验通过后再手动切换。' : description;
+        byId('message').textContent = message || guidance;
         for (const button of actions) {
             const action = button.dataset.update;
-            button.hidden = action === 'check' ? downloading : !visible[phase]?.includes(action);
+            button.hidden = action === 'check' ? downloading : readOnly || !visible[phase]?.includes(action);
             button.disabled = phase === 'checking' || phase === 'unavailable';
+            if (action === 'download') button.querySelector('span').textContent = state.retry ? '重新下载' : '下载新版';
         }
-        const notesKey = (target || version) + (state.notes ? '-online' : '');
+        const notesKey = readOnly ? 'dev-' + (state.latestVersion || '') : (target || version) + (state.notes ? '-online' : '');
         if (lastNotes !== notesKey) {
             lastNotes = notesKey;
-            const notes = state.notes || (!target && state.history.find(row => row.version === version)?.items);
-            byId('notes').replaceChildren(...(notes ? [list(notes)] : []));
+            const notes = state.notes || (!target && state.history.find(row => row.version === (state.latestVersion || version))?.items);
+            const container = byId('notes');
+            container.replaceChildren(...(notes ? [list(notes)] : []));
+            if (readOnly && !notes && state.latestVersion) {
+                const text = document.createElement('p');
+                text.style.whiteSpace = 'pre-line';
+                text.textContent = state.releaseNotes || '暂时没有这版的更新说明。';
+                container.appendChild(text);
+            }
         }
         const historyKey = JSON.stringify([
             state.version,
+            readOnly,
             state.phase,
             state.target,
             state.cachedVersions || [],

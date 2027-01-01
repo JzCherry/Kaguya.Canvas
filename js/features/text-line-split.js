@@ -1,4 +1,4 @@
-
+// === 文本节点按行拆分 ===
 (function initTextLineSplitFeature() {
     function getTextLines(content) {
         return String(content || '')

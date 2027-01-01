@@ -1,4 +1,4 @@
-
+// === 辉夜姬.Canvas - 增强版调试与性能监控器 (Debug & Performance Monitor) ===
 (function initDebugMonitor() {
     const SAMPLE_INTERVAL = 1000;
     const MAX_LOGS = 1200;
@@ -25,8 +25,8 @@
     const stateRef = {
         enabled: false,
         minimized: false,
-        currentTab: 'overview',
-        logFilter: 'all',
+        currentTab: 'overview', // 'overview' | 'tasks' | 'logs' | 'assets' | 'animtest'
+        logFilter: 'all',       // 'all' | 'longtask' | 'perf' | 'error' | 'native'
         panel: null,
         head: null,
         body: null,
@@ -61,7 +61,7 @@
         longTaskObserver: null
     };
 
-
+    // === 160Hz 流畅度与输入采样自测探针 (零侵入环形缓冲) ===
     const HZ_DT_RING_LEN = 120;
     const hzProbe = {
         listenersInstalled: false,
@@ -410,7 +410,7 @@
         }
     }
 
-
+    // 大包只作摘要，不让日志保留图片文本或整份请求。敏感字段不进任务列表。
     function brief(value, limit = 200) {
         const text = compactImageDebugText(value);
         return text.length > limit ? text.slice(0, limit) + '…' : text;
@@ -437,7 +437,7 @@
         return String(arg);
     }
 
-
+    // === 活动与任务追踪系统 (Task & Breadcrumb Tracker) ===
     function startTask(name, meta = {}, category = '通用') {
         const taskId = ++stateRef.taskCounter;
         const task = {
@@ -591,7 +591,7 @@
     }
 
     function estimatePayloadBytes(value) {
-
+        // 用字段长度估量，不为统计耗时再复制或序列化整幅图片和工程。
         let budget = 96;
         function estimate(data, depth) {
             if (typeof data === 'string') return data.length;
@@ -872,7 +872,7 @@
         };
     }
 
-
+    // === 拦截与监视包装器安装（中文全链路追踪） ===
     const WRAPPED_FUNCTION_CONFIGS = [
         { name: 'renderEdges', label: '计算与绘制连线', category: '连线渲染', meta: (args) => ({ 模式: args?.[0] ? '局部' : '全量', 连线数: (window.state?.edges || []).length }) },
         { name: 'renderNodes', label: '渲染节点 DOM', category: '节点渲染', meta: () => ({ 节点数: (window.state?.nodes || []).length }) },
@@ -1026,7 +1026,7 @@
         stateRef.watchdogTimer = null;
     }
 
-
+    // === 拖拽与窗口位置控制 (Draggable & Resizable Window) ===
     function restorePanelSize() {
         if (!stateRef.panel) return;
         try {
@@ -1196,7 +1196,7 @@
         });
     }
 
-
+    // === 面板 DOM 创建与管理 ===
     function ensurePanel() {
         if (stateRef.panel) return;
         const panel = document.createElement('div');
@@ -1259,7 +1259,7 @@
         restorePanelSize();
         initPanelResizing(panel);
 
-
+        // 按钮交互
         panel.addEventListener('click', event => {
             const actionBtn = event.target.closest('[data-debug-action]');
             if (actionBtn) {
@@ -1332,7 +1332,7 @@
         const activeCount = activeTasks.length;
         if (bannerFps) bannerFps.textContent = `${stateRef.fps ? stateRef.fps.toFixed(0) : '--'} FPS`;
 
-
+        // 区分主线程同步任务与后台异步等待任务（如生图网络请求等待返回，不占用主线程）
         const syncTasks = activeTasks.filter(t => !t.isAsyncPending);
         let longestSyncTask = null;
         let maxSyncElapsed = 0;
@@ -1395,7 +1395,7 @@
         }
     }
 
-
+    // === 面板各标签页视图渲染 ===
     function renderOverviewTab() {
         const memory = readMemoryStats();
         const animStats = getDebugTestNodeStats();
@@ -1406,7 +1406,7 @@
         const mountedImages = getVisibleImageCount();
         const payloadBytes = estimateCanvasPayloadBytesCached();
 
-
+        // 智能诊断建议分析
         const advice = [];
         const heavyMetrics = Object.keys(stateRef.metrics)
             .filter(name => stateRef.metrics[name].max > 16)
@@ -1472,7 +1472,7 @@
                 </ul>
             </div>
 
-
+            <!-- 动效节点快捷调试栏 -->
             <div class="debug-overview-anim-quickbar">
                 <div class="debug-quickbar-title">
                     <span class="debug-quickbar-label">${SVG_ICONS.sparkles} 动效节点仿真测试:</span>
@@ -1609,7 +1609,7 @@
         `;
     }
 
-
+    // === 调试模式：动画节点生成与压力测试引擎 ===
     let animProgressSimTimer = null;
 
     function getDebugTestNodes() {
@@ -1636,7 +1636,7 @@
     function addDebugAnimationNode(mode = 'generating-quad', customPos = null) {
         if (!window.state || !Array.isArray(window.state.nodes)) return null;
 
-
+        // 计算当前视口中心世界坐标
         let worldPos = customPos ? { ...customPos } : null;
         if (!worldPos) {
             const cx = window.innerWidth / 2;
@@ -1644,7 +1644,7 @@
             worldPos = typeof window.screenToWorld === 'function'
                 ? window.screenToWorld(cx, cy)
                 : { x: (window.state.panX || 0) + 300, y: (window.state.panY || 0) + 200 };
-
+            // 轻微随机偏移，避免多个连续点击添加的节点完全重叠
             const jitterX = (Math.random() - 0.5) * 60;
             const jitterY = (Math.random() - 0.5) * 60;
             worldPos.x += jitterX;
@@ -1954,7 +1954,7 @@
 
         return `
             <div class="debug-animtest-dashboard">
-
+                <!-- 实时指标横幅 -->
                 <div class="debug-anim-metrics-banner">
                     <div class="debug-anim-metric-item">
                         <span class="debug-anim-metric-num">${stats.nodeCount}</span>
@@ -1974,7 +1974,7 @@
                     </div>
                 </div>
 
-
+                <!-- 160Hz 抖动定位自测（滑块对比 + 鼠标采样率） -->
                 <div class="debug-anim-section debug-hz-probe-section">
                     <div class="debug-section-title">${SVG_ICONS.tasks}<span>160Hz 抖动定位自测（滑块对比 + 鼠标采样率${snap ? ` · ${escapeHtml(snap.scene)}` : ''}）</span></div>
                     <div class="debug-anim-ctrl-group">
@@ -2014,7 +2014,7 @@
                     <div class="debug-hz-verdict">${escapeHtml(getHzProbeVerdict(snap))}</div>
                 </div>
 
-
+                <!-- 预设动效节点快捷生成 -->
                 <div class="debug-anim-section">
                     <div class="debug-section-title">${SVG_ICONS.sparkles}<span>自由添加动效节点 (以当前视野居中生成)</span></div>
                     <div class="debug-anim-button-grid">
@@ -2056,7 +2056,7 @@
                     </div>
                 </div>
 
-
+                <!-- 高并发压力测试区 -->
                 <div class="debug-anim-section">
                     <div class="debug-section-title">${SVG_ICONS.tasks}<span>高压负载与多节点并发测试</span></div>
                     <div class="debug-anim-stress-bar">
@@ -2069,7 +2069,7 @@
                     </div>
                 </div>
 
-
+                <!-- 仿真动态驱动与阶段切换 -->
                 <div class="debug-anim-section">
                     <div class="debug-section-title">${SVG_ICONS.clock}<span>动态仿真与全节点阶段切换</span></div>
                     <div class="debug-anim-ctrl-group">
@@ -2082,7 +2082,7 @@
                     </div>
                 </div>
 
-
+                <!-- 清理与复位 -->
                 <div class="debug-anim-section debug-anim-clean-section">
                     <button type="button" class="debug-clean-btn" data-anim-action="clear-all" ${stats.nodeCount === 0 ? 'disabled' : ''}>
                         ${SVG_ICONS.trash}<span>清空当前全部测试节点 (${stats.nodeCount})</span>
@@ -2278,7 +2278,7 @@
     const exportButton = document.getElementById('export-operation-log');
     exportButton?.addEventListener('click', () => exportLogPackage(exportButton));
 
-
+    // 全局导出与挂载
     window.debugMonitor = {
         enable: () => setEnabled(true),
         disable: () => setEnabled(false),

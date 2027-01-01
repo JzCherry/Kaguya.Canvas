@@ -4,6 +4,8 @@ namespace KaguyaCanvasHost;
 internal sealed partial class CanvasForm
 {
     private DesktopUpdates? desktopUpdates;
+    private UpdateFeed? readOnlyFeed;
+    private bool checkingReleaseInfo;
     private bool updateClose, switchRequested, desktopLoaded, confirmingStartup;
     private Maintenance? maintenance;
 
@@ -18,6 +20,11 @@ internal sealed partial class CanvasForm
         desktopLoaded = true;
         if (!DesktopLaunch.Enabled)
         {
+            if (success && webView.CoreWebView2?.Source == appRootUriPrefix + "index.html")
+            {
+                readOnlyFeed = new UpdateFeed("");
+                SendNativeEvent("desktopUpdate", ReadOnlyUpdateView());
+            }
             RegisterDesktopEntry();
             LoadInitialCanvasFile();
             await ProgramCache.ConfirmAsync(tempDirectory);
@@ -41,6 +48,7 @@ internal sealed partial class CanvasForm
                 if (IsDisposed || Disposing) return;
                 if (!current)
                 {
+                    if (DesktopLaunch.AwaitingStartup) throw new IOException();
                     SendNativeEvent("desktopUpdate", UnavailableUpdateView("你打开的是旧文件，请从最新版本的画布检查更新。"));
                 }
                 else
@@ -68,7 +76,7 @@ internal sealed partial class CanvasForm
         }
         catch
         {
-            if (DesktopLaunch.Trial) { closeConfirmed = true; BeginInvoke(new Action(Close)); return; }
+            if (DesktopLaunch.AwaitingStartup) { closeConfirmed = true; BeginInvoke(new Action(Close)); return; }
             if (success && webView.CoreWebView2?.Source == appRootUriPrefix + "index.html")
             {
                 webView.Enabled = true;
@@ -87,8 +95,38 @@ internal sealed partial class CanvasForm
         message, history = Array.Empty<object>()
     };
 
+    private static object ReadOnlyUpdateView(string phase = "idle", string latestVersion = "", string releaseNotes = "", string message = "") => new
+    {
+        version = DesktopLaunch.Version, edition = BuildConfig.Edition, readOnly = true, development = DesktopLaunch.IsDevelopment,
+        phase, latestVersion, releaseNotes, message, history = DesktopUpdates.History
+    };
+
     private async void HandleDesktopUpdate(string requestId, string action, System.Text.Json.JsonElement request)
     {
+        if (readOnlyFeed != null)
+        {
+            if (action != "check" || checkingReleaseInfo || closeAttempt != "" || closeConfirmed)
+            {
+                SendNativeError(requestId, "此版本仅支持手动查看正式版本。");
+                return;
+            }
+            checkingReleaseInfo = true;
+            try
+            {
+                SendNativeEvent("desktopUpdate", ReadOnlyUpdateView("checking"));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                var info = await readOnlyFeed.ReadReleaseInfoAsync(timeout.Token);
+                if (!IsDisposed && !Disposing)
+                    SendNativeSuccess(requestId, ReadOnlyUpdateView("current", info.Version, info.Notes));
+            }
+            catch
+            {
+                if (!IsDisposed && !Disposing)
+                    SendNativeSuccess(requestId, ReadOnlyUpdateView(message: "暂时无法获取 GitHub 正式版信息，请稍后重试。"));
+            }
+            finally { checkingReleaseInfo = false; }
+            return;
+        }
         if (closeAttempt != "" || closeConfirmed || switchRequested || desktopUpdates == null)
         {
             SendNativeError(requestId, "暂时无法操作更新。");

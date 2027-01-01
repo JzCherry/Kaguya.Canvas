@@ -13,7 +13,7 @@ window.navigatorMap = document.getElementById('navigator-map');
 window.CANVAS_VERSION = (() => {
     const pathMatch = decodeURIComponent(window.location.pathname || '').match(/_V(\d+(?:\.\d+)*)/i);
     const titleMatch = document.title.match(/v(\d+(?:\.\d+)+)/i);
-    const version = pathMatch?.[1] || titleMatch?.[1] || '9.3';
+    const version = pathMatch?.[1] || titleMatch?.[1] || '27.1.1';
     return `v${version}`;
 })();
 
@@ -27,14 +27,14 @@ window.switchHelpTab = function(tab) {
     });
 };
 
-
+// 全局自定义确认弹窗异步函数，支持 Y/N 键盘快捷键
 let _customConfirmHideTimer = null;
 let _customConfirmActiveFinish = null;
 window.showCustomConfirm = function(message, title = '确认操作', confirmLabel = '确定', alternativeLabel = '') {
     return new Promise((resolve) => {
         const modal = document.getElementById('global-confirm-modal');
         if (!modal) {
-
+            // 原生兜底
             resolve(alternativeLabel ? false : window.confirm(message));
             return;
         }
@@ -77,7 +77,7 @@ window.showCustomConfirm = function(message, title = '确认操作', confirmLabe
                 }, 200);
             }
             
-
+            // 清理事件监听
             okBtn?.removeEventListener('click', onOk);
             cancelBtn?.removeEventListener('click', onCancel);
             closeBtn?.removeEventListener('click', onCancel);
@@ -91,8 +91,8 @@ window.showCustomConfirm = function(message, title = '确认操作', confirmLabe
         const onOk = () => finish(true);
         const onCancel = () => finish(false);
         const onKeydown = (event) => {
-            if (alternative && event.key === 'Enter') return;
-
+            if (alternative && event.key === 'Enter') return; // 按当前聚焦的按钮执行
+            // 防御输入框输入，避免干扰正常文字录入
             const active = document.activeElement;
             const isEditing = active && (
                 active.tagName === 'INPUT' || 
@@ -124,7 +124,7 @@ window.showCustomConfirm = function(message, title = '确认操作', confirmLabe
         modal.style.display = 'flex';
         setTimeout(() => modal.classList.add('show'), 10);
         
-
+        // 自动聚焦到“确定”按钮
         if (okBtn) setTimeout(() => { if (!settled) (alternative ? cancelBtn : okBtn).focus(); }, 50);
     });
 };

@@ -1,4 +1,4 @@
-
+// 每个任务的控制器、聊天回写权和计时状态。显示更新由活动画布观察。
 
 function createAbortError(message = '生成已中止') {
     const error = new Error(message);
@@ -81,7 +81,7 @@ const generationRuntime = (() => {
         return control;
     }
 
-
+    // 本机停止等待不能保证服务端撤销已经发出的请求。
     const activeChatNodes = new WeakMap();
 
     function clearCanvasChatMessages(node) {
@@ -250,7 +250,7 @@ const generationRuntime = (() => {
             affected.push(node);
         }
 
-
+        // 连线可在生成中增删。只中止受理时绑定的预览，不能按现在的邻居猜归属。
         const owned = new Set(controls.flatMap(control => control.targets || []));
         owner.nodes
             .filter(item => item.type === 'preview' && owned.has(item) &&
@@ -472,7 +472,7 @@ const generationRuntime = (() => {
         return true;
     }
 
-
+    // 无匹配任务时清理残留的生成状态。显示层只读取开始时间。
     function timerStart(node, owner) {
         if (reconcileAINodeGenerationState(node, owner) && !node.isGenerating) return null;
         const start = getLatestAINodeGenerationStartTime(node);
@@ -550,7 +550,7 @@ const generationRuntime = (() => {
         pn.activeGenerationTokens = tokens;
     }
 
-
+    // 只在控制器存活动编号。不能把最后一笔回执当成整个预览的编号。
     function getRunningPreviewTask(node, index) {
         for (const control of aiGenerationControllers.values()) {
             if (control.canceled || control.signal.aborted) continue;
@@ -568,7 +568,7 @@ const generationRuntime = (() => {
         if (pn.activeGenerationTokens.length === 0) delete pn.activeGenerationTokens;
     }
 
-
+    // 保留页面、快捷键、自动化和工程保存已使用的入口，控制器表只在内部修改。
     Object.assign(window, {
         clearCanvasChatMessages, getLiveGenerationNodes, stopTabGenerations,
         cancelAIImageGeneration, cancelPreviewImageGeneration, getRunningPreviewTask,

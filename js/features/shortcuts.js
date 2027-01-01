@@ -1,4 +1,4 @@
-
+// === 快捷键自定义 ===
 (function() {
     const STORAGE_KEY = 'sys_shortcuts';
     const RECORDING_CLASS = 'shortcut-recording';
@@ -248,7 +248,7 @@
         if (shouldIgnore) {
             const isCtrl = event.ctrlKey || event.metaKey;
             const key = event.key ? event.key.toLowerCase() : '';
-
+            // Ctrl+S / Ctrl+Shift+S 在任何界面输入框内均允许触发画布保存，杜绝浏览器默认另存为干扰
             if (isCtrl && key === 's') {
                 return false;
             }
@@ -303,7 +303,7 @@
         const input = event.currentTarget || event.target;
         if (!input) return;
         
-
+        // 仅处理中键 (1)、侧键后退 (3)、侧键前进 (4)
         if (event.button !== 1 && event.button !== 3 && event.button !== 4) return;
         
         event.preventDefault();
@@ -431,7 +431,7 @@
         return true;
     }
 
-
+    // 全屏预览会先显示缩略图。快捷键和右键一样按原图引用取图，不能只复制屏幕上的 URL。
     function runLightboxImageAction(action, label) {
         if (!window.elLightbox?.classList.contains('show')) {
             showToast('请先打开全屏预览');
@@ -503,19 +503,19 @@
         const isLightboxOpen = window.elLightbox && window.elLightbox.classList.contains('show');
 
         if (isLightboxOpen) {
-
+            // 在全屏大图预览打开时，匹配到任何已注册的快捷键，都应该被直接拦截阻断，防止其穿透到后台画布导致撤销/保存/重做等误操作
             event.preventDefault();
             event.stopPropagation();
             if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
 
-
+            // 过滤出全屏大图预览下允许执行的代理动作、文件保存动作或全屏专属动作
             const allowedActions = matchedActions.filter(action => {
                 const isProxyable = ['copyImage', 'download', 'importPs', 'regeneratePreview', 'save', 'saveAs', 'closeTab'].includes(action.id);
                 const isLightboxGroup = action.group === 'lightbox';
                 return isProxyable || isLightboxGroup;
             });
 
-
+            // 针对允许的大图操作，在此处进行去重，防止相同底层逻辑被并发多次调用导致浏览器写剪切板或下载等被安全拦截
             const executedOps = new Set();
             allowedActions.forEach(action => {
                 if (action.id === 'copyImage' || action.id === 'lbCopy') {
@@ -570,7 +570,7 @@
             return true;
         }
 
-
+        // 普通画布状态下的执行逻辑
         event.preventDefault();
         if (event.repeat && matchedActions.some(action => action.id === 'save' || action.id === 'saveAs' || action.id === 'open')) {
             return true;
@@ -613,7 +613,7 @@
             }
         });
 
-
+        // 1. 高亮输入框
         inputs.forEach(input => {
             const actionId = input.dataset.shortcutAction;
             const isDup = conflictActionIds.has(actionId);
@@ -627,7 +627,7 @@
             }
         });
 
-
+        // 2. 高亮整行并展示具体的冲突动作信息
         const rows = document.querySelectorAll('.shortcut-row[data-shortcut-action]');
         rows.forEach(row => {
             const actionId = row.dataset.shortcutAction;
@@ -654,7 +654,7 @@
             }
         });
 
-
+        // 3. 左侧二级分类标记有冲突的分类
         const categoryBtns = document.querySelectorAll('[data-shortcut-group]');
         categoryBtns.forEach(btn => {
             const groupId = btn.dataset.shortcutGroup;
@@ -667,7 +667,7 @@
             }
         });
 
-
+        // 4. 顶部警告框详细提示
         const warning = document.getElementById('shortcut-duplicate-warning');
         if (warning) {
             if (duplicateGroups.length > 0) {
@@ -886,7 +886,7 @@
             return;
         }
 
-
+        // 计算包围盒
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         targetNodes.forEach(n => {
             minX = Math.min(minX, n.x);
@@ -912,7 +912,7 @@
             title: '新建分组'
         };
 
-
+        // 只处理这次被收编的组，保留无关的空组和子节点自己的连线。
         const previousGroups = new Set(targetNodes.map(node => node.groupId).filter(Boolean));
         for (const node of targetNodes) node.groupId = groupId;
         for (const node of state.nodes) previousGroups.delete(node.groupId);
@@ -920,7 +920,7 @@
         removeCanvasGraphNodes(state, removedGroupIds);
     insertCanvasGraph([newGroup], [], { selection: [groupId], prepend: true });
 
-
+        // 刷新渲染与历史
         if (typeof markNodesDirtyByIds === 'function') {
             markNodesDirtyByIds([groupId, ...targetNodes.map(n => n.id)]);
         }
@@ -934,7 +934,7 @@
             return;
         }
 
-
+        // 收集所有要解散的 groupId
         const groupIdsToUngroup = new Set();
         state.selectedNodes.forEach(id => {
             const node = state.nodes.find(n => n.id === id);
@@ -953,11 +953,11 @@
 
         const { detached: childrenToSelect } = removeCanvasGraphNodes(state, groupIdsToUngroup);
 
-
+        // 选中所有的子节点
         state.selectedNodes.clear();
         childrenToSelect.forEach(id => state.selectedNodes.add(id));
 
-
+        // 刷新渲染与历史
         if (typeof markNodesDirtyByIds === 'function') {
             markNodesDirtyByIds(childrenToSelect);
         }

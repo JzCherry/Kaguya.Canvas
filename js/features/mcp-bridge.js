@@ -1,4 +1,4 @@
-
+// === MCP 本地服务与画布远程控制桥接 (Kaguya.Canvas MCP Bridge) ===
 (function () {
     const MCP_LOGS_KEY = 'kaguya_mcp_operation_logs_v1';
     const MAX_MCP_LOGS = 200;
@@ -42,7 +42,7 @@
         return `${raw.slice(0, 6)}••••••••••••${raw.slice(-4)}`;
     }
 
-
+    // 轻量异常捕获环缓冲（仅记录，不改变原有行为）
     function installErrorRingBuffer() {
         if (window.__kaguyaMcpErrorHooked) return;
         window.__kaguyaMcpErrorHooked = true;
@@ -85,7 +85,7 @@
     }
 
     function loadMcpConfig() {
-
+        // 清空配置后不能把上次的访问密钥、端口或脚本权限写回磁盘。
         mcpConfig = { ...defaultMcpConfig };
         let shouldSave = false;
         try {
@@ -160,7 +160,7 @@
         renderMcpLogsUI();
     }
 
-
+    // 过滤超大 base64 字段，避免把上下文撑爆
     function sanitizeNodeForMcp(node, full = false) {
         if (!node || typeof node !== 'object') return null;
         const base = {
@@ -174,7 +174,7 @@
         };
         if (node.content !== undefined) {
             const text = String(node.content || '');
-
+            // 图片节点的 content 也可能是内联缩略图，详情只需说明它存在。
             if (node.type !== 'text' && /^data:image\//i.test(text)) base.hasThumb = true;
             else base.content = full ? text : (text.length > 300 ? text.slice(0, 300) + `... [len=${text.length}]` : text);
         }
@@ -1042,13 +1042,13 @@
             window.nativeBridge.on('mcpBridgeRequest', handleMcpBridgeRequest);
         }
 
-
+        // 根据配置同步本地 MCP 服务状态（默认关闭时不弹错误提示）
         setTimeout(() => {
             syncMcpServerWithHost(!!mcpConfig.enabled);
         }, 300);
     }
 
-
+    // 整份配置提交成功后才切换访问密钥。云端不决定本机是否启动服务或启用脚本。
     window.refreshMcpAuthorization = function () {
         if (!mcpInitialized) return;
         const previous = mcpConfig.authToken;

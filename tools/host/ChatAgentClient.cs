@@ -21,7 +21,7 @@ internal static class ChatAgentClient
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (agent == "doubao")
         {
-
+            // The desktop browser is also called Doubao.exe. Never start that for a status check.
             foreach (var dir in SearchPath().Prepend(Path.Combine(local, "doubao_cli", "app", "current")))
             {
                 string file = Path.Combine(dir, "doubao.exe");
@@ -72,7 +72,7 @@ internal static class ChatAgentClient
         try
         {
             string cwd = directory.FullName;
-
+            // Doubao helpers inherit the process working directory. Use -C to scope only the task to its scratch folder.
             string launchDir = agent == "doubao" ? Path.GetDirectoryName(program.Exe)! : cwd;
             bool? signedIn = await CheckLoginAsync(agent, program, launchDir, token);
             if (action == "status" || (action == "test" && signedIn == false))
@@ -147,7 +147,7 @@ internal static class ChatAgentClient
         }
         finally
         {
-
+            // Some CLI helpers release their working directory shortly after the main process exits.
             for (int retry = 0; ; retry++)
             {
                 try
@@ -172,7 +172,7 @@ internal static class ChatAgentClient
 
     private static async Task<bool?> CheckLoginAsync(string agent, ProgramPath program, string cwd, CancellationToken token)
     {
-
+        // WorkBuddy Code has no offline login status command. Only a successful sample proves connectivity.
         if (agent == "workbuddy") return null;
         var status = await AgentProcess.ExecuteAsync(program.Exe, cwd, ["auth", "status"], null, token);
         var text = status.Text + status.Error;

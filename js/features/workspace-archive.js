@@ -1,4 +1,4 @@
-
+// === Fast .kagyv workspace archive layer ===
 (function initWorkspaceArchiveLayer() {
     const ARCHIVE_MAGIC = 'KGYV';
     const ARCHIVE_VERSION = 1;
@@ -33,7 +33,7 @@
 
     function createBase64ArchiveSource(base64, options = {}) {
         const clean = String(base64 || '').replace(/^data:[^,]+,/, '');
-
+        // base64 每 4 字符对应 3 字节，但尾部 '=' 是填充位，必须扣除，否则会高估 1~2 字节
         const padding = (clean.match(/=+$/) || [''])[0].length;
         const size = Number(options.size || 0) || Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
         const source = {
@@ -115,7 +115,7 @@
                         console.warn('[ArchiveSource] RPC 探测文件大小失败:', rpcErr);
                     }
                 }
-
+                // 两条通道都拿不到长度时必须显式失败：size 保持 0 会让后续解析误判为“文件损坏”
                 if (this.size <= 0) {
                     throw new Error('无法读取画布文件大小，请确认文件存在且未被其他程序占用');
                 }
@@ -126,7 +126,7 @@
                 const targetLength = Math.max(0, Number(length) || 0);
                 if (targetLength === 0) return new Uint8Array(0);
 
-
+                // 1. 优先尝试本地同源虚拟拦截接口 Range Header + Query 双保险分片请求（零内存全量开销）
                 try {
                     const fileUrl = `/local-file/read?path=${encodeURIComponent(normalizedPath)}&offset=${start}&length=${targetLength}&_t=${Date.now()}`;
                     const response = await fetch(fileUrl, {
@@ -157,7 +157,7 @@
                     console.warn('[ArchiveSource] 同源虚拟接口分片读取失败，降级使用本地 HTTP / RPC 通道:', err);
                 }
 
-
+                // 2. 尝试 127.0.0.1 独立 HTTP 端口 Range + Query 请求
                 if (window.__KAGUYA_HTTP_PORT__) {
                     try {
                         const fileUrl = `http://127.0.0.1:${window.__KAGUYA_HTTP_PORT__}/local-file/read?path=${encodeURIComponent(normalizedPath)}&offset=${start}&length=${targetLength}&_t=${Date.now()}`;
@@ -181,7 +181,7 @@
                     }
                 }
 
-
+                // 3. RPC 备用通道 readWorkspaceFileSlice 分块读取
                 const parts = [];
                 let readTotal = 0;
                 while (readTotal < targetLength) {
@@ -411,7 +411,7 @@
         let actualInput = input;
 
         async function toMemoryBlob(fileObj) {
-
+            // 原生 File/Blob 底层天然支持零拷贝分片读取，直接返回即可，切勿调用 arrayBuffer 开辟巨型堆内存副本
             return fileObj;
         }
 
@@ -478,7 +478,7 @@
         for (let index = 0; index < imageCount; index++) {
             throwIfArchiveAborted(signal);
 
-
+            // 极速单次预读头部（1B idLen + id + 1B mimeLen + mime + 4B dataLen），从 5 次频繁 await 骤降至 1 次
             const maxHeaderPeek = Math.min(516, Math.max(16, source.size ? (source.size - offset) : 516));
             const headerBytes = await source.readBytes(offset, maxHeaderPeek);
             if (headerBytes.byteLength < 6) throw new Error('画布图片资源索引损坏');
@@ -534,7 +534,7 @@
         const nativePath = String(path || '').trim();
         if (!nativePath) return null;
 
-
+        // 1. 优先尝试本地 HTTP 流读取（同源拦截器或独立端口），零 Base64 损耗
         try {
             const fileUrl = `/local-file/read?path=${encodeURIComponent(nativePath)}`;
             const response = await fetch(fileUrl);
@@ -557,7 +557,7 @@
             } catch (err) {}
         }
 
-
+        // 2. 降级走原生 RPC 接口
         if (!window.nativeBridge || !window.nativeBridge.isAvailable()) return null;
         const result = await window.nativeBridge.request('readFolderImage', { path: nativePath }, { timeoutMs: 300000 });
         if (!result || !result.dataBase64) return null;
@@ -569,19 +569,19 @@
     function imageMimeFromHeader(bytes) {
         if (!bytes || bytes.byteLength < 4) return '';
         const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-
+        // PNG: 89 50 4E 47
         if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
-
+        // JPEG: FF D8 FF
         if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-
+        // WEBP / RIFF: 'RIFF' ... 'WEBP'
         if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
             if (b.byteLength >= 12 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
         }
-
+        // GIF: 'GIF8'
         if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif';
-
+        // BMP: 'BM'
         if (b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp';
-
+        // AVIF 与其他容器共用 ftyp，只识别明确的图片品牌。
         if (b.byteLength >= 8 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
             const brand = String.fromCharCode(...b.subarray(8, 12));
             if (brand === 'avif' || brand === 'avis') return 'image/avif';
@@ -600,13 +600,13 @@
         }
         if (!normalizedPath) return null;
 
-
+        // 1. 本地同源虚拟拦截接口 Range Header + Query 双保险分片请求（零内存高速通道）
         try {
             const fileUrl = `/local-file/read?path=${encodeURIComponent(normalizedPath)}&offset=${start}&length=${targetLength}&archiveVersion=${encodeURIComponent(archiveVersion)}&_t=${Date.now()}`;
             const response = await fetch(fileUrl, {
                 headers: { 'Range': `bytes=${start}-${start + targetLength - 1}` }
             });
-
+            // 严格验证状态：若返回 206 必定是分片；若返回 200，则响应长度必须精准匹配 targetLength，绝不吞入整包或错误文本
             if (response.status === 206 || (response.ok && response.status === 200)) {
                 const buffer = await response.arrayBuffer();
                 if (buffer.byteLength === targetLength && (imageMimeFromHeader(new Uint8Array(buffer.slice(0, 32))) || mime === 'image/svg+xml')) {
@@ -615,7 +615,7 @@
             }
         } catch (e) {}
 
-
+        // 2. 本地独立 HTTP 端口 Range + Query 请求
         if (window.__KAGUYA_HTTP_PORT__) {
             try {
                 const fileUrl = `http://127.0.0.1:${window.__KAGUYA_HTTP_PORT__}/local-file/read?path=${encodeURIComponent(normalizedPath)}&offset=${start}&length=${targetLength}&archiveVersion=${encodeURIComponent(archiveVersion)}&_t=${Date.now()}`;
@@ -634,7 +634,7 @@
             } catch (e) {}
         }
 
-
+        // 3. 原生 RPC 通道 readWorkspaceFileSlice
         if (window.nativeBridge && window.nativeBridge.isAvailable()) {
             try {
                 const parts = [];
@@ -664,7 +664,7 @@
         return null;
     }
 
-
+    // 同一编号可以出现在不同工程中，只合并同一资源对象的并发读取。
     const workspaceBlobPendingPromises = new WeakMap();
 
     async function getWorkspaceImageBlob(imageRef, source = null) {
@@ -686,7 +686,7 @@
                 } catch (err) {}
             }
             
-
+            // 归档切片读取（支持路径自动兜底）
             if (sourcePath && Number(entry.archiveOffset) > 0 && Number(entry.size) > 0) {
                 try {
                     const sliceBlob = await readArchiveSliceBlob(sourcePath, Number(entry.archiveOffset), Number(entry.size), entry.mime, entry.archiveVersion);
@@ -703,7 +703,7 @@
                 try {
                     const tempBlob = await readWorkspaceTempPathBlob(entry.tempPath, entry.mime || entry.sourceMime || 'image/png');
                     if (tempBlob && tempBlob.size > 32 && (!entry.size || entry.size === tempBlob.size)) {
-                        entry.blob = tempBlob;
+                        entry.blob = tempBlob; // 缓存到内存中，避免重复物理读盘
                         return tempBlob;
                     }
                 } catch (err) {
@@ -720,7 +720,7 @@
             if (entry.url && !entry.url.startsWith('blob:')) {
                 try {
                     if (typeof fetchImageBlob === 'function') {
-
+                        // 这里已在读取这份资源，不能再反查资源表等待自身。
                         const tempBlob = await fetchImageBlob(entry.url, null, true);
                         if (tempBlob && tempBlob.size > 32) {
                             entry.blob = tempBlob;
@@ -748,7 +748,7 @@
         }
     }
 
-
+    // 在发起读图时绑定资源表和文件路径。调用方可以传入已经固定的任务快照。
     function captureImageSource(owner = CanvasDocument.active) {
         if (owner) return { images: owner.imageResources, filePath: owner.filePath || '' };
         return { images: window.canvasImageResources, filePath: window.currentCanvasFilePath || '' };
@@ -758,8 +758,8 @@
         window.debugMonitor?.addLog?.('image', '原图补读', { result });
     }
 
-
-
+    // Alt 副本和原节点共用资源。文件被移动后 File 仍有大小，但读取会失败。
+    // 只试发起时绑定的同一原件，不改资源表，不借用当前标签或缩略图。
     async function readWorkspaceOriginal(imageRef, source = null, read = verifiedImageBlob) {
         source ??= captureImageSource();
         const entry = source.images.get(imageRef);
@@ -794,7 +794,7 @@
         return null;
     }
 
-
+    // 异步读取完成时，画布、资源或当前预览可能已经改变。只向原来的资源发布地址。
     async function resolveWorkspaceOriginalUrl(ref, stillCurrent, outputOwner = null) {
         const owner = outputOwner || window.canvasTabs?.getActiveTab?.();
         const source = captureImageSource(owner);
@@ -802,11 +802,11 @@
         if (!item) return '';
         const version = item.archiveVersion;
         const blob = await readWorkspaceOriginal(ref, source);
-
+        // 裁剪和拼回可在原标签继续。查看器、涂鸦等交互仍要求当前标签。
         const available = outputOwner ? canvasTabs.isOpen(owner) : owner === window.canvasTabs?.getActiveTab?.();
         if (!blob || !available || (owner?.imageResources || window.canvasImageResources)?.get(ref) !== item ||
             item.archiveVersion !== version || !stillCurrent()) return '';
-
+        // 临时查看地址独立于节点的输入签名，读图不应让正在运行的拼回或处理任务失效。
         const previous = workspaceUrlBlobs.get(item);
         if (previous?.blob === blob) return previous.url;
         const url = URL.createObjectURL(blob);
@@ -830,7 +830,7 @@
                 entry.url = `/local-file/read?path=${encodeURIComponent(entry.tempPath)}`;
                 return entry.url;
             }
-
+            // 核心自愈升级：若内存中尚无全量 Blob 但具备归档切片索引，直接生成零内存原生流式直读 URL
             const slicePath = String(entry.archiveSourcePath || window.currentCanvasFilePath || window.canvasTabs?.getActiveTab?.()?.filePath || '').trim();
             if (!sourceBlob && slicePath && Number(entry.archiveOffset) > 0 && Number(entry.size) > 0) {
                 if (!entry.archiveSourcePath) entry.archiveSourcePath = slicePath;
@@ -966,7 +966,7 @@
         return error ? '临时文件写入失败' : '暂存目录不可用';
     }
 
-
+    // 按资源对象合并后台暂存，多个画布的同名图片互不借用。只在尚未入库时登记缓存。
     function stageWorkspaceImage(entry, blob, options) {
         if (!window.nativeBridge?.isAvailable?.() || pendingStages.has(entry)) return;
         const task = (async () => {
@@ -1073,7 +1073,7 @@
         const urls = Array.isArray(source.urls)
             ? uniqueImageSourceUrls(source.urls)
             : uniqueImageSourceUrls([source.url]);
-
+        // 预览可以随元数据保留，但不能在原件不可读时顶替原件。
         const originals = urls.filter(url => url !== source.thumbnail);
         const nextSource = { ...source, urls: originals, url: originals[0] || '' };
         if (!nextSource.imageRef && urls.length === 0 && !nextSource.blob && !source.thumbnail) return;
@@ -1081,10 +1081,22 @@
     }
 
     function processorResultKey(node, result, index) {
-
+        // 单独选中某张图片重跑时，主输出不一定是列表的第一项。
         if ((result.imageRef && result.imageRef === node.imageRef) ||
             (result.url && result.url === node.processorResultUrl)) return 'img_' + node.id + '_output';
         return 'img_' + node.id + '_processor_' + index;
+    }
+
+    function collectImageSketchBaseJob(jobs, sketch, jobRef, nodeInfo) {
+        if (!sketch || typeof sketch !== 'object') return;
+        const baseRef = sketch.baseImageRef || '';
+        const urls = uniqueImageSourceUrls([sketch.baseImageDataUrl, sketch.baseImageUrl]);
+        const hasRegisteredRef = !!(baseRef && window.canvasImageResources?.has(baseRef));
+        if (!hasRegisteredRef && urls.length === 0) return;
+        addWorkspaceImageJob(jobs, jobRef, {
+            imageRef: baseRef,
+            urls
+        }, { ...nodeInfo, sketchBase: true });
     }
 
     function collectWorkspaceImageJobs(nodes) {
@@ -1101,6 +1113,9 @@
                     thumbnail: node.thumb,
                     urls: rawImageNodeUrls(node)
                 }, nodeInfo);
+                if (node.type === 'image' && node.imageSketch) {
+                    collectImageSketchBaseJob(jobs, node.imageSketch, 'img_' + node.id + '_sketch_base', nodeInfo);
+                }
                 return;
             }
             if (node.type === 'preview' && Array.isArray(node.results)) {
@@ -1112,11 +1127,14 @@
                         thumbnail: result.thumb,
                         urls: rawPreviewResultUrls(result)
                     }, { ...nodeInfo, slot: index + 1 });
+                    if (result.imageSketch) {
+                        collectImageSketchBaseJob(jobs, result.imageSketch, 'img_' + node.id + '_' + index + '_sketch_base', { ...nodeInfo, slot: index + 1 });
+                    }
                 });
                 return;
             }
             if (node.type === 'imageProcessor' && Array.isArray(node.processorResults)) {
-
+                // 在清洗地址和替换主图编号之前确定每个结果的原图归属。
                 const keys = [];
                 processorKeys.set(node.id, keys);
                 node.processorResults.forEach((result, index) => {
@@ -1158,14 +1176,14 @@
         return 'job:' + (job.ref || Math.random());
     }
 
-
+    // 归档只需原始字节。已入库的切片允许原样保留，不能用缩略图替代它。
     async function materializeWorkspaceBlob(blob, mime, entry) {
         if (!(blob instanceof Blob) || !blob.size) return null;
         const bytes = new Uint8Array(await blob.slice(0, 32).arrayBuffer());
         if (entry?.archiveOffset > 0 && entry.size === blob.size && entry.blob === blob) return blob;
         const type = imageMimeFromHeader(bytes);
         if (type) return blob.type === type ? blob : blob.slice(0, blob.size, type);
-
+        // 新来源的未知格式才尝试解码，避免把下载错误页当成图片。
         const typed = await verifiedImageBlob(blob.type || !mime ? blob : blob.slice(0, blob.size, mime));
         if (!typed) throw new Error('原图已损坏或格式无法识别');
         return typed;
@@ -1199,7 +1217,7 @@
         for (const url of urls) {
             throwIfWorkspaceSaveAborted(signal);
             try {
-
+                // 显示用的读取器会在 blob 地址失效时返回缩略图。归档必须读取原地址本身。
                 if (!url.startsWith('blob:') && typeof fetchImageBlob === 'function') {
                     const blob = await fetchImageBlob(url, { signal });
                     throwIfWorkspaceSaveAborted(signal);
@@ -1258,7 +1276,7 @@
     function isPersistableThumbnail(thumb) {
         if (!thumb || typeof thumb !== 'string') return false;
         if (thumb.startsWith('blob:') || thumb.startsWith('http://localhost/local-file/') || thumb.startsWith('http://') || thumb.startsWith('https://')) return false;
-
+        // 允许保留轻量化 DataURL 缩略图（通常 <= 128KB），超大或非 DataURL 返回 false 触发重新压缩生成
         if (thumb.length > 131072) return false;
         return thumb.startsWith('data:image/');
     }
@@ -1266,7 +1284,7 @@
     function sanitizeSafeThumbnail(thumb) {
         if (!thumb || typeof thumb !== 'string') return '';
         if (thumb.startsWith('blob:') || thumb.startsWith('http://localhost/local-file/') || thumb.startsWith('http://') || thumb.startsWith('https://')) return '';
-
+        // 允许保留轻量化缩略图 (< 128KB，WebP 420px 通常仅 10~28KB)，超大 Base64 清空，避免污染 metaJson 导致序列化溢出
         if (thumb.length > 131072) return '';
         if (thumb.startsWith('data:image/')) return thumb;
         return '';
@@ -1317,7 +1335,7 @@
         const missingJobs = [];
         for (const node of nodes) {
             if (!node) continue;
-
+            // 1. image / sketch 节点：只要现有缩略图不可安全持久化，就必须生成/重新压缩
             if ((node.type === 'image' || node.type === 'sketch') && !isPersistableThumbnail(node.thumb)) {
                 const source = (node.imageRef && typeof getWorkspaceImageUrl === 'function' ? getWorkspaceImageUrl(node.imageRef) : '')
                     || node.fullImage
@@ -1338,7 +1356,7 @@
                     });
                 }
             }
-
+            // 2. preview 节点结果列表
             if (node.type === 'preview' && Array.isArray(node.results)) {
                 for (let idx = 0; idx < node.results.length; idx++) {
                     const r = node.results[idx];
@@ -1362,7 +1380,7 @@
                     }
                 }
             }
-
+            // 3. crop / stitch / imageProcessor 等工具节点
             if (node.type === 'crop' && !isPersistableThumbnail(node.cropResultThumb)) {
                 const source = node.cropResultUrl
                     || (node.imageRef && typeof getWorkspaceImageUrl === 'function' ? getWorkspaceImageUrl(node.imageRef) : '')
@@ -1421,7 +1439,7 @@
         }
     }
 
-
+    // 分享时仅携带任务编号和目标摘要。取回请求的地址、鉴权只能来自本机。
     async function taskServiceId(baseUrl, apiType = 'openai') {
         if (!baseUrl || !window.crypto?.subtle) return '';
         try {
@@ -1434,7 +1452,7 @@
         } catch { return ''; }
     }
 
-
+    // 只记排序所需的来源标识，图片和授权在打开后由当前画布重新解析。
     function referenceOrderEntry(ref) {
         if (!ref || typeof ref !== 'object') return null;
         const { type, nodeId, resultIndex, parallelNodeId, folderNodeId } = ref;
@@ -1524,8 +1542,19 @@
             }
         };
         stripUrls(clean);
+        if (clean.imageSketch && typeof clean.imageSketch === 'object') {
+            clean.imageSketch = { ...clean.imageSketch };
+            if (privateUrl(clean.imageSketch.baseImageUrl)) delete clean.imageSketch.baseImageUrl;
+        }
         for (const list of [clean.results, clean.processorResults]) {
-            if (Array.isArray(list)) for (const result of list) if (result && typeof result === 'object') stripUrls(result);
+            if (Array.isArray(list)) for (const result of list) {
+                if (!result || typeof result !== 'object') continue;
+                stripUrls(result);
+                if (result.imageSketch && typeof result.imageSketch === 'object') {
+                    result.imageSketch = { ...result.imageSketch };
+                    if (privateUrl(result.imageSketch.baseImageUrl)) delete result.imageSketch.baseImageUrl;
+                }
+            }
         }
         for (const item of [clean, ...(Array.isArray(clean.results) ? clean.results : [])]) {
             if (item) delete item.lovartProject;
@@ -1544,6 +1573,22 @@
     window.taskServiceId = taskServiceId;
     window.detachedWorkspaceNode = detachedWorkspaceNode;
     window.prepareSharedNode = prepareSharedNode;
+
+    function sanitizeImageSketchForArchive(sketch, jobKey, refToCanonical) {
+        if (!sketch || typeof sketch !== 'object') return sketch;
+        const next = { ...sketch };
+        const canonicalRef = refToCanonical[jobKey] || '';
+        const baseRef = canonicalRef || next.baseImageRef || '';
+        if (baseRef) {
+            next.baseImageRef = baseRef;
+            next.baseImageUrl = '';
+            next.baseImageDataUrl = '';
+        }
+        if (/^(blob:|data:|\/local-file\/)/i.test(next.baseImageUrl || '')) {
+            next.baseImageUrl = '';
+        }
+        return next;
+    }
 
     async function sanitizeWorkspaceNodeForArchive(node, refToCanonical, processorKeys) {
         if (!node) return null;
@@ -1568,18 +1613,24 @@
             meta.original = '';
             meta.sourceKind = meta.sourceKind || 'packed';
             meta.sourceQuality = meta.sourceQuality || 'packed';
+            if (meta.type === 'image' && meta.imageSketch) {
+                meta.imageSketch = sanitizeImageSketchForArchive(meta.imageSketch, 'img_' + node.id + '_sketch_base', refToCanonical);
+            }
         } else if (meta.type === 'preview' && Array.isArray(meta.results)) {
             meta.results = meta.results.map((result, index) => {
                 if (!result || result.type !== 'image') return result;
                 const next = { ...result };
                 const ref = refToCanonical['img_' + node.id + '_' + index] || result.imageRef || '';
                 if (ref) next.imageRef = ref;
-
+                // 已经打包的原图使用资源编号，避免把签名网址和私有读取路径写入工程。
                 for (const field of ['url', 'originalUrl', 'fullImage', 'localPath', 'tempPath', 'sourcePath', 'localFilePath']) {
                     if (ref || /^(blob:|data:|\/local-file\/)/i.test(next[field] || '')) delete next[field];
                 }
                 delete next.headers;
                 if (next.thumb) next.thumb = sanitizeSafeThumbnail(next.thumb);
+                if (next.imageSketch) {
+                    next.imageSketch = sanitizeImageSketchForArchive(next.imageSketch, 'img_' + node.id + '_' + index + '_sketch_base', refToCanonical);
+                }
                 return next;
             });
         } else if (meta.type === 'crop' || meta.type === 'stitch' || meta.type === 'compare' || meta.type === 'imageProcessor') {
@@ -1638,7 +1689,7 @@
 
     function createKagyvArchiveBlob(metaJson, resources) {
         const entries = resources instanceof Map ? Array.from(resources.entries()) : Object.entries(resources || {});
-
+        // 该字段与桌面写入共用无符号 16 位计数。65535 可写，再多一个会溢出。
         if (entries.length > 0xffff) throw new Error('图片资源数量超过 .kagyv 当前兼容格式上限');
         const metaBytes = textEncoder.encode(JSON.stringify(metaJson || {}, createWorkspaceJsonReplacer()));
         const parts = createArchiveHeader(metaBytes, entries.length);
@@ -1658,9 +1709,9 @@
         return '辉夜姬画布_' + new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19) + '.kagyv';
     }
 
-
-
-
+    /**
+     * 批量检测本地物理文件是否存在；非原生环境返回 null 以便调用方走常规内存归档路径。
+     */
     async function checkLocalFilesExist(paths) {
         const uniquePaths = [];
         const seen = new Set();
@@ -1710,7 +1761,7 @@
         return map;
     }
 
-
+    // 同一 Blob 只解码一次。文件切片仍要探测可读性，原文件可能已被替换。
     const verifiedImages = new WeakSet();
     const checkingImages = new WeakMap();
     const waitingDecodes = [];
@@ -1767,7 +1818,7 @@
         return typed;
     }
 
-
+    // 单独的缓存文件可能被其他文件替换。常见图片只读文件头，归档切片由宿主按版本和长度直接复制。
     async function isLocalImageSource(path, signal, size = 0) {
         throwIfWorkspaceSaveAborted(signal);
         try {
@@ -1813,19 +1864,19 @@
             }
             return await readWorkspaceJobBlobWithFallback(job, signal);
         } finally {
-
+            // 解码可能因内存不足暂时失败，不能丢弃用户手里的唯一一份数据。
             for (const [field, value] of unreadable) {
                 if (!entry[field]) entry[field] = value;
             }
         }
     }
 
-
+    // 固定一次保存的画布视图和图片编号，双端按同一组任务选择原件。
     function planWorkspaceArchive(options) {
         const current = Array.isArray(window.state?.nodes) ? window.state.nodes : [];
         const { jobs: imageJobs, processorKeys } = collectWorkspaceImageJobs(current);
-
-
+        // 任务编号以运行中节点对象为索引，须先取出，再复制可变字段。
+        // 缩略图补齐只改本次保存的副本，不能回写已经继续编辑的画布。
         const nodes = current.map(node => node && cloneSingleNode(detachedWorkspaceNode(node)));
         const edges = (window.state?.edges || []).map(edge => ({ ...edge }));
         const refToCanonical = Object.create(null);
@@ -1864,7 +1915,7 @@
         window.operationLog?.record(stageReason ? '暂存原图' : '读取原图', '失败', {
             position: job.position, save: options.saveNumber, reason, method, node: job.nodeInfo?.type, slot: job.nodeInfo?.slot
         }, entry);
-
+        // 界面可定位到具体节点。原始文件名、路径和异常原文不进运行日志。
         options.onImageFailure?.({ position: job.position, node: job.nodeInfo, reason, stage: !!stageReason });
         return { ref: job.canonical, reason };
     }
@@ -1958,9 +2009,9 @@
 
         report?.({ stage: 'collect', detail: `正在扫描 ${uniqueJobs.length} 项图片资源清单...`, pct: 10 });
 
-
+        // 写入成功后只更新本次实际参与归档的对象，不能按输出编号覆盖撤销记录的原图。
         const fileEntries = new Map();
-
+        // 先等同一批正在进行的暂存。超时或中止不能卡住保存，更不能把迟到的地址写回已保存的工程。
         const pending = uniqueJobs.map(job => pendingStages.get(getWorkspaceImageResource(job.source.imageRef))).filter(Boolean);
         if (pending.length) {
             throwIfWorkspaceSaveAborted(signal);
@@ -2006,7 +2057,7 @@
 
         const resources = [];
         const skippedImages = [];
-
+        // 沿用宿主已有的内嵌原图通道。限额按整份工程计算，防止大图撑爆 WebView 消息。
         let inlineRemaining = WORKSPACE_SAVE_BASE64_FALLBACK_MAX_BYTES;
         let completed = 0;
 
@@ -2024,7 +2075,7 @@
                 const hasValidTempFile = !!(tempFilePath && pathExistsOnDisk(tempFilePath));
                 const validLocalDirectPath = (localDirectPath && pathExistsOnDisk(localDirectPath)) ? localDirectPath : '';
 
-
+                // 1. 直接复用切片。宿主在同一打开的源文件上检查版本、偏移和实际复制长度。
                 if (hasValidSlice && entry.archiveVersion) {
                     resourceItem = {
                         id: canonical,
@@ -2036,7 +2087,7 @@
                         length: Number(entry.size)
                     };
                 }
-
+                // 2. 检查是否有本地临时缓存路径 (物理文件存在)
                 else if (hasValidTempFile && await isLocalImageSource(tempFilePath, signal, entry.size)) {
                     resourceItem = {
                         id: canonical,
@@ -2046,7 +2097,7 @@
                         length: entry.size || undefined
                     };
                 }
-
+                // 3. 极速直通：检查是否原本就对应本地磁盘物理文件（如导入本地图片、下载目录原图等，免除无意义的 HTTP 读写与二次落盘）
                 else if (validLocalDirectPath && validLocalDirectPath !== tempFilePath && await isLocalImageSource(validLocalDirectPath, signal)) {
                     resourceItem = {
                         id: canonical,
@@ -2055,7 +2106,7 @@
                         sourcePath: validLocalDirectPath
                     };
                 }
-
+                // 4. 原文件已被删除或内存 Blob / Data / URL 需要重新落盘或转 Base64
                 else {
                     const blob = await resolveReadableJobBlob(job, entry, signal);
 
@@ -2144,7 +2195,7 @@
         const node = detachedWorkspaceNode(metaNode || {});
         if (node.type === 'crop') restoreCropSelection(node);
 
-
+        // 1. 基础身份与坐标保全
         if (!node.id || typeof node.id !== 'string') {
             node.id = 'node_' + Math.random().toString(36).slice(2, 11) + '_' + Date.now().toString(36).slice(4);
         }
@@ -2152,7 +2203,7 @@
         node.x = Number.isFinite(Number(node.x)) ? Number(node.x) : 0;
         node.y = Number.isFinite(Number(node.y)) ? Number(node.y) : 0;
 
-
+        // 默认尺寸兜底保障，杜绝宽高为 0/NaN 导致布局坍塌与连线端点重叠
         const [w, h] = NodeRegistry.sizeFor(node.type, true);
         const fallback = { w, h };
         const parsedW = Number(node.width);
@@ -2160,13 +2211,22 @@
         node.width = (Number.isFinite(parsedW) && parsedW > 0) ? parsedW : fallback.w;
         node.height = (Number.isFinite(parsedH) && parsedH > 0) ? parsedH : fallback.h;
 
-
+        // 2. 清理所有运行态与临时锁定标记，防止导入后死锁在生成中
         if (NodeRegistry.get(node.type)?.generation) node.isGenerating = false;
 
 
         const defaultThumbSize = getCanvasPreviewImageSizeLimit();
 
+        const cleanImportedImageSketch = (sketch) => {
+            if (!sketch || typeof sketch !== 'object') return sketch;
+            const next = { ...sketch };
+            if (!next.baseImageRef || /^(blob:|\/local-file\/)/i.test(next.baseImageUrl || '')) {
+                next.baseImageUrl = '';
+            }
+            return next;
+        };
 
+        // 3. 针对不同节点类型的专属深度规范化
         if ((node.type === 'image' || node.type === 'sketch') && (node.imageRef || node.thumb || node.content)) {
             if (!node.thumb && typeof node.content === 'string' && node.content.startsWith('data:image/')) {
                 node.thumb = node.content;
@@ -2178,8 +2238,11 @@
             if ((node.thumb || node.content) && !node.canvasThumbMaxSize) {
                 node.canvasThumbMaxSize = defaultThumbSize;
             }
+            if (node.type === 'image' && node.imageSketch) {
+                node.imageSketch = cleanImportedImageSketch(node.imageSketch);
+            }
         } else if (node.type === 'preview') {
-
+            // 深度清洗 results 数组，彻底剔除 null/undefined 损坏项
             const rawResults = Array.isArray(node.results) ? node.results : [];
             node.results = rawResults.filter(Boolean).map(result => {
                 if (typeof result !== 'object') return { type: 'text', content: String(result) };
@@ -2193,6 +2256,9 @@
                 };
                 if ((nextRes.thumb || nextRes.url) && !nextRes.canvasThumbMaxSize) {
                     nextRes.canvasThumbMaxSize = defaultThumbSize;
+                }
+                if (nextRes.imageSketch) {
+                    nextRes.imageSketch = cleanImportedImageSketch(nextRes.imageSketch);
                 }
                 return nextRes;
             });
@@ -2241,7 +2307,7 @@
         return changed;
     }
 
-
+    // 挂载、撤销和后台补读使用同一套映射。后台只更新原图，保留已经显示的缩略图。
     function hydrateWorkspaceNodeResourceUrls(nodes, { restoreContent = true } = {}) {
         let changed = false;
         function update(item, key, url) {
@@ -2261,14 +2327,25 @@
                     if (restoreContent && !String(node.content || '').startsWith('data:image/')) update(node, 'content', url);
                 }
             }
+            if (node.imageSketch?.baseImageRef) {
+                const baseUrl = getWorkspaceImageUrl(node.imageSketch.baseImageRef);
+                if (baseUrl) update(node.imageSketch, 'baseImageUrl', baseUrl);
+            }
             if (node.type !== 'preview' || !Array.isArray(node.results)) continue;
             for (const item of node.results) {
-                if (item?.type !== 'image' || !item.imageRef) continue;
-                const original = getWorkspaceImageUrl(item.imageRef);
-                if (!original) continue;
-                update(item, 'url', original);
-                update(item, 'fullImage', original);
-                update(item, 'originalUrl', original);
+                if (item?.type !== 'image') continue;
+                if (item.imageRef) {
+                    const original = getWorkspaceImageUrl(item.imageRef);
+                    if (original) {
+                        update(item, 'url', original);
+                        update(item, 'fullImage', original);
+                        update(item, 'originalUrl', original);
+                    }
+                }
+                if (item.imageSketch?.baseImageRef) {
+                    const baseUrl = getWorkspaceImageUrl(item.imageSketch.baseImageRef);
+                    if (baseUrl) update(item.imageSketch, 'baseImageUrl', baseUrl);
+                }
             }
         }
         return changed;
@@ -2359,7 +2436,7 @@
     }
     window.prepareWorkspaceResources = prepareWorkspaceResources;
 
-
+    // 只在本次会话内比较。逐块摘要覆盖正文，不一次性把整个工程转成 ArrayBuffer。
     async function workspaceFileVersion(file, checkActive) {
         const chunkSize = 4 * 1024 * 1024;
         const hashes = new Uint8Array(Math.ceil(file.size / chunkSize) * 32);

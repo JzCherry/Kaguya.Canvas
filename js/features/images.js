@@ -1,4 +1,4 @@
-
+// === 图片处理、强制抓取及专属右键菜单系统 ===
         window.globalSelectedImage = null; 
         window.rightClickedImgUrl = null;
         window.rightClickedImageItems = [];
@@ -6,7 +6,7 @@
         const pendingFolderSelections = new WeakMap();
         const pendingFolderRefreshes = new WeakMap();
         let folderListingVersion = 0;
-
+        // 每轮枚举产生新条目。预览只跟随本轮条目，不以路径或文件大小作为图片身份。
         const folderPreviewEntry = Symbol('folderPreviewEntry');
         const folderPreviewJobs = new WeakMap();
         const folderOriginalJobs = new WeakMap();
@@ -73,7 +73,7 @@
         }
 
         function putLimitedCache(cache, key, value, maxBytes, maxItems) {
-
+            // File 依赖导入时的磁盘快照。保留在所属资源中，每次使用时仍能检测变更并补读。
             if (!cache || !key || !value || value instanceof File || window.canvasImageResources?.has(key)) return value;
             const bytes = Number(value.size || value.byteLength || 0) || 0;
             cache.set(key, { value, bytes, time: Date.now() });
@@ -100,7 +100,7 @@
             const key = String(url || '').trim();
             const images = window.canvasImageResources;
             if (!key || !images?.size || key.startsWith('data:')) return null;
-
+            // 只根据原图地址定位。不同图片可以共用缩略图，历史画布也可能有同名编号。
             const matches = entry => entry && (entry.url === key || entry.originalUrl === key || entry.tempUrl === key);
             let ref = images.has(key) ? key : window.workspaceImageUrlRefCache?.get(key);
             if (!images.has(key) && !matches(images.get(ref))) {
@@ -301,7 +301,7 @@
             throw new Error('同名文件过多，无法确定可用名称');
         }
 
-
+        // 文件夹授权可能由多个节点共用。直至关闭写入流并核实结果后，下一张才能选名。
         let folderWriteQueue = Promise.resolve();
         function writeFolderImage(handle, filename, blob) {
             const directory = 'kaguya:folder:' + handle.name.toLowerCase();
@@ -325,7 +325,7 @@
                             else await checkEmpty();
                             await stream.close();
                         };
-
+                        // 旧浏览器可能忽略独占参数。即使只有一页能拿网页锁，也要共享同一份文件登记。
                         if (stream.mode === 'exclusive') await write();
                         else await commitWithDatabaseLock(directory + ':' + name.toLowerCase(), write, () => occupied);
                     } catch (error) {
@@ -508,7 +508,7 @@
             let objectUrl = '';
             const meta = outMeta || {};
             try {
-
+                // 1. 如果直接传入 Blob 对象（零转换极速路径）
                 if (src instanceof Blob) {
                     try { return await getThumbnailFromBlob(src, limit, meta); }
                     catch (e) {
@@ -516,7 +516,7 @@
                         return await getThumbnail(objectUrl, limit, meta);
                     }
                 }
-
+                // 2. 如果传入的是 imageRef 标识，优先从内存资源池直接提取 Blob
                 if (typeof src === 'string' && !src.startsWith('data:') && !src.startsWith('blob:') && !src.startsWith('http') && window.canvasImageResources?.has(src)) {
                     const entry = window.canvasImageResources.get(src);
                     const directBlob = (entry?.blob instanceof Blob && entry.blob.size > 0) ? entry.blob : (entry?.data instanceof Blob ? entry.data : null);
@@ -525,13 +525,13 @@
                         catch (e) {}
                     }
                 }
-
+                // 3. Data URL 格式
                 if (typeof src === 'string' && src.startsWith('data:image/')) {
                     const blob = await fetchImageBlob(src);
                     try { return await getThumbnailFromBlob(blob, limit, meta); }
                     catch (e) { return await getThumbnail(src, limit, meta); }
                 }
-
+                // 4. Blob URL 格式：优先通过反查直接定位原始内存 Blob，免除 Chromium 网络层 fetch(blobUrl) 的排队与竞争
                 if (typeof src === 'string' && src.startsWith('blob:')) {
                     const foundBlob = await getCachedWorkspaceImageBlobByUrl(src);
                     if (foundBlob instanceof Blob && foundBlob.size > 0) {
@@ -542,7 +542,7 @@
                     try { return await getThumbnailFromBlob(blob, limit, meta); }
                     catch (e) { return await getThumbnail(src, limit, meta); }
                 }
-
+                // 5. 普通网络或本地虚拟流 URL
                 const blob = await fetchImageBlob(src);
                 try { return await getThumbnailFromBlob(blob, limit, meta); }
                 catch (e) {
@@ -592,7 +592,7 @@
             throwIfImageImportAborted(signal);
             const resources = options.resources || window.getImageImportResources?.(signal) || window.canvasImageResources;
             
-
+            // File 和它的 object URL 可能同时依赖外部原件。先流式读成独立副本，再允许导入成功。
             const method = ({ file: '拖入', manual: '选择文件', paste: '粘贴', 'lightbox-drop': '拖入' })[options.sourceKind] || '外部导入';
             if (file instanceof File && options.sourceKind !== 'external-path') {
                 try {
@@ -736,7 +736,7 @@
             return access && access.id === node.id && access.path === node.folderPath ? access : null;
         }
 
-
+        // 先在局部列表中完成枚举。读取失败或后发选择已生效时，保持原来的目录与文件配对。
         async function loadFolderListing(node, path, handle) {
             const recursive = !!node.includeSubfolders;
             let images = [], skipped = 0, access = null;
@@ -818,7 +818,7 @@
         }
 
         function changeFolderScope(node, recursive) {
-
+            // 在记录撤销快照前使旧范围失效。保留已授权的目录句柄，下一次读取会重新枚举。
             pendingFolderSelections.delete(node);
             pendingFolderRefreshes.delete(node);
             const access = folderAccess(node);
@@ -831,7 +831,7 @@
             syncAllNodeOrderedReferenceImages();
         }
 
-
+        // 空数组表示目录确实为空。失败或已过期的读取返回 null，不能拿上次的列表发请求。
         function scheduleFolderListingRender(owner, node) {
             if (!owner.isCurrent(node)) return;
             markCanvasOutputsChanged([node.id]);
@@ -939,7 +939,7 @@
             if (entry?.thumb || ref.thumb) return entry?.thumb || ref.thumb;
             if (ref.url && (ref.url.startsWith('data:image/') || ref.url.startsWith('blob:'))) return ref.url;
 
-
+            // 文件夹节点和多个参考栏可共享读取。原图只保留在这次异步操作里。
             const key = entry || ref;
             let job = folderPreviewJobs.get(key);
             if (!job || job.maxSize !== maxSize) {
@@ -979,7 +979,7 @@
         }
 
         async function saveImageResultsToFolderNode(imageResults, folderNode, options = {}) {
-
+            // 本批输出固定使用开始时的目录，避免下载进行中改选后写入其他位置。
             if (folderNode) folderNode = { ...folderNode };
             const stats = { saved: 0, failed: 0, errors: [], unsaved: [] };
             const owner = options.owner || CanvasDocument.active;
@@ -1056,7 +1056,7 @@
             if (!node) return '';
             const thumb = node.thumb || node.content || '';
             const sizeOpt = { origW: node.origW, origH: node.origH };
-
+            // 若节点已经过草图编辑或画板裁切（具有 imageSketch 或 sourceQuality 为 image-sketch），必须优先使用裁剪/编辑后的最新全分辨率图，绝不能取用旧的未裁剪底图 imageRef
             if (node.imageSketch || node.sourceQuality === 'image-sketch') {
                 if (node.fullImage && isLikelyFullResolutionImageUrl(node.fullImage, thumb, sizeOpt)) {
                     return node.fullImage;
@@ -1110,7 +1110,7 @@
                 .filter(item => item.res?.type === 'image');
         }
 
-
+        // 所有交互入口先确认文档，再一次性提交一组实际输出变化。单纯查看不产生撤销步骤。
         function selectPreviewOutputs(selections, { focus = true, refresh = true } = {}) {
             const owner = CanvasDocument.active;
             const changed = [];
@@ -1287,7 +1287,7 @@
             if (!node) return null;
             if (node.type === 'camera') {
                 if (node.passthroughReferenceImage === false) return null;
-
+                // 旧工程可能包含机位回路。一次查找只展开每个机位一次，仍检查其它输入。
                 const visited = visitedCameras || new Set();
                 if (visited.has(node.id)) return null;
                 visited.add(node.id);
@@ -1551,7 +1551,7 @@
             const key = String(item.url || '').trim();
             const ref = String(item.imageRef || '').trim();
 
-
+            // 1. 直接由 imageRef 查找 window.canvasImageResources
             if (ref && window.canvasImageResources && window.canvasImageResources.has(ref)) {
                 const entry = window.canvasImageResources.get(ref);
                 if (entry && entry.tempPath && typeof entry.tempPath === 'string' && entry.tempPath.trim()) {
@@ -1559,7 +1559,7 @@
                 }
             }
 
-
+            // 2. 从 item.res / item.node 直接提取
             if (item.res && item.res.tempPath && typeof item.res.tempPath === 'string' && item.res.tempPath.trim()) {
                 return item.res.tempPath.trim();
             }
@@ -1570,7 +1570,7 @@
                 }
             }
 
-
+            // 3. 从 workspaceImageUrlRefCache 映射反查
             if (key && window.workspaceImageUrlRefCache && window.workspaceImageUrlRefCache.has(key)) {
                 const cachedRef = window.workspaceImageUrlRefCache.get(key);
                 if (cachedRef && window.canvasImageResources && window.canvasImageResources.has(cachedRef)) {
@@ -1581,7 +1581,7 @@
                 }
             }
 
-
+            // 4. 从 canvasImageResources 遍历反查原始 URL
             if (key && window.canvasImageResources) {
                 for (const [, entry] of window.canvasImageResources.entries()) {
                     if (entry && (entry.originalUrl === key || entry.url === key || entry.tempUrl === key)) {
@@ -1592,7 +1592,7 @@
                 }
             }
 
-
+            // 5. 从 nodeId 反查关联的画布节点
             if (item.nodeId && window.state && Array.isArray(window.state.nodes)) {
                 const node = window.state.nodes.find(n => n.id === item.nodeId);
                 if (node) {
@@ -2020,7 +2020,7 @@
             return new Blob(chunks, { type: response.headers.get('content-type') || 'image/png' });
         }
 
-
+        // --- 图片抓取核心：多策略竞速，取最先成功的 ---
         async function fetchImageBlob(url, onProgress = null, skipWorkspace = false) {
             const key = String(url || '');
             if (!key) throw new Error("图片地址为空");
@@ -2057,7 +2057,7 @@
                     }
                 } catch (fetchErr) {}
 
-
+                // 原生 fetch 遇特殊异常时的极速兜底
                 const arr = key.split(',');
                 if (arr.length < 2) throw new Error('图片数据格式异常，无法解析');
                 const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/png';
@@ -2104,7 +2104,7 @@
                 }
             };
 
-
+            // 优先直连下载，放宽单次超时至 30s，遇偶发网络抖动自动进行 1 次重试
             let blob = null;
             let lastErr = null;
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -2128,13 +2128,13 @@
                 return putLimitedCache(window.imageBlobCache, key, blob, IMAGE_BLOB_CACHE_MAX_BYTES, IMAGE_BLOB_CACHE_MAX_ITEMS);
             }
 
-
+            // 图片地址可能包含临时授权。仅向原站重试，不把地址交给公共代理。
             const desktop = window.nativeBridge?.isAvailable?.();
             if (desktop) throw (lastErr || new Error('无法获取图片'));
             throw new Error('无法直接读取图片，请打开原图手动保存', { cause: lastErr });
         }
 
-
+        // 在操作发起时固定原图。缩略图相同也不能合并不同原件，切页后不再反查新画布。
         const actionOriginal = Symbol('actionOriginal');
         function bindImageAction(item, owner = CanvasDocument.active) {
             if (actionOriginal in item) return item;
@@ -2275,7 +2275,7 @@
             showToast(native ? `正在准备 ${total} 张图片并写入剪贴板...` : '正在处理图片并复制...');
             if (native) {
                 try {
-
+                    // 宿主会跳过缺失的文件。先整批核对有原件可回读的缓存，避免只复制其中几张。
                     const cached = imageItems.filter(item => item[actionOriginal]?.entry.tempPath).map(item => item.localSourcePath);
                     const exists = cached.length ? await window.checkLocalFilesExist(cached) : null;
                     if (!isCurrent()) return false;
@@ -2289,7 +2289,7 @@
                                 const png = await getClipboardPngBlob(item);
                                 const result = await window.writeBlobToNativePath(png, `clipboard_bitmap_${Date.now()}.png`, getClipboardStagingDirectory(), { timeoutMs: 30000, cacheKind: 'clipboard' });
                                 bitmapPath = result?.path || '';
-                            } catch {   }
+                            } catch { /* 位图转换失败时仍可以粘贴文件。 */ }
                         }
                         if (!isCurrent()) return false;
                         const result = await window.nativeBridge.request('copyFilesToClipboard', { paths, bitmapPath }, { timeoutMs: 30000 });
@@ -2303,14 +2303,14 @@
                         }
                     }
                 } catch {
-
+                    // 系统剪贴板不可用时仍尝试浏览器位图。
                 }
             }
             if (!isCurrent()) return false;
             if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
                 return finish('不可用', 0, native ? '复制失败，请检查原图和系统剪贴板' : '当前环境不支持复制图片，请下载后使用');
             }
-
+            // 在用户手势内交给浏览器。读图失败与剪贴板拒绝写入要分开提示。
             const blobs = imageItems.map(item => getClipboardPngBlob(item));
             const ready = Promise.allSettled(blobs);
             const write = values => navigator.clipboard.write(values.map(value => new ClipboardItem({ 'image/png': value })));
@@ -2452,7 +2452,7 @@
                     urlsToDownload.push(item);
                 } else if (node.type === 'preview' && node.results) {
                     if (node.previewMode === 'focus') {
-
+                        // 大图查看模式：仅收集当前正在查看的那 1 张大图
                         const imageItems = typeof getPreviewImageItems === 'function' ? getPreviewImageItems(node) : [];
                         const activeIdx = imageItems.some(item => item.index === node.activePreviewIndex)
                             ? node.activePreviewIndex
@@ -2470,7 +2470,7 @@
                             }
                         }
                     } else {
-
+                        // 网格模式：收集节点内的全部有效图片
                         node.results.forEach((r, i) => {
                             const url = r.type === 'image' ? getPreviewResultBestUrl(r) : '';
                             if (url) {
@@ -2497,16 +2497,18 @@
 
             if (btn) { btn.style.opacity = '0.5'; btn.style.pointerEvents = 'none'; }
 
-            const targetDirectory = (storageConfig.manualDownloadPath || '').trim();
+            const targetDirectory = typeof window.getEffectiveManualDownloadPath === 'function'
+                ? window.getEffectiveManualDownloadPath()
+                : (storageConfig.manualDownloadPath || '').trim();
             const isNative = !!(targetDirectory && window.nativeBridge && window.nativeBridge.isAvailable());
 
-
+            // --- 原生极速下载双轨制 ---
             if (isNative) {
                 let downloaded = 0;
                 let failCount = 0;
                 const fallbackItems = [];
 
-
+                // 1. 尝试对已有本地缓存/原图的文件进行瞬时系统级直拷
                 const fastCopyItems = [];
                 urlsToDownload.forEach(item => {
                     const localPath = item.localSourcePath || resolveImageItemLocalSourcePath(item);
@@ -2538,12 +2540,12 @@
                             if (res && res.ok) {
                                     downloaded++;
                                 } else {
-
+                                    // 物理文件若被系统清理，回退至通过网络/内存 Blob 重新拉取
                                     fallbackItems.push(fastCopyItems[idx]);
                                 }
                             });
                         } else {
-
+                            // 整体批量调用异常，全量回退
                             fallbackItems.push(...fastCopyItems);
                         }
                     } catch (batchErr) {
@@ -2552,7 +2554,7 @@
                     }
                 }
 
-
+                // 2. 对未命中本地物理缓存的项进行并发写盘（零人为延时）
                 if (fallbackItems.length > 0) {
                     const concurrency = Math.min(4, fallbackItems.length);
                     let currentIndex = 0;
@@ -2580,7 +2582,7 @@
                 return;
             }
 
-
+            // --- 纯浏览器/无原生路径环境兼容兜底 ---
             showToast(`正在拉取 ${urlsToDownload.length} 张图片...`);
             const results = await Promise.all(urlsToDownload.map(async item => {
                 try {
@@ -2599,7 +2601,9 @@
         async function triggerAllDownloads(results, btn) {
             let downloaded = 0;
             let failCount = results.filter(r => !r).length;
-            const targetDirectory = storageConfig.manualDownloadPath || '';
+            const targetDirectory = typeof window.getEffectiveManualDownloadPath === 'function'
+                ? window.getEffectiveManualDownloadPath()
+                : (storageConfig.manualDownloadPath || '').trim();
             const usedNativePath = !!(targetDirectory && window.nativeBridge && window.nativeBridge.isAvailable());
 
             for (let i = 0; i < results.length; i++) {
@@ -2612,7 +2616,7 @@
                     console.warn('下载失败:', e);
                     failCount++;
                 }
-
+                // 原生客户端下不需要为了避开浏览器连续下载拦截而人为死等；仅在纯 Web 浏览器模式保留轻微缓冲
                 if (!usedNativePath) {
                     await waitDownloadInterval(150);
                 }
@@ -2624,10 +2628,12 @@
         }
 
         async function triggerDownload(url, filename, directory) {
-            const targetDirectory = (directory || storageConfig.manualDownloadPath || '').trim();
+            const targetDirectory = (directory || '').trim() || (typeof window.getEffectiveManualDownloadPath === 'function'
+                ? window.getEffectiveManualDownloadPath()
+                : (storageConfig.manualDownloadPath || '').trim());
             const isNative = !!(targetDirectory && window.nativeBridge && window.nativeBridge.isAvailable());
 
-
+            // 原生环境优先尝试本地缓存直拷
             if (isNative) {
                 const localSourcePath = resolveImageItemLocalSourcePath({ url });
                 if (localSourcePath) {
@@ -2665,7 +2671,9 @@
         }
 
         async function doDownloadTask(url, filename) {
-            const directory = (storageConfig.manualDownloadPath || '').trim();
+            const directory = typeof window.getEffectiveManualDownloadPath === 'function'
+                ? window.getEffectiveManualDownloadPath()
+                : (storageConfig.manualDownloadPath || '').trim();
             const native = directory && window.nativeBridge?.isAvailable();
             const ok = await triggerDownload(url, filename || `AI_Gen_${Date.now()}.png`, directory);
             showToast(ok ? (native ? '图片已保存' : '已向浏览器提交下载请求') : '下载失败，请手动保存原图', ok ? 'success' : 'warning');
@@ -2743,7 +2751,7 @@
                 const hasSelected = state.selectedNodes && state.selectedNodes.size > 0;
                 const targetIsSelected = targetNodeId && state.selectedNodes && state.selectedNodes.has(targetNodeId);
 
-
+                // 统一确定目标预览节点列表：若当前右键节点位于多选中且未强制单图，则针对所有选中的预览节点；否则仅针对当前右键节点
                 const targetPreviewNodes = (!target.forceSingleImage && hasSelected && targetIsSelected)
                     ? Array.from(state.selectedNodes)
                         .map(id => state.nodes.find(n => n.id === id && n.type === 'preview'))
@@ -2759,7 +2767,7 @@
                     const starts = [];
                     const isSingleRegen = node.previewMode === 'focus' || !!target.forceSingleImage;
                     if (isSingleRegen) {
-
+                        // 1. 大图查看模式或灯箱强制单图：仅对当前查看的单图生效 (单图重试，历史记录独立展示)
                         let resultIndex;
                         if (node.id === targetNodeId && target.resultIndex != null && Number.isInteger(Number(target.resultIndex))) {
                             resultIndex = Number(target.resultIndex);
@@ -2776,7 +2784,7 @@
                             regeneratePreviewNode(node.id, { starts, forceSingleImage: true, replaceResultIndex: finalIndex });
                         }
                     } else {
-
+                        // 2. 网格模式：对节点内的全部图片都生效 (全部重试，历史记录合并展示)
                         regenerateAllPreviewNode(node.id, starts);
                     }
                     return Promise.all(starts).then(results => results.filter(Boolean).length);
@@ -2801,6 +2809,11 @@
         function findBanana3DecomposeModel() {
             const all = typeof getAllModels === 'function' ? getAllModels() : [];
             const isGemini = m => String(m?.apiType || '').toLowerCase() === 'gemini';
+            if (window.yanzuAdapter?.isYanzuBaseUrl?.(aiConfig?.baseUrl)) {
+                const yanzuMatch = all.find(m => String(m?.modelId || m?.id || '').toLowerCase() === 'nano-banana-3' && isGemini(m))
+                    || all.find(m => String(m?.modelId || m?.id || '').toLowerCase() === 'nano-banana-3');
+                if (yanzuMatch) return yanzuMatch;
+            }
             return all.find(m => String(m?.modelId || m?.id || '').toLowerCase() === 'gemini-nano-banana-3' && isGemini(m))
                 || all.find(m => String(m?.modelId || m?.id || '').toLowerCase() === 'gemini-nano-banana-3')
                 || all.find(m => String(m?.modelId || m?.id || '').toLowerCase().includes('banana-3') && isGemini(m))
@@ -3027,7 +3040,7 @@
                 }
                 return hasAlpha;
             } catch (e) {
-
+                // 跨域受污染时智能容错：对于明确为 PNG/WebP 格式或抠图特征图，优先判定为透明图
                 const isLikelyTransparent = src.includes('.png') || src.includes('.webp') || src.startsWith('data:image/png') || src.startsWith('data:image/webp') || /transparent|rembg|segment|cutout/i.test(src);
                 if (isLikelyTransparent) {
                     if (cacheKey) _transparencyCache.set(cacheKey, true);

@@ -593,7 +593,14 @@ internal static class Program
 
 internal sealed partial class CanvasForm : Form
 {
-    private static readonly HttpClient HttpClient = new(new HttpClientHandler { UseProxy = true, DefaultProxyCredentials = CredentialCache.DefaultCredentials }) { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly HttpClient HttpClient = new(new SocketsHttpHandler
+    {
+        UseProxy = true,
+        DefaultProxyCredentials = CredentialCache.DefaultCredentials,
+        MaxConnectionsPerServer = int.MaxValue,
+        EnableMultipleHttp2Connections = true,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    }) { Timeout = Timeout.InfiniteTimeSpan };
     private const string AppHostName = "localhost";
     private const int GoogleOAuthLoopbackPort = 38438;
     private const string GoogleClientId = BuildConfig.GoogleClientId;
@@ -609,6 +616,9 @@ internal sealed partial class CanvasForm : Form
     };
     private HttpListener? _httpServer;
     private int _httpServerPort;
+    private HttpListener? _httpProxyServer;
+    private int[] _httpProxyPorts = Array.Empty<int>();
+    private const int HttpProxyPoolPortCount = 36;
     private string _httpServerToken = string.Empty;
     private readonly WebView2 webView = new();
     private readonly NotifyIcon notifyIcon = new();
@@ -810,7 +820,7 @@ internal sealed partial class CanvasForm : Form
         Width = targetWidth;
         Height = targetHeight;
 
-
+        // Position Restoration and Multi-monitor validation
         if (settings.windowX != null && settings.windowY != null)
         {
             int savedX = settings.windowX.Value;
@@ -819,7 +829,7 @@ internal sealed partial class CanvasForm : Form
             bool isVisible = false;
             foreach (Screen screen in Screen.AllScreens)
             {
-
+                // Multi-screen boundary overlap checks
                 if (savedX >= screen.WorkingArea.Left - targetWidth + 100 && 
                     savedX <= screen.WorkingArea.Right - 100 &&
                     savedY >= screen.WorkingArea.Top && 
@@ -1068,8 +1078,8 @@ internal sealed partial class CanvasForm : Form
             CoreWebView2EnvironmentOptions environmentOptions = new CoreWebView2EnvironmentOptions();
             string diskCacheFolder = Path.Combine(tempDirectory, "WebView2Cache");
             Directory.CreateDirectory(diskCacheFolder);
-
-
+            // Use Skia Ganesh GPU hardware rasterization (analytic AA for superellipse corners)
+            // instead of Skia Graphite 4x MSAA, keeping full GPU acceleration and 160 FPS.
             environmentOptions.AdditionalBrowserArguments = $"--disk-cache-dir=\"{diskCacheFolder}\" --enable-features=CalculateNativeWinOcclusion --disable-features=SkiaGraphite --enable-gpu-rasterization --ignore-gpu-blocklist --enable-accelerated-2d-canvas --enable-zero-copy";
 
             CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(
@@ -1079,12 +1089,12 @@ internal sealed partial class CanvasForm : Form
 
             await webView.EnsureCoreWebView2Async(environment);
 
-
+            // 启动本地 HTTP 服务器
             StartLocalHttpServer();
 
-
+            // 注入端口、安全 Token、目录与默认下载目录到前端页面（在页面所有的 DOM 加载前注入）
             await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                $"window.__KAGUYA_HTTP_PORT__ = {_httpServerPort}; window.__KAGUYA_HTTP_TOKEN__ = \"{_httpServerToken}\"; window.__KAGUYA_TEMP_DIR__ = \"{EscapeJsxLiteral(tempDirectory)}\"; window.__KAGUYA_MAIN_DIR__ = \"{EscapeJsxLiteral(mainDataDirectory)}\";"
+                $"window.__KAGUYA_HTTP_PORT__ = {_httpServerPort}; window.__KAGUYA_HTTP_PROXY_PORTS__ = [{string.Join(",", _httpProxyPorts)}]; window.__KAGUYA_HTTP_TOKEN__ = \"{_httpServerToken}\"; window.__KAGUYA_TEMP_DIR__ = \"{EscapeJsxLiteral(tempDirectory)}\"; window.__KAGUYA_MAIN_DIR__ = \"{EscapeJsxLiteral(mainDataDirectory)}\"; window.__KAGUYA_DEFAULT_MANUAL_DOWNLOAD_DIR__ = \"{EscapeJsxLiteral(GetDesktopDirectory())}\"; window.__KAGUYA_DEFAULT_AUTO_DOWNLOAD_DIR__ = \"{EscapeJsxLiteral(GetDefaultAutoDownloadDirectory())}\";"
             );
 
             webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -1103,7 +1113,7 @@ internal sealed partial class CanvasForm : Form
             webView.CoreWebView2.WebMessageReceived += HandleWebMessageReceived;
             webView.CoreWebView2.PermissionRequested += (_, args) =>
             {
-
+                // 自动授权文件系统访问权限，抑制 "http://localhost 将能够编辑 .kagyv" 提示
                 args.State = CoreWebView2PermissionState.Allow;
             };
             webView.CoreWebView2.NavigationCompleted += async (_, nav) => await OnDesktopLoaded(nav.IsSuccess);
@@ -1132,7 +1142,7 @@ internal sealed partial class CanvasForm : Form
                 }
                 catch
                 {
-
+                    // Ignore external navigation failures.
                 }
             };
 
@@ -1141,7 +1151,7 @@ internal sealed partial class CanvasForm : Form
         }
         catch (Exception ex)
         {
-            if (DesktopLaunch.Trial) { closeConfirmed = true; Close(); return; }
+            if (DesktopLaunch.AwaitingStartup) { closeConfirmed = true; Close(); return; }
             MessageBox.Show(
                 (ex is IOException or UnauthorizedAccessException
                     ? "画布无法读写启动文件，请检查本地存储空间和目录权限。\n\n"
@@ -1157,7 +1167,7 @@ internal sealed partial class CanvasForm : Form
     private string DetermineUserDataFolder()
     {
         string primaryUdf = Path.Combine(mainDataDirectory, "WebView2Data");
-
+        // 保留其他版本与并行实例的目录，不按 WebView2 名称猜测归属。
 
         Directory.CreateDirectory(primaryUdf);
         string lockPath = Path.Combine(primaryUdf, ".kaguya_process_lock");
@@ -1169,8 +1179,8 @@ internal sealed partial class CanvasForm : Form
         }
         catch
         {
-
-
+            // 主数据目录正被另一个版本或实例占用，自动使用该实例专属隔离目录，确保多版本同时并发打开无阻碍、无报错弹窗
+            // 备用资料库不能提供主窗口的画布引用，两个窗口都暂停清理共享缓存。
             _secondaryProfile = new System.Threading.Mutex(false, SecondaryProfileName);
             string fallbackUdf = Path.Combine(mainDataDirectory, "WebView2Data_" + Environment.ProcessId);
             try
@@ -1239,7 +1249,7 @@ internal sealed partial class CanvasForm : Form
         }
         catch
         {
-
+            // File association is best-effort and should not block app startup.
         }
     }
 
@@ -1324,7 +1334,7 @@ internal sealed partial class CanvasForm : Form
         }
         catch
         {
-
+            // Image push failures should not interrupt the app.
         }
     }
 
@@ -1436,7 +1446,7 @@ internal sealed partial class CanvasForm : Form
             }
             catch
             {
-
+                // Ignore client errors
             }
         }
     }
@@ -1496,8 +1506,8 @@ internal sealed partial class CanvasForm : Form
             string started = await webView.CoreWebView2.ExecuteScriptAsync(script).WaitAsync(TimeSpan.FromSeconds(10));
             if (started == "true") return;
         }
-        catch {   }
-
+        catch { /* A failed close check cannot approve discarding work. */ }
+        // WebView2 may finish closing before the script invocation returns.
         if (!closeConfirmed && closeAttempt == attempt) CancelDesktopClose();
     }
 
@@ -1532,8 +1542,8 @@ internal sealed partial class CanvasForm : Form
             }
 
             string rawMessageJson = args.WebMessageAsJson;
-
-
+            // Fast-path large httpRequest messages onto a ThreadPool worker BEFORE JsonDocument.Parse
+            // so huge Base64 JSON payloads never block the WinForms UI thread or freeze WebView2 animations.
             if (rawMessageJson.Length > 4096 &&
                 rawMessageJson.AsSpan(0, Math.Min(192, rawMessageJson.Length)).IndexOf("\"type\":\"httpRequest\"", StringComparison.Ordinal) >= 0)
             {
@@ -1728,8 +1738,21 @@ internal sealed partial class CanvasForm : Form
             if (type == "exportConfigBackup")
             {
                 string json = ReadJsonString(root, "configJson");
-                string name = await Task.Run(() => ExportConfigBackup(json));
-                SendNativeSuccess(requestId, new { name });
+                DispatchNativeDialog(requestId, () => ExportConfigBackupDialog(requestId, json));
+                return;
+            }
+
+            if (type == "savePresetPackage")
+            {
+                string content = ReadJsonString(root, "content");
+                string filename = ReadJsonString(root, "filename");
+                DispatchNativeDialog(requestId, () => SavePresetPackage(requestId, content, filename));
+                return;
+            }
+
+            if (type == "openPresetPackage")
+            {
+                DispatchNativeDialog(requestId, () => OpenPresetPackage(requestId));
                 return;
             }
 
@@ -1808,7 +1831,7 @@ internal sealed partial class CanvasForm : Form
 
             if (type == "getClipboardImageFiles")
             {
-                GetClipboardImageFiles(requestId);
+                await GetClipboardImageFilesAsync(requestId);
                 return;
             }
 
@@ -2427,13 +2450,30 @@ internal sealed partial class CanvasForm : Form
         }));
     }
 
+    private static string ResolveExistingInitialDirectory(string currentPath)
+    {
+        try
+        {
+            string candidate = string.IsNullOrWhiteSpace(currentPath) ? "" : Environment.ExpandEnvironmentVariables(currentPath.Trim());
+            while (!string.IsNullOrWhiteSpace(candidate))
+            {
+                if (Directory.Exists(candidate)) return candidate;
+                string? parent = Path.GetDirectoryName(candidate);
+                if (string.IsNullOrWhiteSpace(parent) || string.Equals(parent, candidate, StringComparison.OrdinalIgnoreCase)) break;
+                candidate = parent;
+            }
+        }
+        catch { }
+        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    }
+
     private void ChooseFolder(string requestId, string currentPath)
     {
         using FolderBrowserDialog dialog = new()
         {
             Description = "Choose a folder",
             UseDescriptionForTitle = true,
-            InitialDirectory = Directory.Exists(currentPath) ? currentPath : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            InitialDirectory = ResolveExistingInitialDirectory(currentPath),
             ShowNewFolderButton = true
         };
 
@@ -2815,7 +2855,7 @@ internal sealed partial class CanvasForm : Form
         string versionHistoryDir = Path.Combine(resolvedTemp, "VersionHistory");
         long versionHistorySize = Directory.Exists(versionHistoryDir) && (File.GetAttributes(versionHistoryDir) & FileAttributes.ReparsePoint) == 0
             ? CalculateDirectorySize(versionHistoryDir) : 0;
-        var cache = ProgramCache.Sweep(resolvedTemp,false);
+        var cache = ProgramCache.Sweep(resolvedTemp, false, protectedVersion: desktopUpdates?.ProtectedVersion ?? "");
         long historyImageSize = Math.Max(0, totalTempSize - stagingSize - localAssets - versionHistorySize);
 
         return new
@@ -2862,7 +2902,7 @@ internal sealed partial class CanvasForm : Form
             string value = item.GetString() ?? "";
             if (!string.IsNullOrWhiteSpace(value)) keep.Add(Path.IsPathFullyQualified(value) ? Path.GetFullPath(value) : value);
         }
-
+        // Leave recently staged images alone while their references are being bound.
         var cutoff = days == 0 ? DateTime.UtcNow.AddMinutes(-1) : DateTime.UtcNow.AddDays(-days);
         string data = mainDataDirectory;
         if (_imageCleanupPending || !HasExclusiveProfile())
@@ -3118,7 +3158,7 @@ internal sealed partial class CanvasForm : Form
 
         try
         {
-
+            // 提取 query 中的 path 参数
             string? path = null;
             int pathIdx = uri.IndexOf("path=", StringComparison.OrdinalIgnoreCase);
             if (pathIdx >= 0)
@@ -3179,7 +3219,7 @@ internal sealed partial class CanvasForm : Form
             }
             catch {}
 
-
+            // 提取 query 中的 offset 与 length 参数作为显式切片双保险
             long? queryOffset = null;
             long? queryLength = null;
             int offIdx = uri.IndexOf("offset=", StringComparison.OrdinalIgnoreCase);
@@ -3351,10 +3391,144 @@ internal sealed partial class CanvasForm : Form
             _httpServer.Prefixes.Add($"http://127.0.0.1:{_httpServerPort}/");
             _httpServer.Start();
             _httpServer.BeginGetContext(new AsyncCallback(OnHttpRequestReceived), null);
+            StartLocalHttpProxyPool();
         }
         catch (Exception ex)
         {
             MessageBox.Show($"Failed to start local HTTP server: {ex.Message}", "Kaguya.Canvas Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void StartLocalHttpProxyPool()
+    {
+        int[] attemptCounts = { HttpProxyPoolPortCount, 16 };
+        foreach (int targetCount in attemptCounts)
+        {
+            HttpListener? listener = null;
+            try
+            {
+                var used = new HashSet<int> { _httpServerPort };
+                var ports = new List<int>(targetCount);
+                for (int i = 0; i < targetCount * 3 && ports.Count < targetCount; i++)
+                {
+                    int port = GetFreeTcpPort();
+                    if (port > 0 && used.Add(port))
+                    {
+                        ports.Add(port);
+                    }
+                }
+                if (ports.Count == 0) continue;
+
+                listener = new HttpListener();
+                foreach (int port in ports)
+                {
+                    listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                }
+                listener.Start();
+                _httpProxyServer = listener;
+                _httpProxyPorts = ports.ToArray();
+                for (int i = 0; i < 8; i++)
+                {
+                    listener.BeginGetContext(new AsyncCallback(OnHttpProxyRequestReceived), listener);
+                }
+                return;
+            }
+            catch
+            {
+                try { listener?.Stop(); } catch { }
+                try { listener?.Close(); } catch { }
+            }
+        }
+        _httpProxyServer = null;
+        _httpProxyPorts = _httpServerPort > 0 ? new[] { _httpServerPort } : Array.Empty<int>();
+    }
+
+    private void ApplyLocalHttpCorsHeaders(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        string? reqOrigin = request.Headers["Origin"];
+        string allowOrigin = (!string.IsNullOrWhiteSpace(reqOrigin) &&
+            (reqOrigin.Equals("http://localhost", StringComparison.OrdinalIgnoreCase) ||
+             reqOrigin.StartsWith("http://localhost:", StringComparison.OrdinalIgnoreCase) ||
+             reqOrigin.StartsWith("http://127.0.0.1:", StringComparison.OrdinalIgnoreCase)))
+            ? reqOrigin
+            : "http://localhost";
+        response.Headers.Add("Access-Control-Allow-Origin", allowOrigin);
+        response.Headers.Add("Access-Control-Allow-Headers", "X-Kaguya-Token, Content-Type, Range, Authorization, X-Kaguya-Target-Url, X-Kaguya-Method, X-Kaguya-Headers, X-Kaguya-Timeout");
+        response.Headers.Add("Access-Control-Expose-Headers", "X-Kaguya-Upstream-Status, X-Kaguya-Upstream-Content-Type");
+        response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS, HEAD");
+        response.Headers.Add("Access-Control-Max-Age", "86400");
+    }
+
+    private void OnHttpProxyRequestReceived(IAsyncResult result)
+    {
+        if (result.AsyncState is not HttpListener listener || !listener.IsListening) return;
+
+        HttpListenerContext context;
+        try
+        {
+            context = listener.EndGetContext(result);
+        }
+        catch
+        {
+            return;
+        }
+
+        try
+        {
+            if (listener.IsListening)
+            {
+                listener.BeginGetContext(new AsyncCallback(OnHttpProxyRequestReceived), listener);
+            }
+        }
+        catch { }
+
+        HttpListenerRequest request = context.Request;
+        HttpListenerResponse response = context.Response;
+        ApplyLocalHttpCorsHeaders(request, response);
+
+        if (request.HttpMethod == "OPTIONS")
+        {
+            response.StatusCode = 200;
+            response.Close();
+            return;
+        }
+
+        try
+        {
+            string? token = request.Headers["X-Kaguya-Token"];
+            if (token != _httpServerToken)
+            {
+                response.StatusCode = 403;
+                using (var sw = new StreamWriter(response.OutputStream))
+                {
+                    sw.Write("Forbidden: Invalid security token.");
+                }
+                response.Close();
+                return;
+            }
+
+            string path = request.Url?.AbsolutePath ?? string.Empty;
+            if (path.StartsWith("/http-proxy", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = HandleHttpProxyAsync(request, response);
+                return;
+            }
+
+            response.StatusCode = 404;
+            response.Close();
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                response.StatusCode = 500;
+                using (var sw = new StreamWriter(response.OutputStream))
+                {
+                    sw.Write($"Internal Server Error: {ex.Message}");
+                }
+                response.Close();
+            }
+            catch { }
         }
     }
 
@@ -3646,7 +3820,7 @@ internal sealed partial class CanvasForm : Form
         
         string? rangeHeader = request.Headers["Range"];
 
-
+        // 提取 query 中的 offset 与 length 参数作为显式切片双保险
         long? queryOffset = null;
         long? queryLength = null;
         int offIdx = uri.Query.IndexOf("offset=", StringComparison.OrdinalIgnoreCase);
@@ -3843,7 +4017,7 @@ internal sealed partial class CanvasForm : Form
                 File.Move(tempWritePath, targetPath);
                 ManagedImageCache.Record(mainDataDirectory, GetConfiguredTempDirectory(), targetPath, cacheKind);
             }
-
+            // 通用写入没有读档版本，工程只允许新建。覆盖由带版本的工程保存接口处理。
             else if (targetExt is ".kagyv" or ".kagy") WorkspaceFileCommit.Replace(tempWritePath, targetPath, "missing");
             else SafeReplaceFile(tempWritePath, targetPath);
 
@@ -3961,44 +4135,229 @@ internal sealed partial class CanvasForm : Form
         });
     }
 
+    private static string GetDesktopDirectory()
+    {
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (!string.IsNullOrWhiteSpace(desktop)) return desktop;
+
+        desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        if (!string.IsNullOrWhiteSpace(desktop)) return desktop;
+
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
+            string? raw = key?.GetValue("Desktop", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                string expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+                if (!string.IsNullOrWhiteSpace(expanded)) return expanded;
+            }
+        }
+        catch { }
+
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
+    }
+
+    private static string GetDefaultAutoDownloadDirectory() =>
+        Path.Combine(GetDesktopDirectory(), "\u753b\u5e03\u81ea\u52a8\u4e0b\u8f7d");
+
     private static string DownloadsDirectory() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
-    private static string ExportConfigBackup(string json)
+    private void SavePresetPackage(string requestId, string content, string filename)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            throw new InvalidDataException("Preset package content is empty.");
+        using var parsed = JsonDocument.Parse(content);
+        if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid preset package.");
+
+        string safeName = SanitizeFileName(Path.GetFileName(filename ?? string.Empty));
+        if (string.IsNullOrWhiteSpace(safeName))
+        {
+            safeName = "KaguyaPreset_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + ".kagycfg";
+        }
+        if (!string.Equals(Path.GetExtension(safeName), ".kagycfg", StringComparison.OrdinalIgnoreCase))
+        {
+            safeName = Path.ChangeExtension(safeName, ".kagycfg");
+        }
+
+        using SaveFileDialog dialog = new()
+        {
+            Title = "\u5bfc\u51fa\u9884\u8bbe\u5305",
+            Filter = "Kaguya Preset Package (*.kagycfg)|*.kagycfg|All Files (*.*)|*.*",
+            FileName = safeName,
+            AddExtension = true,
+            DefaultExt = "kagycfg",
+            OverwritePrompt = true
+        };
+
+        try
+        {
+            string downloadsDir = DownloadsDirectory();
+            if (Directory.Exists(downloadsDir))
+            {
+                dialog.InitialDirectory = downloadsDir;
+            }
+        }
+        catch { }
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            SendNativeError(requestId, "cancelled");
+            return;
+        }
+
+        string targetPath = Path.GetFullPath(dialog.FileName);
+        if (!string.Equals(Path.GetExtension(targetPath), ".kagycfg", StringComparison.OrdinalIgnoreCase))
+        {
+            targetPath += ".kagycfg";
+        }
+        string targetDir = Path.GetDirectoryName(targetPath) ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(targetDir))
+        {
+            Directory.CreateDirectory(targetDir);
+        }
+        string pendingPath = Path.Combine(targetDir, $".kagycfg_{Guid.NewGuid():N}.tmp");
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+        bool tempCreated = false;
+        try
+        {
+            using (var stream = new FileStream(pendingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                tempCreated = true;
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(true);
+            }
+            if (File.ReadAllText(pendingPath, Encoding.UTF8) != content)
+            {
+                throw new IOException("Preset package verification failed.");
+            }
+            File.Move(pendingPath, targetPath, overwrite: true);
+            tempCreated = false;
+        }
+        finally
+        {
+            if (tempCreated)
+            {
+                try { File.Delete(pendingPath); } catch { }
+            }
+        }
+
+        SendNativeSuccess(requestId, new
+        {
+            path = targetPath,
+            name = Path.GetFileName(targetPath)
+        });
+    }
+
+    private void OpenPresetPackage(string requestId)
+    {
+        using OpenFileDialog dialog = new()
+        {
+            Title = "\u5bfc\u5165\u9884\u8bbe\u5305",
+            Filter = "Kaguya Preset Package (*.kagycfg)|*.kagycfg|All Files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        try
+        {
+            string downloadsDir = DownloadsDirectory();
+            if (Directory.Exists(downloadsDir))
+            {
+                dialog.InitialDirectory = downloadsDir;
+            }
+        }
+        catch { }
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            SendNativeError(requestId, "cancelled");
+            return;
+        }
+
+        string targetPath = Path.GetFullPath(dialog.FileName);
+        FileInfo info = new(targetPath);
+        if (!info.Exists)
+        {
+            throw new FileNotFoundException("Preset package file does not exist.", targetPath);
+        }
+        const long maxPresetBytes = 10L * 1024L * 1024L;
+        if (info.Length > maxPresetBytes)
+        {
+            throw new InvalidDataException("Preset package file exceeds 10 MB limit.");
+        }
+
+        string content = File.ReadAllText(targetPath, Encoding.UTF8);
+        SendNativeSuccess(requestId, new
+        {
+            path = targetPath,
+            name = Path.GetFileName(targetPath),
+            content
+        });
+    }
+
+    private void ExportConfigBackupDialog(string requestId, string json)
     {
         using var parsed = JsonDocument.Parse(json);
         if (parsed.RootElement.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid settings backup.");
 
-        string directory = DownloadsDirectory();
-        Directory.CreateDirectory(directory);
+        using SaveFileDialog dialog = new()
+        {
+            Title = "\u5bfc\u51fa\u914d\u7f6e\u5907\u4efd",
+            Filter = "JSON Config (*.json)|*.json|All Files (*.*)|*.*",
+            FileName = "canvas_ai_config.json",
+            AddExtension = true,
+            DefaultExt = "json",
+            OverwritePrompt = true
+        };
+
+        try
+        {
+            string desktopDir = GetDesktopDirectory();
+            if (Directory.Exists(desktopDir))
+            {
+                dialog.InitialDirectory = desktopDir;
+            }
+            else
+            {
+                string downloadsDir = DownloadsDirectory();
+                if (Directory.Exists(downloadsDir)) dialog.InitialDirectory = downloadsDir;
+            }
+        }
+        catch { }
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            SendNativeError(requestId, "cancelled");
+            return;
+        }
+
+        string targetPath = Path.GetFullPath(dialog.FileName);
+        if (!string.Equals(Path.GetExtension(targetPath), ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            targetPath += ".json";
+        }
+        string directory = Path.GetDirectoryName(targetPath) ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
         string pending = Path.Combine(directory, $".canvas_ai_config_{Guid.NewGuid():N}.tmp");
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
         bool created = false;
         try
         {
             using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
-                stream.Write(Encoding.UTF8.GetBytes(json));
+                stream.Write(bytes, 0, bytes.Length);
                 stream.Flush(true);
             }
             if (File.ReadAllText(pending, Encoding.UTF8) != json)
                 throw new IOException("Settings backup verification failed.");
 
-
-            for (int suffix = 0; ; suffix++)
-            {
-                string name = suffix == 0 ? "canvas_ai_config.json" : $"canvas_ai_config_{suffix}.json";
-                string path = Path.Combine(directory, name);
-                if (File.Exists(path) || Directory.Exists(path)) continue;
-                try
-                {
-                    File.Move(pending, path, overwrite: false);
-                    created = false;
-                    return name;
-                }
-                catch (IOException) when (File.Exists(path) || Directory.Exists(path)) { }
-            }
+            File.Move(pending, targetPath, overwrite: true);
+            created = false;
         }
         finally
         {
@@ -4007,6 +4366,12 @@ internal sealed partial class CanvasForm : Form
                 try { File.Delete(pending); } catch { }
             }
         }
+
+        SendNativeSuccess(requestId, new
+        {
+            path = targetPath,
+            name = Path.GetFileName(targetPath)
+        });
     }
 
     private void SaveFile(string requestId, JsonElement root)
@@ -4476,7 +4841,7 @@ internal sealed partial class CanvasForm : Form
 
     private static string CopyToAvailablePath(string source, string target, bool overwrite)
     {
-
+        // A second writer may claim the path after name selection. Let the file system decide.
         for (int attempt = 0; ; attempt++)
         {
             string path = overwrite ? target : GetUniqueFilePath(target);
@@ -4487,7 +4852,7 @@ internal sealed partial class CanvasForm : Form
             }
             catch (IOException ex) when (!overwrite && attempt < 8 && (ex.HResult & 0xffff) is 80 or 183)
             {
-
+                // ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS. Recheck the original name and its suffixes.
             }
         }
     }
@@ -4699,44 +5064,174 @@ internal sealed partial class CanvasForm : Form
         }
     }
 
-    private void GetClipboardImageFiles(string requestId)
+    private async Task GetClipboardImageFilesAsync(string requestId)
     {
         try
         {
+            int[] retryDelaysMs = { 0, 60, 100, 150, 220, 320 };
             var results = new List<object>();
-            Invoke(new Action(() =>
+            bool sawLocked = false;
+            bool sawImageHint = false;
+            string lastFormats = string.Empty;
+
+            for (int attemptIndex = 0; attemptIndex < retryDelaysMs.Length; attemptIndex++)
             {
+                if (IsDisposed || Disposing) return;
+
+                int delay = retryDelaysMs[attemptIndex];
+                if (delay > 0)
+                {
+                    await Task.Delay(delay);
+                    if (IsDisposed || Disposing) return;
+                }
+
+                ClipboardReadAttempt? attempt = null;
                 try
                 {
-                    if (System.Windows.Forms.Clipboard.ContainsFileDropList())
+                    Invoke(new Action(() =>
                     {
-                        var dropList = System.Windows.Forms.Clipboard.GetFileDropList();
-                        if (dropList != null)
+                        attempt = ClipboardImageReader.CaptureOnStaThread(FolderImageExtensions);
+                    }));
+                }
+                catch
+                {
+                    sawLocked = true;
+                    sawImageHint = true;
+                    continue;
+                }
+
+                if (attempt == null)
+                {
+                    sawLocked = true;
+                    sawImageHint = true;
+                    continue;
+                }
+
+                lastFormats = attempt.FormatSummary;
+                if (attempt.OpenFailed) sawLocked = true;
+                if (attempt.HasImageHint) sawImageHint = true;
+
+                if (attempt.ImageFilePaths.Count > 0)
+                {
+                    foreach (string rawPath in attempt.ImageFilePaths)
+                    {
+                        try
                         {
-                            foreach (string? rawPath in dropList)
+                            string p = NormalizeFilePath(rawPath);
+                            if (string.IsNullOrWhiteSpace(p) || !File.Exists(p)) continue;
+                            FileInfo fi = new(p);
+                            results.Add(new
                             {
-                                string p = NormalizeFilePath(rawPath ?? string.Empty);
-                                if (string.IsNullOrWhiteSpace(p) || !File.Exists(p)) continue;
-                                string ext = Path.GetExtension(p);
-                                if (!FolderImageExtensions.Contains(ext)) continue;
-                                FileInfo fi = new(p);
-                                results.Add(new
-                                {
-                                    path = p,
-                                    name = fi.Name,
-                                    size = fi.Length
-                                });
-                            }
+                                path = p,
+                                name = fi.Name,
+                                size = fi.Length
+                            });
                         }
+                        catch { }
+                    }
+                    if (results.Count > 0)
+                    {
+                        SendNativeSuccess(requestId, new
+                        {
+                            ok = true,
+                            files = results,
+                            source = "files",
+                            hasImageHint = true,
+                            errorReason = "",
+                            formats = lastFormats
+                        });
+                        return;
                     }
                 }
-                catch { }
-            }));
+
+                if (attempt.RawPngBytes != null || attempt.RawDibBytes != null)
+                {
+                    byte[]? pngBytes = await Task.Run(() =>
+                    {
+                        if (attempt.RawPngBytes != null && ClipboardImageReader.IsValidPng(attempt.RawPngBytes))
+                        {
+                            return attempt.RawPngBytes;
+                        }
+                        if (attempt.RawDibBytes != null && ClipboardImageReader.TryConvertDibToPng(attempt.RawDibBytes, out byte[]? converted))
+                        {
+                            return converted;
+                        }
+                        return null;
+                    });
+
+                    if (pngBytes == null)
+                    {
+                        byte[]? gdiPng = null;
+                        bool gdiBusy = false;
+                        try
+                        {
+                            Invoke(new Action(() =>
+                            {
+                                ClipboardImageReader.TryCaptureGdiBitmapPngOnSta(out gdiPng, out gdiBusy);
+                            }));
+                        }
+                        catch
+                        {
+                            gdiBusy = true;
+                        }
+                        if (gdiBusy) sawLocked = true;
+                        pngBytes = gdiPng;
+                    }
+
+                    if (pngBytes != null && pngBytes.Length > 0)
+                    {
+                        string configuredTempDir = GetConfiguredTempDirectory();
+                        string stagingDir = Path.Combine(configuredTempDir, "staging");
+                        Directory.CreateDirectory(stagingDir);
+                        string fileName = "clipboard_paste_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" + Guid.NewGuid().ToString("N")[..8] + ".png";
+                        string targetPath = Path.Combine(stagingDir, fileName);
+                        await File.WriteAllBytesAsync(targetPath, pngBytes);
+                        ManagedImageCache.Record(mainDataDirectory, configuredTempDir, targetPath, "clipboard");
+
+                        FileInfo fi = new(targetPath);
+                        results.Add(new
+                        {
+                            path = targetPath,
+                            name = fi.Name,
+                            size = fi.Length
+                        });
+
+                        SendNativeSuccess(requestId, new
+                        {
+                            ok = true,
+                            files = results,
+                            source = "bitmap",
+                            hasImageHint = true,
+                            errorReason = "",
+                            formats = lastFormats
+                        });
+                        return;
+                    }
+                }
+
+                if (!attempt.OpenFailed && !attempt.HasImageHint)
+                {
+                    SendNativeSuccess(requestId, new
+                    {
+                        ok = true,
+                        files = results,
+                        source = "none",
+                        hasImageHint = false,
+                        errorReason = "",
+                        formats = lastFormats
+                    });
+                    return;
+                }
+            }
 
             SendNativeSuccess(requestId, new
             {
                 ok = true,
-                files = results
+                files = results,
+                source = "none",
+                hasImageHint = sawImageHint,
+                errorReason = sawLocked ? "locked" : (sawImageHint ? "decode-failed" : ""),
+                formats = lastFormats
             });
         }
         catch (Exception ex)
@@ -5168,6 +5663,12 @@ internal sealed partial class CanvasForm : Form
                 pngCompressorLibraryHandle = IntPtr.Zero;
                 pngQuantDelegate = null;
             }
+            if (_httpProxyServer != null)
+            {
+                try { _httpProxyServer.Stop(); } catch { }
+                try { _httpProxyServer.Close(); } catch { }
+                _httpProxyServer = null;
+            }
             if (_httpServer != null)
             {
                 try { _httpServer.Stop(); } catch { }
@@ -5244,8 +5745,8 @@ internal static class AssetExtractor
 
 $programSource | Set-Content -LiteralPath $ProgramFile -Encoding UTF8
 
-
-$HostSourceNames = @('WorkspaceFileCommit.cs', 'ManagedImageCache.cs', 'Directories.cs', 'WorkspaceArchive.cs', 'Photoshop.cs', 'GoogleDrive.cs', 'McpBridge.cs', 'ComfyRelayBridge.cs', 'VersionStore.cs', 'DesktopLaunch.cs', 'UpdateFeed.cs', 'DesktopUpdates.cs', 'UpdateBridge.cs', 'ManagedFiles.cs', 'ResourceCache.cs', 'CacheBridge.cs', 'Maintenance.cs', 'LocalAgent.cs', 'ChatAgentClient.cs', 'AgentDrawing.cs', 'LovartClient.cs')
+# 只复制清单内的宿主源码。构建变量仅写入本次编译目录。
+$HostSourceNames = @('WorkspaceFileCommit.cs', 'ManagedImageCache.cs', 'ClipboardImage.cs', 'Directories.cs', 'WorkspaceArchive.cs', 'Photoshop.cs', 'GoogleDrive.cs', 'McpBridge.cs', 'ComfyRelayBridge.cs', 'VersionStore.cs', 'DesktopLaunch.cs', 'UpdateFeed.cs', 'DesktopUpdates.cs', 'UpdateBridge.cs', 'ManagedFiles.cs', 'ResourceCache.cs', 'CacheBridge.cs', 'Maintenance.cs', 'LocalAgent.cs', 'ChatAgentClient.cs', 'AgentDrawing.cs', 'LovartClient.cs')
 foreach ($name in $HostSourceNames) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'host' $name) -Destination $BuildSessionRoot
 }
@@ -5335,7 +5836,7 @@ if (-not (Test-Path $builtExe)) {
     throw "Expected exe was not produced: $builtExe"
 }
 if ($IsLiteEdition) {
-
+    # 缺少 .NET 时，让启动器直接提示安装桌面运行时，避免先引导安装普通运行时。
     $runtimeConfig = Join-Path $BuildSessionRoot "bin/Release/net10.0-windows/$Runtime/$targetExeName.runtimeconfig.json"
     $framework = (Get-Content -LiteralPath $runtimeConfig -Raw | ConvertFrom-Json).runtimeOptions.framework
     if ($framework.name -ne 'Microsoft.WindowsDesktop.App' -or $framework.version -notmatch '^10\.0\.\d+$') {
@@ -5350,7 +5851,7 @@ Get-ChildItem -LiteralPath $PublishDir -File |
     Where-Object { $_.Extension -in @('.pdb', '.xml') } |
     Remove-Item -Force
 
-
+# 自动清理历史构建临时 session，保留最近 2 个，保持磁盘干净
 try {
     $oldSessions = Get-ChildItem -LiteralPath $BuildRoot -Directory -Filter 'session-*' -ErrorAction SilentlyContinue |
         Sort-Object CreationTimeUtc -Descending |

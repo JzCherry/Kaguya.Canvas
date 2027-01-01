@@ -21,7 +21,7 @@ function scheduleRenderEdges(tempEdgeEnd = null) {
     else renderEdges(tempEdgeEnd);
 }
 
-
+// 两层都以画布原点为基准。平移只移动已有图案，缩放才改变间距，线宽不随视口放大。
 function createCanvasGridLayer(svg, id) {
     function append(parent, tag, attrs) {
         const el = document.createElementNS(svg.namespaceURI, tag);
@@ -38,7 +38,7 @@ function createCanvasGridLayer(svg, id) {
         rect.setAttribute('opacity', opacity);
         if (!opacity) return;
         const period = lines ? step * 5 : step;
-
+        // 让图块边界经过格子中间，避免重复时裁掉半条线。
         const half = step / 2;
         pattern.setAttribute('width', period);
         pattern.setAttribute('height', period);
@@ -80,15 +80,15 @@ function createCanvasGrid(bg) {
         if (zoom !== lastZoom || theme !== lastTheme) {
             const lines = theme === 'coldgrid' || theme === 'comic';
             if (theme !== lastTheme) {
-
+                // 和固定背景共用主题格距，滚轮和平移时不读样式。
                 base = parseFloat(getComputedStyle(bg).getPropertyValue('--canvas-grid-size'));
                 lastTheme = theme;
             }
-
+            // 最细为标准间距的 1/4。缩小时只隔行取样，保持同一组画布坐标。
             let scale = zoom / 4;
             while (scale < 0.5) scale *= 2;
             const step = base * scale;
-
+            // 常规放大先拉开原格线。以 16 为例，新增细格从 10px 到 12px 逐渐显现。
             const ratio = Math.min(1, Math.max(0, (scale - 0.625) / 0.125));
             const weight = ratio * ratio * (3 - 2 * ratio);
             fine(step, lines, weight);
@@ -97,7 +97,7 @@ function createCanvasGrid(bg) {
             if (!lastZoom) bg.classList.add('is-adaptive');
             lastZoom = zoom;
         }
-
+        // 只在完整的粗格周期内移动，负坐标和跨零平移保持同相。
         const offset = value => (value % period - period) % period;
         const next = `translate3d(${offset(x)}px, ${offset(y)}px, 0px)`;
         if (transform !== next) {
@@ -208,8 +208,8 @@ function isScrollableWheelTarget(target) {
     if (target === container || target === viewport || target === edgesLayer) return false;
     let el = target && target.nodeType === Node.ELEMENT_NODE ? target : target?.parentElement;
     while (el && el !== container) {
-
-
+        // 先用便宜的尺寸判断筛掉绝大多数不可能滚动的层级，
+        // 只对确实存在溢出内容的元素调用 getComputedStyle，避免滚轮事件里逐层做样式计算
         const mayScrollY = el.scrollHeight > el.clientHeight + 1;
         const mayScrollX = el.scrollWidth > el.clientWidth + 1;
         if (mayScrollY || mayScrollX) {
@@ -353,7 +353,7 @@ function replaceSelectedNodes(nextSelection) {
     const changed = [];
     for (const id of previous) if (!nextSelection.has(id)) changed.push(id);
     for (const id of nextSelection) if (!previous.has(id)) changed.push(id);
-
+    // 一次框选只发布最终集合，避免临时清空触发裁剪退出。
     restoreNodeSelection(nextSelection);
     notifyNodeSelectionChange();
     refreshNodeSelectionClasses(changed);
@@ -663,7 +663,7 @@ function applyUniformResizeGroup(dx, dy, dir) {
     const triggerNode = state.nodes.find(n => n.id === state.interaction.resizeNodeId);
     const isGroupResize = triggerNode && triggerNode.type === 'group';
 
-
+    // 1. 如果是单方向拉伸 (e 或 s)：不管是多选还是组，都是自由比例的统一加宽/统一加高！
     if (dir === 'e' || dir === 's') {
         if (isGroupResize) {
             const groupNode = triggerNode;
@@ -726,8 +726,8 @@ function applyUniformResizeGroup(dx, dy, dir) {
         return false;
     }
 
-
-
+    // 2. 如果是 se 方向（拉右下角）：打组或者多选节点是要【锁死比例】！
+    // 我们直接使用等比缩放计算：
     const minSize = getResizeGroupMinSize(items, bounds);
     const draft = buildResizeDraftFromDelta(dir, bounds.x, bounds.y, bounds.w, bounds.h, dx, dy, minSize);
     const ratio = bounds.w / Math.max(bounds.h, 1);
@@ -872,10 +872,10 @@ function prepareDraggedNodeItems() {
     if (typeof window.stopActiveAlignAnimation === 'function') window.stopActiveAlignAnimation();
     commitDraggedNodeTransforms();
     state.interaction.dragNodeStartPositions.clear();
-
+    // 新一轮拖拽开始，清空上一次的对齐吸附候选缓存
     state.interaction.dragSnapCandidates = null;
     
-
+    // 收集所有要移动的节点（包含选中节点及其组内子节点）
     const targets = new Set(state.selectedNodes);
     const nodesById = new Map(state.nodes.map(x => [x.id, x]));
     state.selectedNodes.forEach(id => {
@@ -921,7 +921,7 @@ function setReferencePreviewImage(container, url, thumb, alt) {
     img.draggable = false;
     img.alt = alt;
     img.onerror = () => {
-
+        // 鼠标已离开或切到了另一张图，旧请求不能再改动浮层。
         if (img.parentElement !== container) return;
         if (thumb && thumb !== url) {
             img.src = thumb;
@@ -1001,9 +1001,9 @@ function computeDragSnap(dx, dy) {
     const dragPointsX = [{ value: dragBounds.x }, { value: dragBounds.cx }, { value: dragBounds.right }];
     const dragPointsY = [{ value: dragBounds.y }, { value: dragBounds.cy }, { value: dragBounds.bottom }];
 
-
-
-
+    // 未选中节点的包围盒在整段拖拽期间不变，仅在拖拽开始时测量一次并缓存。
+    // 否则每帧 mousemove 都会对全部节点调用 getNodeBounds（内含 find 与可能的 offsetWidth 读取），
+    // 在节点较多时造成持续的强制同步布局
     if (!Array.isArray(state.interaction.dragSnapCandidates)) {
         state.interaction.dragSnapCandidates = state.nodes
             .filter(otherNode => !selectedIds.has(otherNode.id))
@@ -1062,7 +1062,7 @@ function computeDragSnap(dx, dy) {
 
 
 
-
+// === 画布基础交互逻辑 ===
 function showMenu(screenX, screenY, worldX, worldY, edgeStartId = null, edgeStartPort = null, wasShiftDown = false) {
     state.menu.visible = true; state.menu.worldX = worldX; state.menu.worldY = worldY;
     state.menu.pendingEdgeStartId = edgeStartId; state.menu.pendingEdgeStartPort = edgeStartPort; state.menu.wasShiftDown = wasShiftDown; 
@@ -1113,7 +1113,7 @@ contextMenu.addEventListener('click', (e) => {
             }
         }
         
-
+        // 并行模块自动接续画图模块
         const isFromLeftDrag = pendingSourceId && pendingSourcePort === 'input';
         if (type === 'parallel' && window.appSettings.parallelNodeAutoChain !== false && !isFromLeftDrag) {
             const owner = window.canvasTabs.getActiveTab();
@@ -1147,12 +1147,12 @@ contextMenu.addEventListener('click', (e) => {
                     let bestCandidate = null;
                     let bestScore = Infinity;
 
-
+                    // 寻找周围近距离范围内、且输入端为空闲的绘图节点
                     for (const n of state.nodes) {
                         if (n.type !== 'ai') continue;
                         if (pendingSourceId && n.id === pendingSourceId) continue;
 
-
+                        // 排除已经有输入端连线的绘图节点（仅检查输入端，允许已有输出端如预览节点）
                         const hasInputEdge = state.edges.some(
                             e => e.target === n.id && (!e.targetPort || e.targetPort === 'input')
                         );
@@ -1163,7 +1163,7 @@ contextMenu.addEventListener('click', (e) => {
                         if (alreadyLinked) continue;
 
                         const aiRect = getAutoChainNodeRect(n, 560, 570);
-
+                        // 排除明显位于并行节点左侧上游的绘图节点（允许正上方/正下方居中对齐时的轻微偏左）
                         if (aiRect.right < pRect.left - 220) continue;
 
                         const gapX = Math.max(0, pRect.left - aiRect.right, aiRect.left - pRect.right);
@@ -1267,7 +1267,7 @@ container.addEventListener('mousedown', (e) => {
     if (!window.appSettings || !window.appSettings.photoshopControls || !state.keys.space) return;
     if (e.target.closest('#context-menu') || e.target.closest('#img-context-menu') || e.target.closest('#align-panel')) return;
 
-
+    // 如果鼠标点击的目标就在可编辑文本输入框内，用户正在定位光标或编辑文本，绝不拦截为空格平移，绝不强行失焦
     const isTargetEditable = !!(
         e.target.isContentEditable ||
         e.target.tagName === 'INPUT' ||
@@ -1282,7 +1282,7 @@ container.addEventListener('mousedown', (e) => {
     hideImgMenu();
     alignPanel.style.display = 'none';
 
-
+    // 如果当前焦点在输入框（如提示词区域），进入空格平移时使其失焦以防连续输入空格，并安全撤销刚按下的空格
     const activeEl = document.activeElement;
     const isInputActive = activeEl && (
         activeEl.isContentEditable ||
@@ -1443,7 +1443,7 @@ function processCanvasPointerMove(e, options = {}) {
                 state.interaction.shouldCloneOnDrag = false;
                 commitDraggedNodeTransforms();
                 const originalSelectedIds = Array.from(state.selectedNodes);
-
+                // 收集包含选中节点以及所有组内子节点的克隆 ID 列表
                 const idsToClone = new Set(originalSelectedIds);
                 originalSelectedIds.forEach(id => {
                     const node = state.nodes.find(n => n.id === id);
@@ -1464,7 +1464,7 @@ function processCanvasPointerMove(e, options = {}) {
                         n.isTemporaryClone = true;
                     });
                     
-
+                    // 1. 将原节点位置（包含组及子节点）重置到拖拽前起始位置并更新其 DOM
                     idsToCloneArr.forEach(id => {
                         const node = state.nodes.find(n => n.id === id);
                         const startPos = state.interaction.dragNodeStartPositions.get(id);
@@ -1481,11 +1481,11 @@ function processCanvasPointerMove(e, options = {}) {
                         }
                     });
 
-
+                    // 拖动副本时保留原来选中的组，内部子节点仍跟随所属组。
                     const selection = Array.from(originalSelectedIds, id => idMapping?.[id]).filter(Boolean);
                     insertCanvasGraph(newNodes, newEdges, { selection });
 
-
+                    // 4. 重建 dragNodeStartPositions 状态映射，更新为克隆后的新节点 ID
                     const newDragStartPositions = new Map();
                     idsToCloneArr.forEach(origId => {
                         const origNode = state.nodes.find(n => n.id === origId);
@@ -1499,7 +1499,7 @@ function processCanvasPointerMove(e, options = {}) {
                     });
                     state.interaction.dragNodeStartPositions = newDragStartPositions;
 
-
+                    // 5. 标记新节点脏并重新进行节点与边渲染，随后重建拖拽节点缓存指向克隆体
                     if (typeof markNodesDirtyByIds === 'function') {
                         markNodesDirtyByIds(newNodes.map(n => n.id));
                     }
@@ -1541,7 +1541,7 @@ function processCanvasPointerMove(e, options = {}) {
             }
             if (item.el) {
                 if (useGpuTransform) {
-
+                    // 拖拽期纯 GPU Compositor 位移：零 Layout 变更、零兄弟超椭圆重绘
                     item.el.style.transform = transformStr;
                 } else {
                     item.el.style.left = node.x + 'px';
@@ -1630,7 +1630,7 @@ function resetCanvasInteractionState(options = {}) {
     state.interaction.resizeGroupItems = [];
     state.interaction.resizeGroupBounds = null;
     state.interaction.selectionBaseNodes = null;
-
+    // 清理异常中断（如 Alt+拖拽途中切窗失焦）残留的临时克隆占位标记
     if (Array.isArray(state.nodes) && finalizeDraggedCopies()) commitCanvasEdit();
     clearSnapGuides();
     if (typeof cancelScheduledRenderEdges === 'function') cancelScheduledRenderEdges();
@@ -1745,8 +1745,8 @@ function handleCanvasPointerUp(e) {
     }
 }
 
-
-
+// 连线悬停/剪刀态检测涉及 DOM 命中测试，在高刷屏上每秒可被 mousemove 触发上百次。
+// 用 rAF 合并到每帧最多一次，并始终使用最新一次的指针位置。
 let pendingEdgeInteractionProbe = null;
 let edgeInteractionProbeRaf = null;
 
@@ -1755,13 +1755,13 @@ function flushEdgeInteractionProbe() {
     const probe = pendingEdgeInteractionProbe;
     pendingEdgeInteractionProbe = null;
     if (!probe || typeof updateCanvasEdgeInteractionState !== 'function') return;
-
+    // 切页、撤销或上一笔已经结束时，不能拿旧位置去剪当前画布。
     if (probe.view !== window.canvasTabs?.getActiveTab()?.viewToken || probe.edges !== state.edges) return;
     if (probe.from && probe.from !== canvasScissorSession.lastPoint) return;
     updateCanvasEdgeInteractionState(probe.target, probe.x, probe.y);
 }
 
-
+// 松键可能早于下一帧。只补交按住剪刀组合键时已开始的最后一段，不把普通悬停当成笔画。
 function flushPendingScissorMove() {
     if (!pendingEdgeInteractionProbe?.from || !isCanvasScissorModifierActive()) return;
     if (edgeInteractionProbeRaf !== null) cancelAnimationFrame(edgeInteractionProbeRaf);
@@ -1776,8 +1776,8 @@ function scheduleEdgeInteractionProbe(target, x, y) {
     edgeInteractionProbeRaf = requestAnimationFrame(flushEdgeInteractionProbe);
 }
 
-
-
+// 框选时单帧内会连发多次 mousemove。拖拽和平移仍由 pointermove 直接驱动，
+// 用 rAF 合并为每帧仅应用一次最新指针坐标，松手时同步 flush 保证落点像素精确。
 let pendingCanvasPointerMove = null;
 let canvasPointerMoveRaf = null;
 
@@ -1837,8 +1837,8 @@ function handlePointerButtonsReleasedDuringActiveMode(e) {
     }
 }
 
-
-
+// 对齐调试窗口拖拽的零抖动直驱链路：dragging_node / panning 直接由 pointermove 同步驱动，
+// 消除额外一层 requestAnimationFrame 包装带来的与 Chromium 输入重采样错拍抖动。
 window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
     if (window.elLightbox && window.elLightbox.classList.contains('show')) return;
@@ -1873,9 +1873,9 @@ window.addEventListener('mousemove', (e) => {
     }
 });
 
-
-
-
+// 指针释放统一入口：pointerup 在鼠标设备上先于 mouseup 触发，
+// 若两者都直接调用会让 handleCanvasPointerUp（及内部的 renderEdges）在一次释放里跑两遍。
+// 这里以 pointerup 为主通道，mouseup 仅作为无 Pointer Events 场景的兜底。
 window.addEventListener('mouseup', (e) => {
     if (state.interaction.mode === 'idle') return;
     handleCanvasPointerUp(e);
@@ -1935,7 +1935,7 @@ container.addEventListener('contextmenu', (e) => {
     showMenu(e.clientX, e.clientY, worldCoords.x, worldCoords.y);
 });
 
-
+// 快捷键指示器
 
 window.renderViewport = renderViewport;
 window.updateCanvasBackgroundPosition = updateCanvasBackgroundPosition;

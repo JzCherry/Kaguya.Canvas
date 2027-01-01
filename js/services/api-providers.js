@@ -1,4 +1,4 @@
-
+// 辉夜姬.Canvas - 多平台生图协议、模型尺寸映射与 Payload 适配器 (api-providers.js)
 
 function isGPTImage2Model(modelId) {
             const raw = String(modelId || '').trim();
@@ -118,7 +118,7 @@ function isGPTImage2Model(modelId) {
             const isImageModel = id.includes('nano-banana') || id.includes('banana') || (id.includes('gemini') && id.includes('image'));
             if (!isImageModel) return false;
             const urlLower = String(baseUrl || '').trim().toLowerCase();
-
+            // 仅 Google 官方域名支持 /v1beta/interactions；第三方中转站（如 Apilio/Comfly 等）统一走标准 :generateContent
             return !urlLower || urlLower.includes('googleapis.com') || urlLower.includes('google.dev');
         }
 
@@ -177,8 +177,8 @@ function isGPTImage2Model(modelId) {
                 responseFormat.background = rawBackground;
             }
 
-            if (hasRatio && node.aspectRatio && node.aspectRatio !== 'Auto') {
-                responseFormat.aspect_ratio = node.aspectRatio;
+            if (hasRatio && !isAutoAspectRatio(node.aspectRatio)) {
+                responseFormat.aspect_ratio = String(node.aspectRatio).trim();
             }
 
             if (hasSize && node.imageSize && node.imageSize !== 'Auto' && node.imageSize !== 'auto') {
@@ -236,8 +236,8 @@ function isGPTImage2Model(modelId) {
             };
 
             const imageConfig = {};
-            if (hasRatio && node.aspectRatio && node.aspectRatio !== 'Auto') {
-                imageConfig.aspectRatio = node.aspectRatio;
+            if (hasRatio && !isAutoAspectRatio(node.aspectRatio)) {
+                imageConfig.aspectRatio = String(node.aspectRatio).trim();
             }
             if (hasSize && node.imageSize && node.imageSize !== 'Auto' && node.imageSize !== 'auto') {
                 let size = String(node.imageSize).toUpperCase();
@@ -285,6 +285,48 @@ function isGPTImage2Model(modelId) {
                 payload.tools = [{ googleSearch: {} }];
             }
             return payload;
+        }
+
+        function isSquareImageDimensions(width, height) {
+            return width > 0 && height > 0 && Math.abs(width / height - 1) <= 0.01;
+        }
+
+        function measureImageDataUrlDimensions(dataUrl) {
+            if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/') || typeof Image !== 'function') {
+                return Promise.resolve(null);
+            }
+            return new Promise(resolve => {
+                let settled = false;
+                const done = result => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(result);
+                };
+                try {
+                    const img = new Image();
+                    img.onload = () => done({
+                        width: img.naturalWidth || img.width || 0,
+                        height: img.naturalHeight || img.height || 0
+                    });
+                    img.onerror = () => done(null);
+                    img.src = dataUrl;
+                } catch (_) {
+                    done(null);
+                }
+            });
+        }
+
+        async function resolveGeminiAutoAspectRatio(node = {}, refImages = []) {
+            if (!isAutoAspectRatio(node?.aspectRatio)) {
+                return node.aspectRatio;
+            }
+            const fallback = node?.aspectRatio || 'Auto';
+            const dataUrls = (Array.isArray(refImages) ? refImages : [])
+                .filter(img => typeof img === 'string' && img.startsWith('data:image/'));
+            if (dataUrls.length === 0) return fallback;
+            const dimensions = await Promise.all(dataUrls.map(measureImageDataUrlDimensions));
+            const allSquare = dimensions.every(d => d && isSquareImageDimensions(d.width, d.height));
+            return allSquare ? '1:1' : fallback;
         }
 
         function buildOpenAIImagePayload(modelId, prompt, options = {}) {
@@ -856,7 +898,7 @@ function isGPTImage2Model(modelId) {
                 }
             };
             const imageConfig = {};
-            if (node.aspectRatio && node.aspectRatio !== 'Auto') imageConfig.aspectRatio = node.aspectRatio;
+            if (!isAutoAspectRatio(node.aspectRatio)) imageConfig.aspectRatio = String(node.aspectRatio).trim();
             if (node.imageSize && node.imageSize !== 'Auto') imageConfig.imageSize = String(node.imageSize).toUpperCase();
             if (Object.keys(imageConfig).length > 0) payload.generationConfig.imageConfig = imageConfig;
             return payload;
@@ -922,7 +964,7 @@ function isGPTImage2Model(modelId) {
             return getUnifiedImageSizeValue(modelId, sizeValue, aspectRatio);
         }
 
-
+// 归一化供应商返回的图片和用量。
         function collectImageResultItems(value, output = []) {
             if (!value) return output;
             if (typeof value === 'string') {
@@ -959,6 +1001,13 @@ function isGPTImage2Model(modelId) {
             const imageUrl = item.b64_json ? `data:image/png;base64,${item.b64_json}` : normalizeMookoImageUrl(item.url || '');
             if (imageUrl) {
                 const result = { type: 'image', url: imageUrl };
+                const rawFallback = String(item.fallback_url || item.fallbackUrl || '').trim();
+                if (rawFallback) {
+                    const normalizedFallback = normalizeMookoImageUrl(rawFallback);
+                    if (normalizedFallback && normalizedFallback !== imageUrl) {
+                        result.fallbackUrl = normalizedFallback;
+                    }
+                }
                 if (item.width || item.size) {
                     const w = item.width || (item.size || '').split('x')[0];
                     const h = item.height || (item.size || '').split('x')[1];

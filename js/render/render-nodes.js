@@ -1,4 +1,4 @@
-
+// === 节点渲染逻辑 ===
 const NODE_ICON_MAP = {
     'ai': '<svg class="svg-icon" viewBox="0 0 24 24"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>',
     'preview': '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -62,7 +62,7 @@ function getCanvasThumbnailLoadingCount() {
 }
 window.getCanvasThumbnailLoadingCount = getCanvasThumbnailLoadingCount;
 
-
+// 节点自己持有内联图片。共享缓存只接受短地址和有限大小的预览，不保留原图字符串。
 const thumbnailCache = new Map();
 let thumbnailCacheBytes = 0;
 function cachedCanvasThumbnail(key) {
@@ -196,7 +196,7 @@ function getNodeRenderSize(node) {
     };
 }
 
-
+// 普通节点保持挂载，离屏时由 updateNodesViewportVisibility 切换样式。
 function shouldRenderNodeInViewport(node, rect) {
     return true;
 }
@@ -219,12 +219,12 @@ function requestRenderNavigatorUpdate() {
     else if (typeof updateNavigator === 'function') updateNavigator();
 }
 
-
+// === 视口边界动态裁剪与动画休眠引擎 (工业级节能标准) ===
 function updateNodesViewportVisibility() {
     if (!window.state || !Array.isArray(window.state.nodes) || !window.state.nodes.length) return;
     if (typeof window.screenToWorld !== 'function') return;
 
-    const PADDING = 280;
+    const PADDING = 280; // 宽裕的缓冲区，确保平移边缘不露馅
     const tl = window.screenToWorld(-PADDING, -PADDING);
     const br = window.screenToWorld(window.innerWidth + PADDING, window.innerHeight + PADDING);
     const viewLeft = Math.min(tl.x, br.x);
@@ -317,7 +317,7 @@ function getImageNodeDisplayUrl(node) {
         }
     }
     if (thumb && !hasTaggedCanvasPreviewThumb(node)) {
-
+        // 若存在旧版/跨版本缩略图但未打当前尺寸 Tag 标记，自动补齐 tag 并保护现有 thumb 绝不硬截断为 ''
         node.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
     }
     return thumb;
@@ -354,13 +354,13 @@ function getPreviewResultDisplayUrl(res, node) {
         }
     }
     if (thumb && !hasTaggedCanvasPreviewThumb(res)) {
-
+        // 若存在缩略图但缺失 Tag 标记，补齐 tag 并兜底保留显示，防止渲染变为空白
         res.canvasThumbMaxSize = getCanvasPreviewImageSizeLimit();
     }
     return thumb;
 }
 
-
+// 按实际节点或结果对象排队。同编号的画布、同一结果槽的新图片可独立加载。
 function queueCanvasThumbnail(node, target, fullUrl, loading, currentUrl, apply, fail) {
     const owner = CanvasDocument.active;
     const limit = getCanvasPreviewImageSizeLimit();
@@ -746,7 +746,7 @@ function togglePreviewNodeViewMode(nodeId) {
         node.previewMode = 'grid';
     } else {
         node.previewMode = 'focus';
-
+        // 未显式选图时所有消费者都读取首张有效图片。切换显示模式不更改输出。
     }
     if (typeof fitPreviewNodeToContent === 'function') {
         fitPreviewNodeToContent(node);
@@ -905,7 +905,7 @@ function applyNodeElementLayout(el, node) {
             node.height = Math.max(Number(node.height) || 0, 220);
         }
     }
-
+    // 布局刷新会遍历整张画布。保留离屏标记交给视口检查更新，避免每帧移除再加回。
     const classes = 'node' + getNodeTypeClass(node) + (state.selectedNodes.has(node.id) ? ' selected' : '')
         + (node.imageMissing ? ' node-image-missing' : '') + (keepPreviewMetaVisible ? ' preview-meta-visible' : '')
         + (el.classList.contains('node-offscreen') ? ' node-offscreen' : '');
@@ -995,7 +995,7 @@ function scheduleReferenceCanvasThumbnailIfNeeded(ref) {
 }
 
 function buildRefPanelHtml(node) {
-
+    // 公用的参考图逻辑 (支持 ai 和 chat 模块)
     let refPanelHtml = '';
     if (node.type === 'ai' || node.type === 'chat') {
         const orderedRefs = typeof syncNodeOrderedReferenceImages === 'function'
@@ -1220,7 +1220,7 @@ function renderAIGenerationBadgesHtml(stats, options = {}) {
 
     const badges = [];
 
-
+    // 成功 (绿色)
     if (success > 0 || options.showZero) {
         badges.push(`
             <span class="ai-stat-badge stat-success" title="成功 ${success} 张">
@@ -1230,7 +1230,7 @@ function renderAIGenerationBadgesHtml(stats, options = {}) {
         `);
     }
 
-
+    // 失败 (红色)
     if (failed > 0 || options.showZero) {
         badges.push(`
             <span class="ai-stat-badge stat-failed" title="失败 ${failed} 张">
@@ -1240,7 +1240,7 @@ function renderAIGenerationBadgesHtml(stats, options = {}) {
         `);
     }
 
-
+    // 生成中 (黄色)
     if (pending > 0 || options.showZero) {
         badges.push(`
             <span class="ai-stat-badge stat-pending" title="生成中 ${pending} 张">
@@ -1263,7 +1263,7 @@ function getAINodeGenerationStats(node) {
         targetNodes = (state.nodes || []).filter(n => targetIds.has(n.id) && n.type === 'preview');
     }
     
-
+    // 如果没有找到 targets，尝试通过 edges 查找所有下游预览节点
     if (targetNodes.length === 0 && Array.isArray(state.edges)) {
         const downstreamIds = new Set(state.edges.filter(e => e.source === node.id).map(e => e.target));
         targetNodes = (state.nodes || []).filter(n => downstreamIds.has(n.id) && n.type === 'preview');
@@ -1760,7 +1760,7 @@ function buildPreviewGridImageCellHtml(node, item, extraClass = '', styleText = 
 
     const isSlotRegenerating = !!(node && node.regeneratingSlots && Number.isFinite(Number(node.regeneratingSlots[item.index])) && Number(node.regeneratingSlots[item.index]) > 0);
     const pendingStateClass = displayUrl ? '' : ' preview-pending-state';
-
+    // 单格重新生成时原图仍可用，取回入口不应覆盖或丢弃原图。
     let recovery = '';
     if (!isSlotRegenerating && res.pendingTaskInfo?.taskId) {
         recovery = `<button type="button" class="preview-recovery preview-fetch-by-taskid-btn preview-error-main-btn" data-index="${item.index}">取回新图</button>`;
@@ -2141,7 +2141,7 @@ function bindImageFilenameRename(nameTag, targetResolver) {
 }
 
 function bindNodeEvents(el, node) {
-
+    // === 绑定事件 ===
     const textContent = el.querySelector('.node-content-text');
     if (textContent) {
         textContent.addEventListener('mousedown', e => e.stopPropagation());
@@ -2163,7 +2163,7 @@ function bindNodeEvents(el, node) {
             if (!textContent._isComposing && !e.isComposing) syncTextContent(textContent);
         });
         textContent.addEventListener('blur', () => {
-
+            // 撤销或换页拆除编辑器时，旧 DOM 的内容不能写回刚恢复的版本。
             if (!textContent._isComposing && textContent.isConnected && state.nodes.includes(node)) syncTextContent(textContent);
             window.flushCanvasTextEdit(textContent);
         });
@@ -2625,7 +2625,7 @@ function bindNodeEvents(el, node) {
         el.addEventListener('mouseleave', clearPreviewHoverMeta);
     }
 
-
+    // 优先调用节点插件注册表 (实现节点事件完全沙箱隔离与解耦)
     let pluginHandled = false;
     if (window.NodeRegistry && typeof window.NodeRegistry.safeBindEvents === 'function') {
         pluginHandled = window.NodeRegistry.safeBindEvents(el, node);
@@ -2707,7 +2707,7 @@ function bindNodeEvents(el, node) {
         }
     }
 
-
+    // 节点 Resize 手柄逻辑
     const resizeHandles = el.querySelectorAll('.node-resize-handle');
     resizeHandles.forEach(resizeHandle => {
         resizeHandle.addEventListener('mousedown', (e) => {
@@ -2890,7 +2890,7 @@ function getMountedNodeElements() {
     return Array.from(viewport.children).filter(el => el.classList && el.classList.contains('node'));
 }
 
-
+// 只有节点离开画布才销毁插件和尺寸观察器。单纯重绘不走此路径。
 function unmountCanvasNode(el, node = el?.__nodeRef) {
     if (el?.classList.contains('node')) {
         window.disconnectNodeAutoSize?.(el, el.id);
@@ -2962,14 +2962,14 @@ function restoreSelectionOffsets(editableEl, offsets) {
             sel.addRange(newRange);
         }
     } catch (e) {
-
+        // 静默处理选区还原
     }
 }
 
 function preserveNodeFocusAndSelection(existingEl) {
     if (!existingEl) return null;
 
-
+    // 1. 捕捉焦点元素与选区/光标
     const activeEl = document.activeElement;
     const isFocusInside = activeEl && existingEl.contains(activeEl);
 
@@ -2994,7 +2994,7 @@ function preserveNodeFocusAndSelection(existingEl) {
         focusInfo = { selector, isContentEditable, start, end, offsets, scrollTop, scrollLeft };
     }
 
-
+    // 2. 捕捉下拉菜单与参数选择 UI 状态
     const openMsDropdown = existingEl.querySelector('.ms-dropdown.show');
     const isModelDropdownOpen = !!openMsDropdown || existingEl.classList.contains('model-dropdown-open');
     const msSearchInput = openMsDropdown ? openMsDropdown.querySelector('.ms-search') : null;
@@ -3011,7 +3011,7 @@ function preserveNodeFocusAndSelection(existingEl) {
     return function restoreFocusAndState(nextEl) {
         if (!nextEl) return;
         try {
-
+            // 还原下拉/菜单展开状态
             if (isModelDropdownOpen) {
                 nextEl.classList.add('model-dropdown-open');
                 const nextMsDropdown = nextEl.querySelector('.ms-dropdown');
@@ -3046,7 +3046,7 @@ function preserveNodeFocusAndSelection(existingEl) {
                 }
             });
 
-
+            // 还原焦点与光标/选区
             if (focusInfo) {
                 const targetEl = (focusInfo.selector ? nextEl.querySelector(focusInfo.selector) : null) || nextEl.querySelector('textarea, input, [contenteditable="true"]');
                 if (targetEl && typeof targetEl.focus === 'function') {
@@ -3061,7 +3061,7 @@ function preserveNodeFocusAndSelection(existingEl) {
                 }
             }
         } catch (e) {
-
+            // 静默处理焦点与状态恢复
         }
     };
 }
@@ -3221,13 +3221,13 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
     const currentPhase = node.generationPhase || 'generating';
     const downloadProgress = node.downloadStatuses;
 
-
+    // 1. 更新所有加载器容器的激活阶段与进度
     const loaders = nodeEl.querySelectorAll('.kaguya-preview-loader');
     loaders.forEach(loader => {
         const slotIndex = loader.dataset.slotIndex;
         let itemStage = 'generating';
         let pct = 0;
-
+        // 关键防护：若 loader 显式归属于特定 slotIndex，则严格只获取该 slot 自身的下载进度，绝不回退借用其他 slot 的进度！
         const slotProg = (slotIndex != null && downloadProgress)
             ? (downloadProgress[slotIndex] ?? downloadProgress[Number(slotIndex)])
             : null;
@@ -3259,7 +3259,7 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
         }
     });
 
-
+    // 2. 更新空状态文字
     const emptySpan = nodeEl.querySelector('.preview-empty-label-span');
     if (emptySpan) {
         let pendingText = '正在生成...';
@@ -3280,7 +3280,7 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
         }
     }
 
-
+    // 3. 更新 Pending 单元格文字
     const pendingCells = nodeEl.querySelectorAll('.preview-pending-container');
     pendingCells.forEach(cell => {
         const index = cell.dataset.index;
@@ -3301,7 +3301,7 @@ function updatePreviewNodeGenerationPhaseInPlace(node, phase = null) {
         }
     });
 
-
+    // 4. 更新单图再生成悬浮胶囊状态
     const overlaySpans = nodeEl.querySelectorAll('.preview-regenerating-label-span');
     overlaySpans.forEach(span => {
         const slotIndex = span.closest('[data-index]')?.dataset.index;
@@ -3518,15 +3518,15 @@ function renderDirtyNodesOnly(dirtySet, options = {}) {
     const dirtyIds = Array.from(dirtySet);
     if (dirtyIds.length === 0 || dirtyIds.length > 64) return false;
 
-
-
+    // 1. 挂载节点与数据源一致性检查：
+    // 如果 DOM 中挂载了多余节点（已被删除），必须退回完整 renderNodes 以清理 DOM
     const mountedEls = getMountedNodeElements();
     const currentNodes = indexCanvasNodes(state.nodes);
     if (mountedEls.some(el => !currentNodes.has(el.id))) {
         return false;
     }
 
-
+    // 2. 脏标记中若有已被删除的节点 ID，将其清理出 dirtySet 并退回完整渲染
     let hasDeletedDirtyNode = false;
     dirtyIds.forEach(id => {
         if (!currentNodes.has(id)) {
@@ -3631,7 +3631,7 @@ function renderNodes(options = {}) {
         }
 
         if (!existingEl) {
-
+            // 新节点：创建并加入 fragment
             const newEl = safeCreateRenderedNodeElement(node);
             fragment.appendChild(newEl);
             newlyCreatedEls.push({ el: newEl, id: node.id });
@@ -3654,9 +3654,9 @@ function renderNodes(options = {}) {
             return;
         }
 
-
+        // 只有脏节点或 forceAll 才重建 DOM
         if (!forceAll && !dirtySet.has(node.id)) {
-
+            // 非脏节点：只同步布局和选中状态，避免图片/复杂节点反复重建
             applyNodeElementLayout(existingEl, node);
             const shouldBeSelected = state.selectedNodes.has(node.id);
             if (existingEl.classList.contains('selected') !== shouldBeSelected) {
@@ -3665,12 +3665,12 @@ function renderNodes(options = {}) {
             return;
         }
 
-
+        // 脏节点：重建 DOM，但复用图片元素避免重新解码
         const restoreFocus = preserveNodeFocusAndSelection(existingEl);
         const oldImages = collectNodeImages(existingEl);
-
-
-
+        // 旧元素即将脱离文档，先断开其 ResizeObserver / MutationObserver 与自适应监听，
+        // 否则长时间反复重渲染会持续堆积观察者，白耗 CPU 并阻止旧 DOM 被回收。
+        // 必须在创建新元素之前执行，避免误清掉新元素刚登记的自适应任务
         if (typeof window.disconnectNodeAutoSize === 'function') {
             window.disconnectNodeAutoSize(existingEl, node.id);
         }
@@ -3697,7 +3697,7 @@ function renderNodes(options = {}) {
         }
     });
 
-
+    // 清除已处理的脏标记（清理不存在于 state.nodes 中的残留脏标记，以及视口内已更新的脏节点）
     dirtySet.forEach(id => {
         if (!currentNodeIds.has(id) || visibleNodeIds.has(id)) dirtySet.delete(id);
     });
@@ -3708,7 +3708,7 @@ function renderNodes(options = {}) {
     if (typeof syncEdgeHoverNodeClasses === 'function') syncEdgeHoverNodeClasses();
 }
 
-
+// 收集节点内所有图片元素的 src 映射，用于复用
 function collectNodeImages(el) {
     const imgs = el.querySelectorAll('img');
     const map = [];
@@ -3720,12 +3720,12 @@ function collectNodeImages(el) {
     return map;
 }
 
-
+// 在新节点 DOM 中，将 src 相同的 img 替换为旧图像的无监听器克隆，复用浏览器图片缓存但不带回旧事件闭包。
 function reuseMatchingImages(newEl, oldImages) {
     if (!oldImages.length) return;
     const oldMap = new Map();
     oldImages.forEach(item => {
-
+        // 同一 src 可能有多个（如缩略图），用数组存储
         if (!oldMap.has(item.src)) oldMap.set(item.src, []);
         oldMap.get(item.src).push(item.el);
     });
@@ -3733,7 +3733,7 @@ function reuseMatchingImages(newEl, oldImages) {
     newImgs.forEach(newImg => {
         const src = newImg.getAttribute('src');
         if (!src) return;
-
+        // 需要完整 URL 匹配
         const fullSrc = newImg.src;
         const candidates = oldMap.get(fullSrc) || oldMap.get(src);
         if (candidates && candidates.length > 0) {
@@ -3837,7 +3837,7 @@ window.startEditingGroupTitle = function(event, nodeId) {
 
 window.updateNodeDownloadProgressDOM = function(nodeId, slotIndex, progressText, nodeObj) {
     if (nodeObj && !state.nodes.includes(nodeObj)) return false;
-
+    // 进度由所属任务维护，绘制过程不回写节点。
     const nodeEl = document.getElementById(nodeId);
     if (!nodeEl) return;
     const emptySpan = nodeEl.querySelector('.preview-empty-label-span');

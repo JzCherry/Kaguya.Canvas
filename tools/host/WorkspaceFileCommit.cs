@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 namespace KaguyaCanvasHost;
 
-
+// 同目录写完再交付。只在短暂的版本核对与替换期间串行化同一个目标。
 internal static class WorkspaceFileCommit
 {
     internal static string Version(string path)
@@ -20,8 +20,8 @@ internal static class WorkspaceFileCommit
         return Stamp(stream);
     }
 
-
-
+    // Windows 的 ChangeTime 也记录恢复修改时间等操作。切片预览只走快速核对，
+    // 文件系统不提供 ChangeTime 时退回全文核对。打开、归档来源和提交都核对全文。
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     private struct BasicInfo
     {
@@ -52,7 +52,7 @@ internal static class WorkspaceFileCommit
     private static bool SameContent(string left, string right) =>
         left[(left.LastIndexOf(':') + 1)..] == right[(right.LastIndexOf(':') + 1)..];
 
-
+    // 时间和文件系统变更号只用于快速判断。发生变化时，长度、头部和全文摘要仍可证明内容一致。
     internal static bool SameVersion(string actual, string expected)
     {
         if (actual == expected) return true;
@@ -88,7 +88,7 @@ internal static class WorkspaceFileCommit
         catch { stream.Dispose(); throw; }
     }
 
-
+    // 源画布也是覆盖目标时，持有只读句柄直到提交。整个复制期间无法写入或换名。
     internal static FileStream? LockOriginal(string path, string expected)
     {
         if (expected == "missing")
@@ -130,7 +130,7 @@ internal static class WorkspaceFileCommit
         {
             string written = writtenDigest ?? Version(sourcePath);
             if (written == "missing") throw new IOException("临时文件不存在，未替换原件。");
-
+            // 仅归档写入器带入已按 expected 核对且仍锁定的原件。其他调用仍需全文核对。
             string previous = original != null && original.CanRead && original.Name == target && expected != null
                 ? expected : Version(target);
             if (expected != null && !SameVersion(previous, expected))
@@ -142,12 +142,12 @@ internal static class WorkspaceFileCommit
                 original?.Dispose();
                 if (previous == "missing") File.Move(sourcePath, target);
                 else File.Replace(sourcePath, target, backup);
-
+                // 读回新文件后仍要核对换下的原件。保留只读句柄，避免期间目标再次被替换或写入。
                 using FileStream committed = new(target, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
                 string saved = Stamp(committed);
                 if (saved == "missing" || !SameContent(written, saved))
                     throw new IOException("写入后核对失败。");
-
+                // 外部程序不使用本应用的锁。若最后一次核对和替换之间又有写入，保留真实替换下来的文件。
                 if (previous != "missing" && expected != null && !SameContent(previous, Version(backup)))
                     throw new IOException("替换期间原件发生变化。");
                 if (previous != "missing") { try { File.Delete(backup); } catch { } }

@@ -1,9 +1,9 @@
-
+// 渲染器负责挂载和卸载。编辑器只绑定节点自己的控件，不依赖同名节点再次解析归属。
 const bindGenerationEditor = (() => {
     function showReferencePreview(node, index, e, show) {
         const ref = node.orderedRefImages?.[index];
         if (!ref) return;
-
+        // 覆盖保存会更换原图的归档位置，已挂载的引用和输入框可能仍在原位。
         const current = getWorkspaceImageFullUrl(ref.imageRef);
         const display = getReferenceCanvasDisplayUrl(ref);
         const url = current || ref.originalUrl || ref.fullImage || getReferenceImageUrl(ref) || display;
@@ -352,7 +352,7 @@ const bindGenerationEditor = (() => {
                         return;
                     }
                     if (isDrag) {
-
+                        // 拖拽改变了参考图顺序后，同步更新输入框中可能引用的图片缩略图及状态
                         const promptEditor = getRichRefEditor ? getRichRefEditor(node.id) : null;
                         if (promptEditor && node.type === 'ai') {
                             const serialized = serializePromptRichText(promptEditor);
@@ -595,7 +595,7 @@ const bindGenerationEditor = (() => {
             }
             if (activeOption && trigger) trigger.title = activeOption.textContent.trim();
         };
-
+        // 参数变化只刷新必要的部件。输入中的反推文本仍等失焦后登记。
         function saveParameter({ redraw = false, edges = false } = {}) {
             if (!CanvasDocument.active?.owns(node)) return;
             if (redraw) markNodeDirty(node.id);
@@ -944,7 +944,7 @@ const bindGenerationEditor = (() => {
                 window.flushCanvasTextEdit(aiPrompt);
             });
         }
-
+        // 局部刷新提示词收藏 UI 状态和菜单
         const refreshPromptFavoriteUI = () => {
             const active = typeof isPromptFavorite === 'function' && isPromptFavorite(node.prompt || '');
             if (promptFavBtn) {
@@ -1028,7 +1028,7 @@ const bindGenerationEditor = (() => {
             reversePromptInput.addEventListener('blur', () => window.flushCanvasTextEdit(reversePromptInput));
         }
 
-
+        // 局部刷新反推提示词收藏 UI 状态和菜单
         const refreshReversePromptFavoriteUI = () => {
             const reversePromptText = node.reversePrompt || window.DEFAULT_REVERSE_REF_PROMPT || '';
             const active = typeof isReversePromptFavorite === 'function' && isReversePromptFavorite(reversePromptText);
@@ -1073,7 +1073,7 @@ const bindGenerationEditor = (() => {
         }
         bindFavoriteMenu(reversePromptMenu, applyReversePromptFavorite);
 
-
+        // 局部刷新参数收藏 UI 状态和快捷芯片
         const refreshParamFavoriteUI = () => {
             const activeFavoriteId = typeof getAIParamFavoriteId === 'function' ? getAIParamFavoriteId(node) : '';
             const active = !!activeFavoriteId;

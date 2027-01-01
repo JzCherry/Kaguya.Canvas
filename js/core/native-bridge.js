@@ -1,4 +1,4 @@
-
+// WebView2 消息桥接和原生文件流
 window.nativeBridge = (function createNativeBridge() {
     let requestSeq = 0;
     const pending = {};
@@ -106,7 +106,7 @@ window.nativeBridge = (function createNativeBridge() {
                     }
                     return;
                 }
-
+                // 兼容可能存在的带 seq / result 的旧格式
                 const seq = data.seq || data.requestId;
                 if (seq && pending[seq]) {
                     const current = pending[seq];
@@ -152,7 +152,7 @@ window.writeBlobToNativePath = async function writeBlobToNativePath(blob, filena
     const cacheKind = ['history', 'staging', 'clipboard', 'photoshop'].includes(options.cacheKind) ? options.cacheKind : '';
     const targetPath = `${cleanDir}\\${cleanFile}`;
 
-
+    // 1. 优先通过本地 HTTP 直写管道，零 Base64，零内存占用，毫秒级流式直写落盘
     if (window.__KAGUYA_HTTP_PORT__ && blob instanceof Blob) {
         try {
             const fileUrl = `http://127.0.0.1:${window.__KAGUYA_HTTP_PORT__}/local-file/write?path=${encodeURIComponent(targetPath)}`
@@ -172,7 +172,7 @@ window.writeBlobToNativePath = async function writeBlobToNativePath(blob, filena
         }
     }
 
-
+    // 2. 降级走原生 RPC 分块写入
     if (!window.nativeBridge || !window.nativeBridge.isAvailable()) {
         throw new Error('当前环境不支持本地文件接口');
     }

@@ -30,7 +30,7 @@ internal sealed partial class CanvasForm
         }
     }
 
-
+    // 多个版本可以共用登录文件。只比对加密后的长期授权标记，不接管另一实例的凭据。
     private string ReadGoogleLoginStamp()
     {
         string text;
@@ -40,7 +40,7 @@ internal sealed partial class CanvasForm
         try { return JsonSerializer.Deserialize<GoogleTokenState>(text)?.RefreshTokenProtected ?? ""; }
         catch (JsonException)
         {
-
+            // 只有在用户重新授权期间旧损坏记录没有再变化时才允许替换。
             return "invalid:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
         }
     }
@@ -76,7 +76,7 @@ internal sealed partial class CanvasForm
         });
     }
 
-
+    // 恢复出厂只取消本机登录，不撤销其他设备的授权，也不访问云端。
     private static bool ClearLocalGoogleFile(string file, string? expected)
     {
         return WorkspaceFileCommit.WithTargetLock(file, path =>
@@ -143,7 +143,7 @@ internal sealed partial class CanvasForm
             {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-
+                    // Escape basic ampersands for cmd.exe
                     string escapedPath = path.Replace("&", "^&");
                     Process.Start(new ProcessStartInfo("cmd", $"/c start \"\" \"{escapedPath}\"") { CreateNoWindow = true });
                 }
@@ -312,7 +312,7 @@ internal sealed partial class CanvasForm
                 lastGoogleLoginError = "MISSING_DRIVE_SCOPE";
                 return false;
             }
-
+            // 无法从旧凭据证明是同一账号。新授权必须独立完整，不能继承原备份编号或同步时间。
             if (string.IsNullOrWhiteSpace(access) || string.IsNullOrWhiteSpace(refresh))
             {
                 lastGoogleLoginError = "INCOMPLETE_GOOGLE_LOGIN";
@@ -328,7 +328,7 @@ internal sealed partial class CanvasForm
             };
             await FillGoogleUserInfoAsync(access, next);
             RequireGoogleBackupSession(owner, expectedLogin);
-
+            // 先完整保存，失败时不发布半套状态。替换对象也会使旧任务的归属检查失效。
             if (!SaveGoogleTokenState(next, expectedLogin))
             {
                 lastGoogleLoginError = "GOOGLE_LOGIN_SAVE_FAILED";
@@ -362,11 +362,11 @@ internal sealed partial class CanvasForm
         }
         catch
         {
-
+            // Manual backup and restore remain available without the account identifier.
         }
     }
 
-
+    // Older sessions have no account identifier. Resolve it only on the storage panel.
     private bool resolvingGoogleBackupAccount;
     private async Task ResolveGoogleBackupAccountAsync()
     {
@@ -388,7 +388,7 @@ internal sealed partial class CanvasForm
             if (!string.IsNullOrWhiteSpace(identity.UserEmail)) owner.UserEmail = identity.UserEmail;
             SaveGoogleTokenState();
         }
-        catch (InvalidOperationException) {   }
+        catch (InvalidOperationException) { /* Account changed while waiting. */ }
         finally { resolvingGoogleBackupAccount = false; }
     }
 
@@ -424,7 +424,7 @@ internal sealed partial class CanvasForm
             if (!response.IsSuccessStatusCode) return string.Empty;
             using JsonDocument document = JsonDocument.Parse(body);
             JsonElement root = document.RootElement;
-
+            // 等待刷新期间可能已退出，旧响应不能恢复已结束的会话。
             if (!ReferenceEquals(owner, googleTokenState) || !MatchesGoogleLogin(owner.RefreshTokenProtected)) return string.Empty;
             access = ReadJsonString(root, "access_token");
             int expires = ReadJsonInt(root, "expires_in", 3600);
@@ -478,11 +478,11 @@ internal sealed partial class CanvasForm
         }
     }
 
-
+    // 仅为云盘文件操作启用可空引用标注，保留宿主其余部分的编译设置。
 #nullable enable annotations
     private readonly System.Threading.SemaphoreSlim googleBackupGate = new(1, 1);
 
-
+    // 主文件下载也会更新缓存编号。页面超时不表示操作已结束，不让另一次操作穿插或排队跨过换号。
     private async Task<Dictionary<string, object?>> RunGoogleFileOperationAsync(Func<Task<Dictionary<string, object?>>> operation)
     {
         if (!await googleBackupGate.WaitAsync(0))
@@ -496,13 +496,13 @@ internal sealed partial class CanvasForm
         RunGoogleFileOperationAsync(() =>
         {
             if (dateStr == null) return UploadGoogleConfigAsync(json);
-
+            // The account may have changed between the UI status check and this request.
             if (string.IsNullOrWhiteSpace(autoBackupAccount) || autoBackupAccount != googleTokenState.AutoBackupAccount)
                 return Task.FromResult(new Dictionary<string, object?> { ["ok"] = false, ["stage"] = "account" });
             return GoogleDriveAutoBackupAsync(json, dateStr, maxDays);
         });
 
-
+    // 查找与清理共用同一完整性检查。只收到部分结果时，不能认定文件不存在。
     private static JsonElement ReadCompleteGoogleBackupList(JsonElement root)
     {
         if ((root.TryGetProperty("nextPageToken", out var page) && !string.IsNullOrEmpty(page.GetString())) ||
@@ -551,7 +551,7 @@ internal sealed partial class CanvasForm
         return saved == json;
     }
 
-
+    // 退出会替换整个登录状态。旧任务不得借用下一次登录继续写入、清理或记成功。
     private void RequireGoogleBackupSession(GoogleTokenState owner, string? expectedLogin = null)
     {
         if (googleDriveDisconnecting || !ReferenceEquals(owner, googleTokenState) ||
@@ -604,7 +604,7 @@ internal sealed partial class CanvasForm
 
             RequireGoogleBackupSession(owner);
             string uploadedId = UploadedGoogleFileId(text, fileId);
-
+            // 自动备份统一核对主文件和每日副本。手动备份在此处核实，未确认时不更新时间。
             if (markSync && !await VerifyGoogleBackupAsync(uploadedId, json))
                 return new() { ["ok"] = false, ["error"] = "已上传，但未能核对主备份内容，请检查云端文件" };
             RequireGoogleBackupSession(owner);
@@ -619,7 +619,7 @@ internal sealed partial class CanvasForm
         }
     }
 
-
+    // 手动上传、自动备份和恢复对同一个主文件使用相同的身份核对。
     private async Task<(bool Verified, string? FileId)> ResolveGoogleConfigFileAsync(GoogleTokenState owner)
     {
         string? id = owner.FileId;
@@ -697,7 +697,7 @@ internal sealed partial class CanvasForm
     private Task<Dictionary<string, object?>> DeleteGoogleDriveFileAsync(string fileId) =>
         RunGoogleFileOperationAsync(() => DeleteGoogleFileCoreAsync(fileId));
 
-
+    // 手动删除和已持有操作锁的自动清理共用请求与会话核对。
     private async Task<Dictionary<string, object?>> DeleteGoogleFileCoreAsync(string fileId)
     {
         if (string.IsNullOrWhiteSpace(fileId)) return new Dictionary<string, object?> { ["ok"] = false, ["error"] = "Invalid file ID" };
@@ -762,7 +762,7 @@ internal sealed partial class CanvasForm
         }
     }
 
-
+    // 仅新版自动副本在创建时写入私有摘要。旧文件、主文件和同名手工文件不参与自动整理。
     private static string GoogleSnapshotDigest(string name, string json) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name + "\n" + json)));
 
@@ -806,7 +806,7 @@ internal sealed partial class CanvasForm
             current.TryGetProperty("trashed", out var trashed) && trashed.ValueKind == JsonValueKind.False;
     }
 
-
+    // 只接收列表和当前备份的预期信息。这里不读取登录状态，也不执行云端操作。
     private static class GoogleSnapshotRetention
     {
         public static Dictionary<string, GoogleSnapshot> ReadIndex(IEnumerable<JsonElement> files, string mainId,
@@ -838,7 +838,7 @@ internal sealed partial class CanvasForm
             return snapshots;
         }
 
-
+        // 当天全部保留。此前各备份日只选最新的一份，时间重复时拒绝清理。
         public static (List<GoogleSnapshot> Retained, List<GoogleSnapshot> Remove) Select(
             IEnumerable<GoogleSnapshot> snapshots, string today, int keepCount)
         {
@@ -872,7 +872,7 @@ internal sealed partial class CanvasForm
 
         var (retained, remove) = GoogleSnapshotRetention.Select(snapshots.Values, today, keepCount);
         if (remove.Count == 0) return remove;
-
+        // 不用损坏的单份记录凑足 15 天。先核对全部旧日期，再复核待保留项和每个删除目标。
         foreach (var snapshot in retained.Concat(remove))
         {
             string saved = await GoogleApiAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/files/" +
@@ -894,7 +894,7 @@ internal sealed partial class CanvasForm
     private async Task<Dictionary<string, object?>> GoogleDriveAutoBackupAsync(string json, string dateStr, int maxDays)
     {
         var owner = googleTokenState;
-
+        // 按 UTC 日期计算，含当日。当日所有副本保留，跨日后才整理。
         int keepCount = maxDays > 0 ? maxDays : 15;
         const string prefix = "kaguyav-canvas-backup-";
         string stage = "main";
@@ -968,7 +968,7 @@ internal sealed partial class CanvasForm
                 using HttpResponseMessage response = await HttpClient.SendAsync(request, cts.Token);
             }
         }
-        catch {   }
+        catch { /* 离线也要断开本机连接。 */ }
     }
 
     private async Task<Dictionary<string, object?>> LogoutGoogleDriveAsync()
@@ -977,7 +977,7 @@ internal sealed partial class CanvasForm
         googleDriveDisconnecting = true;
         try
         {
-
+            // 等待远端撤销期间，旧备份不能继续读写，也不能接受迟到的登录。
             await RevokeGoogleSessionAsync();
 
             string expectedLogin = googleTokenState.RefreshTokenProtected;

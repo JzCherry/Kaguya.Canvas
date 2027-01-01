@@ -1,4 +1,4 @@
-
+// === Canvas runtime status bar ===
 (function initCanvasStatus() {
     const collapsedKey = 'canvas_status_collapsed';
     const MAX_RECENT_TASK_KEYS = 1024;
@@ -189,7 +189,7 @@
             const saved = readStoredGenStats();
             if (saved) return genStats = saved;
         } catch {
-
+            // 暂按历史展示，读取失败不能把已有累计数或去重记录覆盖掉。
             return genStats = migrateGenStatsFromHistory();
         }
 
@@ -201,7 +201,7 @@
             return provisional;
         }
         if (historyMode === 'unavailable') return genStats = migrateGenStatsFromHistory();
-
+        // 旧版首次从历史生成统计。锁内再次读取，避免用另一页尚未同步的空值初始化。
         const initial = genStats = migrateGenStatsFromHistory();
         withCanvasStorageLock(GEN_STATS_KEY, () => {
             if (genStats !== initial) return false;
@@ -217,7 +217,7 @@
         return initial;
     }
 
-
+    // 统计更新已持有写入权，不要在其中再次排队初始化。
     function readGenStatsForUpdate() {
         try {
             const saved = readStoredGenStats();
@@ -467,7 +467,7 @@
         const aiNodes = nodes.filter(n => n && n.type === 'ai');
         const processedPreviewIds = new Set();
 
-
+        // 1. 遍历正在生成或有活跃任务的 AI 节点
         aiNodes.forEach(aiNode => {
             if (aiNode.isGenerating || (Array.isArray(aiNode.activeGenerationStarts) && aiNode.activeGenerationStarts.length > 0)) {
                 const stats = typeof window.getAINodeGenerationStats === 'function'
@@ -479,7 +479,7 @@
                 failed += stats.failed;
                 pending += stats.pending;
 
-
+                // 标记已统计过的预览节点
                 if (Array.isArray(aiNode.activeGenerationTargets)) {
                     aiNode.activeGenerationTargets.forEach(tn => {
                         const id = typeof tn === 'object' ? tn?.id : tn;
@@ -494,7 +494,7 @@
             }
         });
 
-
+        // 2. 检查是否有独立的在生成的 preview 节点（未被上述 AI 节点包含）
         const previewNodes = nodes.filter(n => n && n.type === 'preview');
         previewNodes.forEach(pn => {
             if (pn.isGenerating && !processedPreviewIds.has(pn.id)) {
@@ -524,7 +524,7 @@
 
         const globalStats = getCanvasGlobalGenerationStats();
         
-
+        // 只要有正在生成的 pending 或活跃统计时展示
         if (globalStats.pending > 0 || (globalStats.total > 0 && (globalStats.success > 0 || globalStats.failed > 0))) {
             const sig = `${globalStats.success}_${globalStats.failed}_${globalStats.pending}_${globalStats.total}`;
             if (window._lastGlobalBadgeSig !== sig || !badgesContainer.firstElementChild) {
@@ -558,7 +558,7 @@
 
         const count = typeof getCanvasThumbnailLoadingCount === 'function' ? getCanvasThumbnailLoadingCount() : 0;
 
-
+        // 正在生成中
         if (count > 0) {
             if (thumbReadyTimer) {
                 clearTimeout(thumbReadyTimer);
@@ -573,7 +573,7 @@
                 thumbPeakCount = Math.max(thumbPeakCount, count);
             }
 
-
+            // 信息栏胶囊徽章（文案去重，徽标内部清晰展示状态与剩余数）
             wrap.style.display = '';
             if (badge) {
                 badge.className = 'status-thumb-badge stat-pending';
@@ -584,7 +584,7 @@
             }
             textEl.textContent = `生成中 (${count})`;
 
-
+            // 顶部全局浮动药丸（当缩略图批次较多或从打开文件触发时，呈现醒目且不遮挡操作的感知）
             if (floatingToast && thumbPeakCount >= 2) {
                 floatingToast.style.display = 'inline-flex';
                 floatingToast.className = 'canvas-floating-thumb-pill show';
@@ -600,13 +600,13 @@
             return;
         }
 
-
+        // 刚从活跃生成变为 0：触发完成态安心反馈
         if (lastThumbCount > 0) {
             lastThumbCount = 0;
             if (thumbReadyTimer) clearTimeout(thumbReadyTimer);
             if (thumbFadeCleanupTimer) clearTimeout(thumbFadeCleanupTimer);
 
-
+            // 信息栏徽章转为翠绿「已就绪」
             if (badge) {
                 badge.className = 'status-thumb-badge stat-ready';
                 badge.title = '节点缩略图已全部就绪';
@@ -616,7 +616,7 @@
             }
             textEl.textContent = '已就绪';
 
-
+            // 浮动药丸转为就绪反馈
             if (floatingToast && floatingToast.classList.contains('show')) {
                 floatingToast.classList.add('stat-ready');
                 if (floatingIconSlot) {
@@ -627,7 +627,7 @@
                 }
             }
 
-
+            // 持续展示 1.2 秒后平滑淡出退场
             thumbReadyTimer = setTimeout(() => {
                 if (badge) badge.classList.add('fading-out');
                 if (floatingToast) floatingToast.classList.add('fading-out');
@@ -648,7 +648,7 @@
             return;
         }
 
-
+        // 如果未处于就绪过渡且 count 为 0，确保彻底隐藏
         if (!thumbReadyTimer && wrap.style.display !== 'none') {
             wrap.style.display = 'none';
             if (floatingToast && floatingToast.style.display !== 'none') {
@@ -727,14 +727,19 @@
         }
     }
 
-    function setStatusCollapsed(collapsed) {
+    function setStatusCollapsed(collapsed, options = {}) {
         const bar = els.bar || byId('status-bar');
         if (!bar) return;
         const nextCollapsed = !!collapsed;
         const wasCollapsed = bar.classList.contains('collapsed');
         bar.classList.toggle('collapsed', nextCollapsed);
-        if (wasCollapsed !== nextCollapsed || localStorage.getItem(collapsedKey) !== String(nextCollapsed)) {
-            localStorage.setItem(collapsedKey, String(nextCollapsed));
+        if (options.persist !== false) {
+            const prev = localStorage.getItem(collapsedKey);
+            const nextStr = String(nextCollapsed);
+            if (wasCollapsed !== nextCollapsed || prev !== nextStr) {
+                localStorage.setItem(collapsedKey, nextStr);
+                if (prev !== nextStr) window.scheduleGDriveAutoBackup?.();
+            }
         }
         window.applyDockCustomizerBarIcons?.();
 
@@ -767,9 +772,9 @@
         fpsRafId = requestAnimationFrame(tickFps);
     }
 
-    const BALANCE_NORMAL_INTERVAL = 3600000;
-    const BALANCE_RETRY_INTERVAL = 60000;
-    const BALANCE_MAX_RETRIES = 10;
+    const BALANCE_NORMAL_INTERVAL = 3600000; // 正常轮询周期：1 小时 (60 分钟)
+    const BALANCE_RETRY_INTERVAL = 60000;   // 失败重试间隔：1 分钟 (10 分钟内重试 10 次)
+    const BALANCE_MAX_RETRIES = 10;         // 连续失败最大重试次数：10 次
 
     let userBalanceFetching = false;
     let balanceRetryCount = 0;
@@ -958,7 +963,7 @@
             const tooltip = `用户ID: ${userId} | 余额: ${balanceStr} | 刷新时间: ${nowTime} (点击刷新，双击修改配置)`;
             updateBalanceUI(balanceStr, tooltip);
 
-
+            // 查询成功，清空重试计数并安排常规 1 小时轮询
             balanceRetryCount = 0;
             scheduleNextBalanceFetch(BALANCE_NORMAL_INTERVAL);
 
@@ -973,7 +978,7 @@
                 userMsg = '网络或跨域(CORS)请求被阻断';
             }
 
-
+            // 失败重试策略：10分钟内重试10次（每60秒1次），全部失败后按常规1小时轮询重试
             if (balanceRetryCount < BALANCE_MAX_RETRIES) {
                 balanceRetryCount++;
                 const retryTip = `查询用户余额出错: ${userMsg} (将在 1 分钟后自动重试 [第 ${balanceRetryCount}/${BALANCE_MAX_RETRIES} 次]，点击可立即重试)`;
@@ -1256,7 +1261,7 @@
         document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('canvas-visibility-change', handleVisibility);
 
-
+        // 首次加载查询余额（内部自动按成功/失败调度下一次常规轮询或错误重试）
         fetchUserBalance(false);
 
         window.addEventListener('canvas-storage-updated', (e) => {
@@ -1265,7 +1270,7 @@
             }
         });
 
-
+        // 首次加载异步查询存储大小
         setTimeout(() => {
             if (typeof window.calculateCanvasStorageMetrics === 'function') {
                 window.calculateCanvasStorageMetrics().then(m => {

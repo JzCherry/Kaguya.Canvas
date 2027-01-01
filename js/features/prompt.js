@@ -278,7 +278,7 @@ function renderInlineMarkdown(text = '') {
             const computedStyle = window.getComputedStyle(editor);
             const defaultLineHeight = parseFloat(computedStyle.lineHeight) || 20;
 
-
+            // 安全获取光标坐标：绝不在打字或未确定位置时清空全局 Selection 或插入临时节点，防止打断输入法光标锚点
             if (!rect || (!rect.width && !rect.height)) {
                 const containerEl = range.startContainer.nodeType === Node.ELEMENT_NODE
                     ? range.startContainer
@@ -395,7 +395,7 @@ function renderInlineMarkdown(text = '') {
                 range.collapse(false);
             }
 
-
+            // 保护：若光标落在不可编辑的参考图胶囊标签内部，将其折叠至标签之后
             const tokenAtStart = getRefTokenParent(range.startContainer);
             if (tokenAtStart) {
                 range.setStartAfter(tokenAtStart);
@@ -426,7 +426,7 @@ function renderInlineMarkdown(text = '') {
                 range.deleteContents();
             } catch (e) {}
 
-
+            // 使用 DocumentFragment 一次性批量插入所有节点，杜绝在循环中向 TextNode 重复 insertNode 引发的 HierarchyRequestError
             const fragment = document.createDocumentFragment();
             let lastInsertedNode = null;
             nodes.forEach(node => {
@@ -441,7 +441,7 @@ function renderInlineMarkdown(text = '') {
                 lastInsertedNode = editor.lastChild;
             }
 
-
+            // 安全将光标重新定位到插入内容的紧随末尾
             const newRange = document.createRange();
             if (lastInsertedNode) {
                 if (lastInsertedNode.nodeType === Node.TEXT_NODE) {
@@ -488,18 +488,43 @@ function renderInlineMarkdown(text = '') {
             const editor = event.currentTarget || (event.target && event.target.closest && event.target.closest('.rich-ref-editor')) || getRichRefEditor(nodeId);
             if (!editor) return;
 
+            // 同步拦截默认富文本/图片粘贴，防止浏览器将 <img> 或富文本 HTML 直接插入提示词编辑器
+            event.preventDefault();
             savePromptSelection(editor);
 
-            let text = getClipboardPlainText(event);
-            if (!text && navigator.clipboard?.readText) {
-                try { text = await navigator.clipboard.readText(); }
-                catch (e) {}
+            const text = getClipboardPlainText(event);
+            const clipboardImage = typeof window.prepareClipboardImagePaste === 'function'
+                ? window.prepareClipboardImagePaste(event, { replaceSelected: false })
+                : null;
 
+            if (clipboardImage && (clipboardImage.hasSyncImages || clipboardImage.sawEmptyWebImage) && !text.trim()) {
+                if (document.activeElement === editor) editor.blur();
+                await clipboardImage.importImages();
+                return;
+            }
+
+            if (text) {
+                insertPlainTextIntoRichEditor(editor, text);
+                return;
+            }
+
+            if (clipboardImage) {
+                const nativeResult = await clipboardImage.importImages();
+                if (nativeResult?.handled) {
+                    if (document.activeElement === editor) editor.blur();
+                    return;
+                }
+            }
+
+            let fallbackText = '';
+            if (navigator.clipboard?.readText) {
+                try { fallbackText = await navigator.clipboard.readText(); }
+                catch (e) {}
+                // 读取期间可能已切页或重建节点。旧编辑器不能给当前画布写入撤销记录。
                 if (!editor.isConnected) return;
             }
-            if (text) {
-                event.preventDefault();
-                insertPlainTextIntoRichEditor(editor, text);
+            if (fallbackText) {
+                insertPlainTextIntoRichEditor(editor, fallbackText);
             }
         }
 
@@ -565,7 +590,7 @@ function renderInlineMarkdown(text = '') {
             if (focusAtEnd) placeEditorCaretAtEnd(editor);
         }
 
-
+        // 在首次等待前拍下发送内容。稍后只提交这次编辑，保留等待期间的新输入。
         function captureChatDraft(node, explicit) {
             const editor = document.getElementById('chat-input-' + node.id);
             if (!editor && !explicit) return null;
@@ -589,7 +614,7 @@ function renderInlineMarkdown(text = '') {
             }
         }
 
-
+        // 插入文本到输入框的指定位置
         function insertTextAtCursor(nodeId, textToInsert) {
             const editor = getRichRefEditor(nodeId);
             if(!editor) return;
@@ -923,7 +948,7 @@ function renderInlineMarkdown(text = '') {
             const hasRefTokens = checkTextHasPromptRefTokens(textToInsert, refImages);
 
             let execCommandSucceeded = false;
-
+            // 对于普通纯文本，优先尝试原生的 execCommand('insertText')，完整保留浏览器原生撤销堆栈与换行滚动定位
             if (!hasRefTokens) {
                 try {
                     const targetRange = resolvePromptTargetRange(editor);
@@ -1098,10 +1123,10 @@ function renderInlineMarkdown(text = '') {
             return singleLine.length > 28 ? `${singleLine.slice(0, 28)}...` : singleLine;
         }
 
-
-
-
-
+        // ==========================================
+        // AI 节点绘图参数统一 Schema 驱动架构
+        // 集中定义所有持久化与收藏参数，根除散弹式维护与漏参隐患
+        // ==========================================
         const AI_PARAM_SCHEMA = [
             {
                 key: 'model',
@@ -1110,7 +1135,11 @@ function renderInlineMarkdown(text = '') {
                 inKey: true,
                 apply: (node, val) => {
                     node.model = val || window.aiConfig?.defaultModel || '';
-                    if (node.model) localStorage.setItem('ai_model', node.model);
+                    if (node.model) {
+                        const prevAiModel = localStorage.getItem('ai_model');
+                        localStorage.setItem('ai_model', node.model);
+                        if (prevAiModel !== node.model) window.scheduleGDriveAutoBackup?.();
+                    }
                 }
             },
             {
@@ -1220,13 +1249,13 @@ function renderInlineMarkdown(text = '') {
         function normalizeAIParamFavoriteItem(item) {
             if (!item || typeof item !== 'object') return null;
             const res = {};
-
+            // 1. 根据 Schema 规范提取所有已注册参数
             AI_PARAM_SCHEMA.forEach(def => {
                 const rawVal = item[def.key];
                 const defVal = typeof def.default === 'function' ? def.default() : def.default;
                 res[def.key] = def.normalize ? def.normalize(rawVal !== undefined ? rawVal : defVal, item) : (rawVal !== undefined ? rawVal : defVal);
             });
-
+            // 2. 动态保留未在 Schema 中显式定义的其他业务属性，杜绝未来临时扩展参数被硬编码抹除
             Object.keys(item).forEach(k => {
                 if (!(k in res) && k !== 'id' && k !== 'name' && k !== 'createdAt') {
                     res[k] = item[k];
@@ -1275,7 +1304,7 @@ function renderInlineMarkdown(text = '') {
 
         function getAIParamFavoriteKey(params) {
             if (!params || typeof params !== 'object') return '';
-
+            // 无论是来自 node 节点对象还是已存储的 favorite 项，统一由 Schema 提取并按顺序拼装
             const p = (params.id && params.createdAt) ? params : getNodeAIParamSnapshot(params);
             return AI_PARAM_SCHEMA
                 .filter(def => def.inKey)
@@ -1330,7 +1359,7 @@ function renderInlineMarkdown(text = '') {
             const merged = { ...target, ...newAttrs };
             const normalized = normalizeAIParamFavoriteItem(merged);
             if (!normalized) return false;
-
+            // 保持原有的 id 与 createdAt
             normalized.id = target.id;
             normalized.createdAt = target.createdAt;
             if (newAttrs.name !== undefined) {
@@ -1401,7 +1430,7 @@ function renderInlineMarkdown(text = '') {
             if (!node || !favoriteId) return false;
             const favorite = getNormalizedFavoriteAIParams().find(item => item.id === favoriteId);
             if (!favorite) return false;
-
+            // 1. 由 Schema 遍历套用所有注册字段
             AI_PARAM_SCHEMA.forEach(def => {
                 if (favorite[def.key] !== undefined) {
                     if (def.apply) {
@@ -1411,13 +1440,17 @@ function renderInlineMarkdown(text = '') {
                     }
                 }
             });
-
+            // 2. 动态套用未在 Schema 中显式定义的业务扩展属性
             Object.keys(favorite).forEach(k => {
                 if (!['id', 'name', 'createdAt'].includes(k) && !AI_PARAM_SCHEMA.some(d => d.key === k)) {
                     node[k] = favorite[k];
                 }
             });
-            if (node.model) localStorage.setItem('ai_model', node.model);
+            if (node.model) {
+                const prevAiModel = localStorage.getItem('ai_model');
+                localStorage.setItem('ai_model', node.model);
+                if (prevAiModel !== node.model) window.scheduleGDriveAutoBackup?.();
+            }
             saveLastAIParams(node);
             return true;
         }

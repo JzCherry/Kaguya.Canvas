@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 
 namespace KaguyaCanvasHost;
 
-
+// 窗口只处理目标选择、消息解码和 WebView 回执。写入器不接触窗口和请求对象。
 internal sealed partial class CanvasForm
 {
     private async Task SaveWorkspaceNativeAsync(string requestId, JsonElement root)
@@ -15,7 +15,7 @@ internal sealed partial class CanvasForm
         }
         catch (Exception ex)
         {
-
+            // 仅按最外层异常判断。替换后若保留了恢复副本，优先把位置交给用户。
             string message = ex switch
             {
                 _ when IsFileInUse(ex)
@@ -91,7 +91,7 @@ internal sealed partial class CanvasForm
     }
 }
 
-
+// 独立的 KGYV 写入器。输入只含已解析的数据，输出是提交成功后的版本及原图位置。
 internal static class WorkspaceArchiveWriter
 {
     internal const int MaxResources = ushort.MaxValue;
@@ -111,7 +111,7 @@ internal static class WorkspaceArchiveWriter
         public string DataBase64 { get; init; } = string.Empty;
     }
 
-
+    // 元数据可包含大量缩略图。复用即将写入的字节，只校验结构，不复制整棵 JSON。
     private static void ValidateWorkspaceMetadata(byte[] bytes)
     {
         var reader = new System.Text.Json.Utf8JsonReader(bytes);
@@ -176,7 +176,7 @@ internal static class WorkspaceArchiveWriter
             using (FileStream output = new(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, FileOptions.SequentialScan))
             {
                 created = true;
-
+                // 写入的同时计算预期内容，提交后仍独立读回。临时文件无需再整份读取。
                 using var hashing = new CryptoStream(output, digest, CryptoStreamMode.Write, leaveOpen: true);
                 WritePayload(output, hashing, metadata, resources, indices, report, original, expectedVersion);
                 hashing.FlushFinalBlock();
@@ -269,7 +269,7 @@ internal static class WorkspaceArchiveWriter
         }
     }
 
-
+    // 流和版本只在本次写入内复用。整图的长度、切片的范围和实际复制都使用同一个打开的文件。
     private static FileStream OpenSource(Resource item, Dictionary<string, FileStream> sources, Dictionary<string, string> versions)
     {
         string path = item.SourcePath;

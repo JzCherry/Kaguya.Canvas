@@ -4,12 +4,13 @@ namespace KaguyaCanvasHost;
 internal sealed class DesktopLaunch : IDisposable
 {
     internal static readonly string Version = BuildConfig.CanvasVersion.Replace('_', '.');
-    internal static readonly bool Enabled = BuildConfig.UpdateKey.Length != 0 &&
-        !BuildConfig.AppDataSubdirectoryName.EndsWith(".Dev", StringComparison.OrdinalIgnoreCase);
+    internal static readonly bool IsDevelopment = BuildConfig.AppDataSubdirectoryName.EndsWith(".Dev", StringComparison.OrdinalIgnoreCase);
+    internal static readonly bool Enabled = BuildConfig.UpdateKey.Length != 0 && !IsDevelopment;
     internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         BuildConfig.AppDataSubdirectoryName, "versions", "Portable-" + BuildConfig.Edition);
     internal static string Executable => Environment.ProcessPath!;
     internal static bool Trial => ready != null;
+    internal static bool AwaitingStartup => Trial || swapReady != null;
     internal static bool Primary { get; private set; }
     internal static string Identity { get; private set; } = "";
     internal bool Blocked { get; private set; }
@@ -50,13 +51,13 @@ internal sealed class DesktopLaunch : IDisposable
             {
                 store.Read();
                 if (VersionStore.Number(store.Current) != Version) throw;
-
+                // A second invocation of the same version can forward its files via the existing pipe.
             }
         }
         catch
         {
             session.Blocked = true;
-            if (string.IsNullOrEmpty(token))
+            if (string.IsNullOrEmpty(token) && string.IsNullOrEmpty(swapToken))
                 MessageBox.Show("请先关闭同类型的其他画布窗口，或检查本地程序目录是否可写。","Canvas");
         }
         return session;
@@ -75,6 +76,8 @@ internal sealed class DesktopLaunch : IDisposable
     {
         try { ready?.Set(); } catch { }
         try { swapReady?.Set(); } catch { }
+        swapReady?.Dispose();
+        swapReady = null;
     }
 
     internal void Switch(UpdateHandoff.SwapRequest request, string tempDir)

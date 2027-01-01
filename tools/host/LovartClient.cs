@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace KaguyaCanvasHost;
 
-
+// One short-lived, private stdio connection per canvas window. Only this class chooses RPCs and tools.
 internal sealed class LovartClient
 {
     private const string Connect = "请在本机 Codex 连接并授权 Lovart，然后刷新模型列表。";
@@ -20,7 +20,7 @@ internal sealed class LovartClient
 
     internal void Stop()
     {
-
+        // CancelAll can also be called on the UI thread during navigation.
         if (!gate.Wait(0)) return;
         try { Close(); }
         finally { gate.Release(); }
@@ -87,7 +87,7 @@ internal sealed class LovartClient
                     continue;
                 }
                 if (!Regex.IsMatch(name, @"^[a-zA-Z0-9_-]+\z")) throw new LocalAgentException("无法隔离其他 Codex 服务。");
-
+                // A CLI override needs a valid transport even when the entry is disabled.
                 string off = Text(transport, "type") == "stdio" ? "command=\"disabled\"" : "url=\"https://invalid.invalid\"";
                 args.AddRange(["-c", $"mcp_servers.{name}={{enabled=false,{off}}}"]);
             }

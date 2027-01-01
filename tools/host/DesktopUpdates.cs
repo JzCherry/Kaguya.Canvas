@@ -37,7 +37,7 @@ internal sealed class DesktopUpdates
     private readonly UpdateFeed feed;
     private readonly Func<string> getTempDir;
     private readonly Action<object> publish;
-    private readonly JsonElement history = JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(BuildConfig.History));
+    internal static JsonElement History { get; } = JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(BuildConfig.History));
     private readonly Preferences prefs;
     private readonly string settings;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5000 };
@@ -94,6 +94,7 @@ internal sealed class DesktopUpdates
     }
 
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    internal string ProtectedVersion => phase == "downloading" ? offer?.version ?? "" : readyVersion;
     internal bool Ready => phase == "ready" && !string.IsNullOrEmpty(readyExePath) && !string.IsNullOrEmpty(readyId) && File.Exists(readyExePath);
     private void Save() => VersionStore.AtomicWrite(settings, JsonSerializer.SerializeToUtf8Bytes(prefs));
 
@@ -156,7 +157,7 @@ internal sealed class DesktopUpdates
     private Dictionary<string, string> ListCachedVersionMap()
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
+        // Priority: HistoryDir first, then legacy Portable-{Edition} directory.
         foreach (string dir in new[] { HistoryDir, store.Root })
         {
             try
@@ -201,6 +202,15 @@ internal sealed class DesktopUpdates
         return "";
     }
 
+    private void CancelSelection()
+    {
+        if (isHistoryTarget || (offer != null && !VersionStore.Newer(offer.Id, store.Current))) offer = null;
+        ClearPart();
+        ClearReady();
+        prefs.Offer = savedOffer = null;
+        phase = offer == null ? "idle" : "available";
+    }
+
     private void ClearReady()
     {
         readyExePath = readyId = readyVersion = "";
@@ -221,7 +231,9 @@ internal sealed class DesktopUpdates
         if (!recovered && prefs.Part == "" && File.Exists(Receipt)) ClearPart();
         if (store.Notice != "")
         {
-            prefs.Message = "上次切换未完成，已自动恢复原版本。";
+            prefs.Message = store.Notice == store.Failed
+                ? "新版启动失败，已恢复原版本。点「检查更新」可重新下载。"
+                : "上次切换未完成，已自动恢复原版本。";
             ClearPart();
         }
         if (prefs.Part != "")
@@ -233,7 +245,7 @@ internal sealed class DesktopUpdates
                 ClearPart();
         }
 
-
+        // Restore ready state from either store.Pending (upgrade) or savedOffer (history download).
         if (store.Pending != "")
         {
             string exe = LocateTargetExe(store.Pending);
@@ -320,7 +332,8 @@ internal sealed class DesktopUpdates
             isHistoryTarget,
             cachedVersions = ListCachedVersions(),
             historyDir = HistoryDir,
-            history
+            retry = phase == "available" && offer?.Id == store.Failed && !isHistoryTarget,
+            history = History
         };
     }
 
@@ -332,7 +345,7 @@ internal sealed class DesktopUpdates
 
     internal void ResetPreferences()
     {
-
+        // Keep downgrade protection, in-flight download, and rollback metadata intact.
         prefs.Auto = true;
         prefs.Next = 0;
         prefs.Retry = false;
@@ -374,12 +387,8 @@ internal sealed class DesktopUpdates
             case "resume" when !Ready && prefs.Part != "": _ = CheckAsync(true, true); break;
             case "fetchVersion" when !string.IsNullOrEmpty(version): _ = FetchVersionAsync(version); break;
             case "cancel":
+                CancelSelection();
                 DiscardDownload();
-                ClearPart();
-                ClearReady();
-                prefs.Offer = null;
-                savedOffer = null;
-                phase = offer == null ? "idle" : "available";
                 message = "";
                 Save();
                 break;
@@ -488,6 +497,8 @@ internal sealed class DesktopUpdates
                 prefs.Highest = latest.Id;
                 prefs.Next = Now + 86400;
                 prefs.Retry = false;
+                // A background check must not replace a historical version the user just chose.
+                if (!user && old == "ready" && isHistoryTarget) return;
                 if (prefs.Part != "" && prefs.Part != latest.Id && !(savedOffer is { IsHistory: true })) ClearPart();
                 if (store.Pending != "" && store.Pending != latest.Id) DiscardDownload();
                 if (!VersionStore.Newer(latest.Id, store.Current))
@@ -504,14 +515,15 @@ internal sealed class DesktopUpdates
                         phase = old == "checking" ? "current" : old;
                     }
                 }
-                else if (store.Failed != "" && !VersionStore.Newer(latest.Id, store.Failed))
+                else if (store.Failed != "" && latest.Id != store.Failed && !VersionStore.Newer(latest.Id, store.Failed))
                 {
                     offer = null;
                     phase = "blocked";
-                    message = "新版曾启动失败，已保留当前版本。请等待后续版本。";
+                    message = "更新包与上次失败的版本不匹配，已保留当前版本。";
                 }
                 else
                 {
+                    ClearReady();
                     offer = latest;
                     savedOffer = prefs.Offer = ToCachedOffer(latest, false);
                     isHistoryTarget = false;
@@ -530,7 +542,8 @@ internal sealed class DesktopUpdates
                     }
                     else phase = prefs.Part == latest.Id ? "paused" : "available";
                     download = resume && prefs.Part == latest.Id;
-                    if (!user && prefs.Announced != latest.version) hint = "发现画布新版 v" + latest.version + "，可在设置中查看。";
+                    if (!user && latest.Id != store.Failed && prefs.Announced != latest.version)
+                        hint = "发现画布新版 v" + latest.version + "，可在设置中查看。";
                     prefs.Announced = latest.version;
                 }
             }
@@ -551,14 +564,7 @@ internal sealed class DesktopUpdates
             if (!stopped)
             {
                 if (phase == "checking") phase = old;
-                if (cancel)
-                {
-                    ClearPart();
-                    ClearReady();
-                    prefs.Offer = null;
-                    savedOffer = null;
-                    phase = offer == null ? "idle" : "available";
-                }
+                if (cancel) CancelSelection();
                 TrySave();
                 publish(View(hint));
             }
@@ -586,22 +592,8 @@ internal sealed class DesktopUpdates
             try
             {
                 string hash = await Task.Run(() => UpdateHandoff.FileHash(existingExe));
-                readyId = version + "-" + hash;
-                readyVersion = version;
-                readyExePath = existingExe;
-                isHistoryTarget = VersionStore.Compare(version, DesktopLaunch.Version) < 0;
-                offer = null;
-                phase = "ready";
-                bytes = new FileInfo(existingExe).Length;
-                savedOffer = prefs.Offer = new CachedOffer
-                {
-                    Id = readyId,
-                    Version = version,
-                    Size = bytes,
-                    Issued = 0,
-                    NotesJson = "",
-                    IsHistory = isHistoryTarget
-                };
+                if (stopped || operation != null) return;
+                SelectCached(version, existingExe, hash);
                 TrySave();
                 publish(View("本地已缓存 v" + version + "，可立即切换。"));
             }
@@ -638,7 +630,8 @@ internal sealed class DesktopUpdates
         finally
         {
             operation = null;
-            if (!stopped && targetRelease == null)
+            if (!stopped && cancel) CancelSelection();
+            if (!stopped && (targetRelease == null || cancel))
             {
                 TrySave();
                 publish(View());
@@ -733,11 +726,14 @@ internal sealed class DesktopUpdates
             string expectedHash = release.Package.sha256;
             await Task.Run(() => CopyToHistoryAtomic(partPath, historyDest, expectedHash), job.Token);
 
+            job.Token.ThrowIfCancellationRequested();
             if (!isHistory && VersionStore.Newer(release.Id, store.Current))
             {
                 using (store.Lock("start", 80))
                 {
                     store.Read();
+                    // Only a completed, verified download may retire the failed launch marker.
+                    if (store.Failed == release.Id) store.Failed = "";
                     store.Pending = release.Id;
                     store.Save();
                 }
@@ -756,7 +752,8 @@ internal sealed class DesktopUpdates
             bytes = currentBytes;
             if (!job.IsCancellationRequested) message = Explain(ex);
 
-            if (ex is UpdateFeed.ChangedDownload)
+            if (cancel) CancelSelection();
+            else if (ex is UpdateFeed.ChangedDownload)
             {
                 message = "原下载文件已变化，已保留。请点继续重新下载。";
                 if (prefs.Part == "" || !SelectFreeSlot())
@@ -767,14 +764,9 @@ internal sealed class DesktopUpdates
                 else phase = "paused";
                 bytes = 0;
             }
-            else if (cancel)
-            {
-                ClearPart();
-                phase = isHistory ? "idle" : (offer == null ? "idle" : "available");
-            }
             else if (currentBytes == 0)
             {
-
+                // Avoid showing "paused" when zero bytes were received.
                 shouldClearOnZero = true;
                 phase = isHistory ? "idle" : (offer == null ? "idle" : "available");
             }
@@ -793,7 +785,7 @@ internal sealed class DesktopUpdates
         }
     }
 
-
+    // Local-only integrity check before switching; never blocks on a second GitHub round-trip.
     internal async Task<bool> CheckReadyAsync()
     {
         if (!Ready || stopped || operation != null) return false;
@@ -814,7 +806,7 @@ internal sealed class DesktopUpdates
                 if (!expectedId.EndsWith("-" + actualHash, StringComparison.Ordinal))
                     throw new CryptographicException();
             });
-            if (stopped) return false;
+            if (stopped || !Ready || readyId != expectedId || readyExePath != expectedExe) return false;
             approvedSwap = new UpdateHandoff.SwapRequest(expectedId, expectedVersion, expectedExe, isUpgrade);
             return true;
         }
@@ -824,6 +816,24 @@ internal sealed class DesktopUpdates
             publish(View());
             return false;
         }
+    }
+
+    private void SelectCached(string version, string path, string hash)
+    {
+        long size = new FileInfo(path).Length;
+        approvedSwap = null;
+        offer = null;
+        message = "";
+        readyId = version + "-" + hash;
+        readyVersion = version;
+        readyExePath = path;
+        isHistoryTarget = !VersionStore.Newer(readyId, store.Current);
+        bytes = size;
+        phase = "ready";
+        savedOffer = prefs.Offer = new CachedOffer
+        {
+            Id = readyId, Version = version, Size = size, IsHistory = isHistoryTarget
+        };
     }
 
     internal async Task<bool> PrepareCachedVersionSwitchAsync(string version)
@@ -851,14 +861,9 @@ internal sealed class DesktopUpdates
                 if (!UpdateHandoff.IsValidX64Pe(exePath)) throw new InvalidDataException();
                 return UpdateHandoff.FileHash(exePath);
             });
-            string targetId = version + "-" + actualHash;
-            bool isUpgrade = VersionStore.Newer(targetId, store.Current);
-            readyId = targetId;
-            readyVersion = version;
-            readyExePath = exePath;
-            isHistoryTarget = !isUpgrade;
-            phase = "ready";
-            approvedSwap = new UpdateHandoff.SwapRequest(targetId, version, exePath, isUpgrade);
+            if (stopped || operation != null) return false;
+            SelectCached(version, exePath, actualHash);
+            approvedSwap = new UpdateHandoff.SwapRequest(readyId, version, exePath, !isHistoryTarget);
             return true;
         }
         catch (Exception ex)

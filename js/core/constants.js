@@ -1,8 +1,9 @@
-
+// WebView 消息中的原图备用写入上限（编码前）。
 const WORKSPACE_SAVE_BASE64_FALLBACK_MAX_BYTES = 32 * 1024 * 1024;
 
-
+// === 核心模型与接口常量 ===
 window.SYSTEM_MODEL_ALIASES = {
+    'nano-banana-3': 'Nano Banana 3',
     'gemini-nano-banana-3': 'Nano Banana 3',
     'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite',
     'gemini-3.1-flash-image': 'Nano Banana 2',

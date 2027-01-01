@@ -1,4 +1,4 @@
-
+// === 预览节点打散 ===
 (function() {
     function getSplitPreviewImageItems(node) {
         if (!node || !Array.isArray(node.results)) return [];
@@ -93,7 +93,7 @@
             res: await preparePreviewResultForSplit(item.res)
         })));
 
-
+        // 异步准备期间可能切页、删除来源或替换同一格的图片。
         if (!canvasTabs.isOpen(owner) || !owner.owns(node) ||
             imageItems.some(({ index, res }, i) => node.results?.[index] !== res ||
                 [res.imageRef, res.originalUrl, res.fullImage, res.url].some((value, j) => value !== sourceKeys[i][j]))) return [];

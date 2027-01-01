@@ -1,4 +1,4 @@
-
+// 运行记录独立于调试面板和工程。只允许固定词表和数值进入数据库，读取时再次筛选。
 window.operationLog = (() => {
     const retention = 3 * 24 * 60 * 60 * 1000;
     const limit = 10_000_000;
@@ -48,7 +48,7 @@ window.operationLog = (() => {
         return database;
     }
 
-
+    // 0 号键保存正文总字节数。追加和淘汰在同一写事务内，多个窗口不会覆盖彼此的计数。
     async function update(rows, read) {
         const db = await open();
         const cutoff = new Date(Date.now() - retention).toISOString();
@@ -101,7 +101,7 @@ window.operationLog = (() => {
                 }).filter(Boolean);
                 return { events, persistent: true, dropped };
             } catch {
-
+                // 日志故障不影响画布操作，受限环境只保留有界的本窗口记录。
                 pending = rows.concat(pending).filter(row => Date.parse(row.time) >= Date.now() - retention);
                 if (pending.length > 2048) dropped += pending.splice(0, pending.length - 2048).length;
                 if (read) return { events: pending.slice(), persistent: false, dropped };
@@ -129,7 +129,7 @@ window.operationLog = (() => {
         return job;
     }
 
-
+    // 仅桌面正常退出时等待最后一批，数据库忙或不可用不能阻止退出。
     async function flushBeforeExit() {
         let timeout;
         try {

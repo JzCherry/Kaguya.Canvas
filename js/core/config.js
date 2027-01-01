@@ -1,4 +1,4 @@
-
+// === 配置对象初始化 ===
 window.AI_CONFIG_STORAGE_KEYS = {
     apiType: 'ai_apitype',
     apiKey: 'ai_apikey',
@@ -8,7 +8,7 @@ window.AI_CONFIG_STORAGE_KEYS = {
     newApiSystemToken: 'sys_new_api_system_token'
 };
 
-
+// 零表示不保留历史。小数或损坏的旧字符串不能被截成零。
 function parseHistoryLimit(value) {
     if (value === null) return 300;
     const count = Number(value);
@@ -17,7 +17,7 @@ function parseHistoryLimit(value) {
 
 function getHistoryLimit() {
     try {
-
+        // 跨页恢复尚未提交时，数量可能只是临时值，不能据此截断或消费关页暂存。
         const revision = localStorage.getItem(configRevisionKey);
         if (configurationWriteInProgress(revision)) return null;
         const limit = parseHistoryLimit(localStorage.getItem('sys_max_history_images'));
@@ -27,7 +27,7 @@ function getHistoryLimit() {
     }
 }
 
-
+// 读取、写入和表单缺值都遵循首次启动的设置，图片资源的旧档缩略图尺寸另行处理。
 const settingsDefaults = Object.freeze({
     blankLineEnterGenerate: false, canvasImageQuality: '800', fontWeight: '600', maxHistoryImages: 300
 });
@@ -67,12 +67,12 @@ function readLocalConfiguration(localStorage = window.localStorage) {
     const _oldSansPath = localStorage.getItem('sys_font_sans_path') || '';
     const _defaultSource = _oldSansPath ? 'file' : 'system';
 
-
+    // 获取旧版的单一字体配置
     const _oldSource = localStorage.getItem('sys_font_source') || _defaultSource;
     const _oldFamily = localStorage.getItem('sys_font_family') || 'MiSans VF';
     const _oldFilePath = localStorage.getItem('sys_font_file_path') || _oldSansPath || '';
 
-
+    // 获取中英文双字体配置
     let _sourceZh = localStorage.getItem('sys_font_source_zh');
     let _familyZh = localStorage.getItem('sys_font_family_zh');
     let _filePathZh = localStorage.getItem('sys_font_file_path_zh');
@@ -81,7 +81,7 @@ function readLocalConfiguration(localStorage = window.localStorage) {
     let _familyEn = localStorage.getItem('sys_font_family_en');
     let _filePathEn = localStorage.getItem('sys_font_file_path_en');
 
-
+    // 兼容逻辑：如果都没有，则回退到以前的默认设置
     if (_sourceZh === null && _familyZh === null && _filePathZh === null) {
         _sourceZh = _oldSource;
         _familyZh = _oldFamily;
@@ -114,7 +114,7 @@ function readLocalConfiguration(localStorage = window.localStorage) {
         historySidebarMode: localStorage.getItem('sys_history_sidebar_mode') || 'autohide',
         startupRestoreMode: localStorage.getItem('sys_startup_restore_action') || 'ask',
 
-
+        // 双字体配置
         fontSourceZh: _sourceZh || 'system',
         fontFamilyZh: _familyZh || 'MiSans VF',
         fontFilePathZh: _filePathZh || '',
@@ -127,14 +127,14 @@ function readLocalConfiguration(localStorage = window.localStorage) {
         debugMode: localStorage.getItem('sys_debug_mode') === 'true',
         operationLogging: localStorage.getItem('sys_operation_logging') !== 'false',
 
-
+        // 参考图上传图床配置
         refImageMode: localStorage.getItem('sys_ref_image_mode') || 'base64',
         imgbbApiKey: localStorage.getItem('sys_imgbb_apikey') || '',
         comflyApiKey: localStorage.getItem('sys_comfly_apikey') || '',
         v1filesEndpoint: localStorage.getItem('sys_v1files_endpoint') || '',
         v1filesApiKey: localStorage.getItem('sys_v1files_apikey') || '',
 
-
+        // 历史记录保存张数
         maxHistoryImages: parseHistoryLimit(localStorage.getItem('sys_max_history_images')) ?? settingsDefaults.maxHistoryImages
     };
     return { aiConfig, storageConfig, appSettings };
@@ -145,8 +145,8 @@ Object.assign(window, readLocalConfiguration());
 const configRevisionKey = 'kaguya_config_revision';
 let configRevision = localStorage.getItem(configRevisionKey);
 
-
-
+// 整份清空/恢复会更换版本。普通编辑只同步实际改变的字段，保留其他窗口的无关草稿。
+// 记录表单实际看过的原始值。提交结束时只推进本页写过的项，不能吞掉同时到达的外部变化。
 const observedValues = new Map();
 function observeConfiguration() {
     observedValues.clear();
@@ -169,7 +169,7 @@ function syncEditedSettings() {
         const changed = new Set(Object.keys(fields).filter(key =>
             key !== 'shortcuts' && !Object.is(fields[key], observedSettings[group][key])));
         if (!changed.size) continue;
-
+        // 地址与凭据成组更新，不能把旧表单的密钥拼给新目标。
         for (const keys of [
             ['apiType', 'baseUrl', 'apiKey', 'newApiUserId', 'newApiSystemToken'],
             ['webdavUrl', 'webdavUser', 'webdavPass'],
@@ -191,7 +191,7 @@ function syncEditedSettings() {
     if (groups.size || refreshShortcuts) CanvasBus.emit(CanvasEvents.SETTINGS_EDITED, { groups, shortcuts: refreshShortcuts });
 }
 
-
+// 整份替换是同步操作。窗口异常中止留下的标记不能永久禁止其他页面保存。
 function configurationWriteInProgress(revision) {
     const match = /^writing:(\d+):/.exec(revision);
     return !!match && Math.abs(Date.now() - Number(match[1])) < 30000;
@@ -201,7 +201,7 @@ let configurationRetry;
 function syncConfiguration() {
     const current = localStorage.getItem(configRevisionKey);
     if (configurationWriteInProgress(current)) {
-
+        // 可能只收到开始写入的通知。完成前禁用旧值，同一时间只安排一次复查。
         if (!configurationRetry) configurationRetry = setTimeout(() => {
             configurationRetry = null;
             syncConfiguration();
@@ -237,13 +237,13 @@ window.addEventListener('storage', event => {
         /^(sys_|ai_(?:api|baseurl|default|new_api))/.test(event.key))) syncConfiguration();
 });
 
-
+// 浏览器原生输入框会阻塞当前任务。关闭后先让出一轮，再核对其他窗口的配置变化。
 async function configurationUnchangedAfterDialog(revision) {
     await new Promise(resolve => setTimeout(resolve, 0));
     return syncConfiguration() && revision === configRevision;
 }
 
-
+// 整份清空或恢复先标记正在写入，其他窗口只在最终版本就绪后重读表单。
 function commitConfiguration(changes, expectedRevision, { factory = false } = {}) {
     if (expectedRevision !== configRevision || expectedRevision !== localStorage.getItem(configRevisionKey) ||
         configurationWriteInProgress(expectedRevision)) {
@@ -255,11 +255,11 @@ function commitConfiguration(changes, expectedRevision, { factory = false } = {}
     syncConfiguration();
 }
 
-
+// 列表、记忆和自动化配置沿用既有写入顺序与回退。拒写后不能让自动备份把旧值当成新值。
 const failedRecordWrites = new Set();
 const configurationListRecords = new Set([...Object.values(configListKeys), apiMemoryStorageKey, 'ai_model_categories']);
 
-
+// 界面可以暂时显示空列表或预设。日常更新和备份不能把它当作完整原件。
 function readConfigurationList(key, raw = localStorage.getItem(key)) {
     if (raw === null) return null;
     try {
@@ -269,8 +269,8 @@ function readConfigurationList(key, raw = localStorage.getItem(key)) {
     throw new Error('本地配置列表损坏，已取消操作并保留原记录，请先检查本机配置');
 }
 
-
-
+// 列表草稿只在内存里留一份读入时的基线。保留对方新增及未被本次修改的条目。
+// 交互入口在锁内重新读列表并同步提交。旧宿主没有 Web Locks 时保留读回和冲突检查。
 function runListEdit(action) {
     if (!navigator.locks?.request) return action();
     const revision = configRevision;
@@ -325,7 +325,7 @@ function mergeConfigurationList(key, list, saved) {
         return map;
     };
     if (equal(base,current)) {
-
+        // 普通更新沿用原顺序。新增一模一样的自定义模型不制造第二份引用。
         if (!models || list.length <= base.length) return list;
         const known = new Set(base.map(id));
         return list.filter((item,i) => known.has(id(item)) || !list.some((v,j) =>
@@ -382,7 +382,7 @@ function saveConfigurationRecords(records, scalarFields = []) {
 
 function writeConfigurationKeys(changes, verify = false, originals, factory = false) {
     const previous = new Map();
-
+    // 先移除旧目标的授权，回退时先恢复地址，最后才恢复凭据。
     const targets = [
         [['ai_baseurl', 'ai_apitype'], ['ai_apikey', 'sys_new_api_user_id', 'sys_new_api_system_token', ...legacyApiKeys]],
         [['sys_webdav_url'], ['sys_webdav_user', 'sys_webdav_pass']],
@@ -411,7 +411,7 @@ function writeConfigurationKeys(changes, verify = false, originals, factory = fa
                 localStorage.setItem(configRevisionKey, pending);
             } catch (error) {
                 if (!factory || error.name !== 'QuotaExceededError') throw error;
-
+                // 仅在确认恢复出厂后，用本就要清空的缓存和偏好给标记腾空间，避免拆开地址和密钥。
                 const paired = new Set(targets.flat(2));
                 const candidates = new Set(['cached_api_models', ...changes.keys()]);
                 for (const key of candidates) {
@@ -426,7 +426,7 @@ function writeConfigurationKeys(changes, verify = false, originals, factory = fa
                 }
                 if (localStorage.getItem(configRevisionKey) !== pending) throw error;
             }
-
+            // 回退按相反顺序，先撤销标记再恢复腾出的空间。
             previous.set(configRevisionKey, owner);
             owner = pending;
         }
@@ -445,7 +445,7 @@ function writeConfigurationKeys(changes, verify = false, originals, factory = fa
             }
         }
         for (const [key, value] of [...changes].sort(([a], [b]) => order(a) - order(b))) {
-
+            // 普通保存跳过未编辑的字段。写凭据前再核对服务地址，防止读取表单后目标刚好切换。
             if (expected?.has(key) && expected.get(key) === value) continue;
             checkOwner();
             checkField(key);
@@ -474,13 +474,13 @@ function writeConfigurationKeys(changes, verify = false, originals, factory = fa
             observedShortcuts = observedValues.get('sys_shortcuts');
         }
     } catch (error) {
-
+        // 版本已被另一窗口接管时，旧窗口的回滚也不能覆盖新配置。
         if (localStorage.getItem(configRevisionKey) !== owner) {
             syncConfiguration();
             throw new Error('本地配置已更新，已取消旧操作');
         }
         let incomplete = false;
-
+        // 同一服务被接管后，回退也不能把旧凭据装到新地址上。
         const skip = new Set();
         if (ordinary) {
             for (const [addresses, secrets] of targets) {
@@ -534,7 +534,7 @@ function writeAppSettings(settings, write) {
     write('sys_history_sidebar_mode', settings.historySidebarMode || 'autohide');
     write('sys_startup_restore_action', settings.startupRestoreMode || 'ask');
 
-
+    // 双字体持久化
     write('sys_font_source_zh', settings.fontSourceZh || 'system');
     write('sys_font_family_zh', settings.fontFamilyZh || 'Microsoft YaHei');
     write('sys_font_file_path_zh', settings.fontFilePathZh || '');
@@ -546,14 +546,14 @@ function writeAppSettings(settings, write) {
     write('sys_debug_mode', String(!!settings.debugMode));
     write('sys_operation_logging', String(settings.operationLogging !== false));
 
-
+    // 参考图上传图床配置持久化
     write('sys_ref_image_mode', settings.refImageMode || 'base64');
     write('sys_imgbb_apikey', settings.imgbbApiKey || '');
     write('sys_comfly_apikey', settings.comflyApiKey || '');
     write('sys_v1files_endpoint', settings.v1filesEndpoint || '');
     write('sys_v1files_apikey', settings.v1filesApiKey || '');
 
-
+    // 历史记录保存张数持久化
     write('sys_max_history_images', String(settings.maxHistoryImages ?? settingsDefaults.maxHistoryImages));
 }
 
@@ -562,7 +562,7 @@ window.persistAppSettings = function persistAppSettings() {
     return commitAppSettings(new Map());
 };
 
-
+// 侧栏和导入确认只提交对应选项，不顺带写入设置页当前的快捷键和其他草稿。
 function commitAppPreference(field, value) {
     if (!syncConfiguration()) return false;
     const previous = observedSettings.appSettings;
@@ -616,14 +616,14 @@ function commitAppSettings(changes, draft = window.appSettings) {
 
 function modelServiceRoot(address) {
     const raw = String(address || '').trim().replace(/\/+$/, '');
-
+    // OpenAI 兼容请求补 /v1，Gemini 请求会先去掉它。保留传输协议、端口和服务子路径。
     if (/^(?:https?:\/\/)?[^/:]+(?::\d+)?(?:\/[^/]+)*$/.test(raw) &&
         !/[?#\\@\s%]/.test(raw) && !/(?:^|\/)\.\.?(?:\/|$)/.test(raw)) {
         try {
             const url = new URL(/^https?:\/\//.test(raw) ? raw : 'https://' + raw);
             url.pathname = url.pathname.replace(/\/v1$/, '') || '/';
             return url;
-        } catch {   }
+        } catch { /* 不完整的地址不能跨协议借用密钥 */ }
     }
     return null;
 }
@@ -652,6 +652,22 @@ function addStorageSettingChanges(changes) {
     changes.set('sys_photoshop_cache_path', null);
 }
 
+window.getDefaultManualDownloadPath = function getDefaultManualDownloadPath() {
+    return String(window.__KAGUYA_DEFAULT_MANUAL_DOWNLOAD_DIR__ || '').trim();
+};
+
+window.getDefaultAutoDownloadPath = function getDefaultAutoDownloadPath() {
+    return String(window.__KAGUYA_DEFAULT_AUTO_DOWNLOAD_DIR__ || '').trim();
+};
+
+window.getEffectiveManualDownloadPath = function getEffectiveManualDownloadPath() {
+    return String(window.storageConfig?.manualDownloadPath || '').trim() || window.getDefaultManualDownloadPath();
+};
+
+window.getEffectiveAutoDownloadPath = function getEffectiveAutoDownloadPath() {
+    return String(window.storageConfig?.autoDownloadPath || '').trim() || window.getDefaultAutoDownloadPath();
+};
+
 function persistStorageSettings() {
     if (!syncConfiguration()) return false;
     const before = readLocalConfiguration().storageConfig;
@@ -670,7 +686,7 @@ function persistStorageSettings() {
 
 const legacyApiKeys = ['ai_new_api_user_id', 'ai_new_api_system_token'];
 
-
+// 先移除旧授权再存新地址。遇到配额错误，整组恢复，防止下次启动时新旧值拼接。
 window.persistAiConfigValues = function persistAiConfigValues(config) {
     if (!syncConfiguration()) throw new Error('设置已更新，请重新确认');
     writeConfigurationKeys(apiSettingChanges(config));
@@ -697,7 +713,7 @@ window.getLastAIParams = function getLastAIParams() {
 
 window.saveLastAIParams = function saveLastAIParams(node) {
     if (!node || node.type !== 'ai') return;
-    safeLocalStorageSet('ai_last_params', JSON.stringify({
+    const serialized = JSON.stringify({
         model: node.model || window.aiConfig.defaultModel,
         ...(node.lovartSpec?.id === node.model && node.lovartSpec ? { lovartSpec: node.lovartSpec } : {}),
         aspectRatio: node.aspectRatio || 'Auto',
@@ -717,5 +733,9 @@ window.saveLastAIParams = function saveLastAIParams(node) {
         reversePrompt: node.reversePrompt || window.DEFAULT_REVERSE_REF_PROMPT || '',
         width: Number(node.width) || 0,
         height: Number(node.height) || 0
-    }));
+    });
+    const prev = localStorage.getItem('ai_last_params');
+    if (safeLocalStorageSet('ai_last_params', serialized) && prev !== serialized) {
+        window.scheduleGDriveAutoBackup?.();
+    }
 };

@@ -1,4 +1,4 @@
-
+// === Multi-tab canvas workspace ===
 (function initWorkspaceTabsModule() {
     const hiddenKey = 'canvas_tabs_hidden';
     let tabs = [];
@@ -7,7 +7,7 @@
     const fixedTabsIcon = '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg>';
     const autoHideTabsIcon = '<svg class="svg-icon" viewBox="0 0 24 24"><path d="M18 15 12 9l-6 6"/><path d="M4 19h16"/></svg>';
 
-
+    // 内存中的最近关闭标签页历史记录（缓存完整 snapshot 用于恢复）
     let closedTabsInMemory = [];
 
     const dbName = 'kaguya_recent_handles_db';
@@ -78,7 +78,7 @@
         }
     }
 
-
+    // 从 localStorage 读取最近打开的文件历史记录
     function getRecentFiles() {
         try {
             const list = JSON.parse(localStorage.getItem('kaguya_recent_files') || '[]');
@@ -88,7 +88,7 @@
         }
     }
 
-
+    // 添加到 localStorage 最近打开的文件历史记录中（去重并保留最多 10 个）
     function addToRecentFiles(tab) {
         const { filePath, fileHandle } = tab;
         const title = tab.fileName || tab.title;
@@ -105,7 +105,7 @@
         try {
             localStorage.setItem('kaguya_recent_files', JSON.stringify(list));
         } catch (err) {
-
+            // 最近记录是辅助信息，不能让已完成的打开或文件写入被误报为失败。
             console.warn('最近画布记录未更新', err);
             return;
         }
@@ -114,7 +114,7 @@
         updateLastClosedCanvasRecord({ title, filePath, size: tab.lastFileSize });
     }
 
-
+    // === 上一次关闭画布记录管理 ===
     function getLastClosedCanvasRecord() {
         try {
             const raw = localStorage.getItem('kaguya_last_closed_canvas');
@@ -126,7 +126,7 @@
             }
         } catch (e) {}
 
-
+        // 兜底方案：从最近打开的文件中提取最新项
         const recent = getRecentFiles();
         if (recent && recent.length > 0 && recent[0].filePath) {
             return {
@@ -251,7 +251,7 @@
         window.mountWorkspaceView(data);
     }
 
-
+    // 只复查刚退出可恢复范围的资源。仍在读写时，等操作结束后再核对所有画布。
     const retiredImages = new Map();
     const retiredUrls = new Set();
     let retireTimer = null;
@@ -319,6 +319,9 @@
             const ref = item?.imageRef;
             const entry = ref && resources.get(ref);
             if (entry) candidates.set(ref, entry);
+            const baseRef = item?.imageSketch?.baseImageRef;
+            const baseEntry = baseRef && resources.get(baseRef);
+            if (baseEntry) candidates.set(baseRef, baseEntry);
         };
         for (const version of versions) for (const node of version.nodes || []) {
             if (retained.has(node)) continue;
@@ -379,13 +382,18 @@
         }
     }
 
-    function setTabsHidden(hidden) {
+    function setTabsHidden(hidden, options = {}) {
         const nextHidden = !!hidden;
         const wasHidden = document.body.classList.contains('canvas-tabs-hidden');
         document.body.classList.toggle('canvas-tabs-hidden', nextHidden);
         if (!nextHidden) document.body.classList.remove('tabs-hover-reveal');
-        if (wasHidden !== nextHidden || localStorage.getItem(hiddenKey) !== String(nextHidden)) {
-            localStorage.setItem(hiddenKey, String(nextHidden));
+        if (options.persist !== false) {
+            const prev = localStorage.getItem(hiddenKey);
+            const nextStr = String(nextHidden);
+            if (wasHidden !== nextHidden || prev !== nextStr) {
+                localStorage.setItem(hiddenKey, nextStr);
+                if (prev !== nextStr) window.scheduleGDriveAutoBackup?.();
+            }
         }
         updateTabsToggleButton();
         window.applyDockCustomizerBarIcons?.();
@@ -473,9 +481,9 @@
         `).join('');
     }
 
-
+    // 单次切换活动文档，失败时恢复原页，不走关闭历史。
     function activateTab(next, initialize = false, replace = false) {
-
+        // 已剪掉的线先记入原画布的撤销栈，再更换全局状态。
         if (state.interaction.mode === 'selecting') {
             flushPendingCanvasPointerMove();
             resetCanvasInteractionState();
@@ -519,7 +527,7 @@
         window.restoreWorkspaceImageResources?.();
     }
 
-
+    // 同一标签导入另一份工程也要换文档身份。渲染成功前仍保留旧文档及其原图。
     function replaceCurrent(snapshot, initialize) {
         const previous = getActiveTab();
         const next = new CanvasDocument({ ...snapshot, id: previous?.id || makeTabId(),
@@ -562,7 +570,7 @@
         const tab = tabs.find(item => item.id === tabId);
         if (!tab) return false;
 
-
+        // 先确认接替的画布可以显示，再从列表移除原页。
         if (getActiveTab() === tab) {
             const index = tabs.indexOf(tab);
             const next = tabs[index + 1] || tabs[index - 1];
@@ -570,7 +578,7 @@
             else createTab({ title: '未命名画布' });
         }
 
-
+        // 存入最近关闭历史
         try {
             closedTabsInMemory = closedTabsInMemory.filter(item => {
                 if (item.id === tab.id) return false;
@@ -596,7 +604,7 @@
         window.stopWorkspaceImageImport?.(tab);
         window.stopTabGenerations?.(tab);
         tabs = tabs.filter(item => item.id !== tabId);
-
+        // 内存缓存以备恢复，不再立即释放
         renderTabs();
         return true;
     }
@@ -781,7 +789,7 @@
         if (info.dirty !== undefined) tab.dirty = !!info.dirty;
 
 
-
+        // 记录到最近文件历史
         if (tab.fileName && tab.fileName !== '未命名画布') {
             addToRecentFiles(tab);
         } else if (tab.filePath) {
@@ -841,15 +849,15 @@
                 `;
                 item.addEventListener('click', async () => {
                     document.getElementById('canvas-tab-history-menu').style.display = 'none';
-
-
+                    // 检查是否已经在已打开的页签中
+                    // 文件名不足以认定是同一个文件。旧记录无法验证身份时沿用重新选择入口。
                     const existing = tabs.find(t => file.filePath ? t.filePath === file.filePath : key && recentIdFor(t) === key);
                     if (existing) {
                         switchToTab(existing.id);
                         window.showToast?.('已切换到已打开页签');
                         return;
                     }
-
+                    // 1. 如果有 filePath，且是在宿主环境，我们直接读取路径
                     if (file.filePath && typeof window.openKagyvFileFromNativePath === 'function') {
                         try {
                             await window.openKagyvFileFromNativePath(file.filePath, fileName);
@@ -858,7 +866,7 @@
                         }
                         return;
                     }
-
+                    // 2. 如果在浏览器环境下，尝试从 IndexedDB 获取 FileHandle
                     try {
                         const handle = key && await getHandleFromDb(key);
                         if (handle && handle.name === file.title) {
@@ -880,7 +888,7 @@
                     } catch (err) {
                         console.warn('Failed to restore handle from db:', err);
                     }
-
+                    // 3. Fallback：如果都失败了，弹提示并引导用户重新选择
                     window.showToast?.(`安全限制：请重新选择并导入画布 ${fileName}`);
                     window.openKagyvFile?.();
                 });
@@ -945,25 +953,25 @@
         });
     }
 
-
+    // === 启动时恢复上一次画布弹窗与执行逻辑 ===
     async function promptStartupRestoreIfAvailable() {
-
+        // 1. 如果通过命令行传入了具体文件或外部已打开启动画布，跳过询问
         if (startupRequest) return;
 
-
+        // 2. 检查策略偏好
         const action = getStartupRestoreAction();
-        if (action === 'never') return;
+        if (action === 'never') return; // 用户已勾选“不再提示”，默认直接进入空白画布
 
-
+        // 3. 读取上一次关闭的画布记录
         const lastRecord = getLastClosedCanvasRecord();
         if (!lastRecord || !lastRecord.filePath) return;
 
-
+        // 4. 若配置为“总是自动恢复”
         if (action === 'always') {
             return restoreLastClosedCanvas(lastRecord);
         }
 
-
+        // 5. 默认 'ask' 模式：弹窗询问
         const modal = document.getElementById('startup-restore-confirm-modal');
         if (!modal) return;
 
@@ -993,7 +1001,7 @@
         modal.classList.add('show');
     }
 
-
+    // 宿主消息和启动查询可能包含同一文件。自动恢复与它们共用一个启动请求。
     let startupRequest = null;
 
     async function openStartupWorkspace(record, explicit = false) {
@@ -1095,7 +1103,7 @@
         isOpen(tab) { return tabs.includes(tab); },
         isRetained(tab) { return tabs.includes(tab) || closedTabsInMemory.includes(tab); },
         recordChange(tab, options = {}) {
-
+            // 最近关闭的对话还可恢复。迟到的回复也要进入这张画布的历史。
             if (tab) return window.recordHistory(options, tab);
         },
         forEachWorkspaceSnapshot(visit) {
@@ -1140,7 +1148,7 @@
     window.setStartupRestoreAction = setStartupRestoreAction;
     window.promptStartupRestoreIfAvailable = promptStartupRestoreIfAvailable;
 
-
+    // 标签页关闭确认弹窗及启动恢复弹窗快捷键绑定
     window.addEventListener('keydown', event => {
         const restoreModal = document.getElementById('startup-restore-confirm-modal');
         if (restoreModal && restoreModal.classList.contains('show')) {
@@ -1165,7 +1173,7 @@
         if (!modal || !modal.classList.contains('show')) return;
         if (event.isComposing) return;
 
-
+        // 防御输入框输入
         const active = document.activeElement;
         const isEditing = active && (
             active.tagName === 'INPUT' || 

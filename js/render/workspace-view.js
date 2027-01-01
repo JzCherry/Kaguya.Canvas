@@ -1,4 +1,4 @@
-
+// 画布挂载必须成功才可切换文档。历史恢复已经提交后的补画不应再次推进历史。
 const workspaceView = (() => {
     function mountWorkspaceView(data) {
         window.markAllNodesDirty?.();
@@ -13,7 +13,7 @@ const workspaceView = (() => {
         window.updateAlignPanelVisibility?.();
         window.updateCanvasStatus?.();
 
-
+        // 视口节点自愈看门狗：防止极端情况下 DOM 挂载脱节导致只剩线条
         if (window.state.nodes.length > 0) {
             requestAnimationFrame(() => {
                 if (data.nodes !== window.state.nodes) return;
@@ -65,7 +65,7 @@ const workspaceView = (() => {
         window.markAllNodesDirty();
         renderNodes({ forceAll: true });
     });
-
+    // 文件和标签已提交。提示、进度收尾分开更新，显示失败不能改写保存或导入的返回值。
     CanvasBus.on(CanvasEvents.WORKSPACE_COMMITTED, ({ saved, message, delay }) => {
         try {
             if (saved) showSaveProgress('正在保存画布...', message, 100);

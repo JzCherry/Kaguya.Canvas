@@ -1,11 +1,11 @@
-
-
+// 请求层只处理服务协议和发起请求。预览、撤销、文件和通知由调用方处理。
+// 继续提供单独的提交和查询入口，取回任务不经过新建任务的调度。
 async function fetchMookoImage(taskDebug, label, endpoint, payload, fetchOptions) {
     try {
         return await trackDebugRequest(taskDebug, label, endpoint, payload,
             fetchAIResult(endpoint, { ...fetchOptions, timeoutMs: 1000000 }));
     } catch (error) {
-
+        // 降低分辨率也是新订单，只提示用户核对，不自动再次提交。
         throw enhanceMookoTransportError(error, payload);
     }
 }
@@ -38,7 +38,7 @@ async function pollOpenAIImageTask(taskId, baseUrl, headers, options = {}) {
     const pollInterval = options.pollInterval || 2500;
     const timeoutMs = options.timeoutMs || 1000000;
     let queryUrl = baseUrl;
-
+    // 确保 queryUrl 不带查询参数
     if (queryUrl.includes('?')) queryUrl = queryUrl.split('?')[0];
 
     if (!queryUrl.endsWith('/')) queryUrl += '/';
@@ -50,8 +50,8 @@ async function pollOpenAIImageTask(taskId, baseUrl, headers, options = {}) {
     let attempts = 0;
     while (attempts < maxPollAttempts) {
         throwIfSignalAborted(options.signal);
-
-
+        // 轮询等待：abort 监听必须在每轮结束后主动摘掉。
+        // 只靠 { once: true } 的话，正常完成的那几十上百轮监听会一直挂在同一个 signal 上累积
         await new Promise((resolve, reject) => {
             let onAbort = null;
             const cleanup = () => {
@@ -136,20 +136,32 @@ const generationRequests = (() => {
         const isMookoEndpoint = isMookoBaseUrl(endpoint);
         const isTangguoEndpoint = isTangguoBaseUrl(endpoint);
         if (apiConfig.apiType === 'gemini') {
+            if (window.yanzuAdapter?.isYanzuBaseUrl?.(endpoint)) {
+                return window.yanzuAdapter.dispatchGeminiGeneration({
+                    apiConfig, endpoint, actualModelId, currentModelRef, nodeDrawingParams,
+                    generationNode, baseFetchOptions, generationMode, task, tIdx, taskCount,
+                    taskDebug, sendSlots, retryStatus, asyncTaskOptions
+                });
+            }
             const useInteractions = shouldUseGeminiInteractionsApi(actualModelId, endpoint);
             const gEnd = useInteractions
                 ? buildGeminiInteractionsEndpoint(endpoint)
                 : buildGeminiGenerateContentEndpoint(endpoint, actualModelId);
 
+            const resolvedAspectRatio = await resolveGeminiAutoAspectRatio(generationNode, task.refs);
+            const effectiveGeminiNode = resolvedAspectRatio !== generationNode.aspectRatio
+                ? { ...generationNode, aspectRatio: resolvedAspectRatio }
+                : generationNode;
+
             let payload;
             if (useInteractions) {
-                payload = buildGeminiInteractionsPayload(actualModelId, task.prompt, task.refs, generationNode);
+                payload = buildGeminiInteractionsPayload(actualModelId, task.prompt, task.refs, effectiveGeminiNode);
             } else {
                 payload = isMookoEndpoint
-                    ? buildMookoGeminiPayload(task.prompt, task.refs, generationNode)
-                    : buildGeminiGenerateContentImagePayload(actualModelId, task.prompt, task.refs, generationNode);
+                    ? buildMookoGeminiPayload(task.prompt, task.refs, effectiveGeminiNode)
+                    : buildGeminiGenerateContentImagePayload(actualModelId, task.prompt, task.refs, effectiveGeminiNode);
             }
-
+            // 单任务只执行一次 JSON.stringify，多张并发复用序列化结果并在大负载间让渡绘制帧，防止主线程假死
             const serializedBody = JSON.stringify(payload);
 
             return sendSlots(serializedBody.length, i => {
@@ -359,7 +371,7 @@ const generationRequests = (() => {
                     const rawSizeLower = rawSize.toLowerCase();
                     const isTierSize = ['1k', '2k', '4k', '8k', '512px', 'auto'].includes(rawSizeLower);
 
-
+                    // 统一尺寸参数传递规范：1K/2K/4K/8K 等档位参数统一传为大写的 image_size（与 Banana 系列保持一致，不污染模型名称）
                     if (['1k', '2k', '4k', '8k'].includes(rawSizeLower)) {
                         payload.image_size = rawSize.toUpperCase();
                     } else if (!isTierSize && hasSize && rawSize && rawSizeLower !== 'auto') {
@@ -421,7 +433,7 @@ const generationRequests = (() => {
         }
     }
 
-
+    // 调用方决定本次回复能否写回，包括等待时已清空会话的情形。
     async function requestChatReply({ node, apiConfig, currentModel, effectiveKey,
         displayText, visionUrls, upstreamTexts, attempt }) {
         if (apiConfig.apiType === 'local-agent') return localAgent.chat({ id: apiConfig.localId, node, displayText, visionUrls, upstreamTexts, attempt });
@@ -450,7 +462,7 @@ const generationRequests = (() => {
             const gEnd = buildGeminiGenerateContentEndpoint(endpoint, currentModel);
 
             const contents = [];
-
+            // 若有上游文本设定，作为前置对话或系统提示注入
             if (systemPromptHeader) {
                 contents.push({
                     role: 'user',
@@ -467,7 +479,7 @@ const generationRequests = (() => {
                 const isLatest = idx === recentMsgs.length - 1;
                 const parts = [{ text: msgText }];
 
-
+                // 仅在最新消息中附加视觉参考图
                 if (isLatest && visionUrls.length > 0) {
                     visionUrls.forEach(vUrl => {
                         if (vUrl && vUrl.startsWith('data:')) {

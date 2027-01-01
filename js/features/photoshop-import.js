@@ -1,4 +1,4 @@
-
+// 普通和按文档名导入共享同一个进行中批次。仅公开现有的取图准备与导入入口。
 (() => {
     function parsePhotoshopDataUrl(url) {
         const match = String(url || '').match(/^data:([^;,]+)[;,]base64,(.*)$/);
@@ -84,7 +84,7 @@
     }
 
     function bindPhotoshopSource(item, owner) {
-
+        // 0. 提前补全节点与结果关联元数据（确保后续路径与资源反查能精准命中）
         if (!item[actionOriginal] && item.nodeId && owner) {
             const node = owner.findNode(item.nodeId);
             if (node) {
@@ -123,13 +123,13 @@
     }
 
     async function prepareBoundPhotoshopFile({ item, localPath, sourceEntry, embedded }, index, exists) {
-
+        // 提取纯净的目标图层名称（优先取 item.filename 去掉扩展名，或节点标题）
         const rawFilename = String(item.filename || '').trim();
         const cleanLayerName = rawFilename
             ? rawFilename.replace(/\.[a-zA-Z0-9]+$/, '')
             : `AI_Gen_${index + 1}`;
 
-
+        // 工程中的内嵌图片只允许按切片或已缓存的原图读出，不能把工程路径交给 Photoshop。
         if (embedded) {
             const blob = sourceEntry ? await readImageActionBlob(item)
                 : await window.verifiedImageBlob(await fetchImageBlob(item.url));
@@ -151,7 +151,7 @@
             };
         }
 
-
+        // 2. 内存直取有效 Blob（优先从内存中的 item.blob 或 Workspace 资源池纯内存项取，绝不触发耗时网络拉取）
         if (item.blob instanceof Blob && item.blob.size > 0 && item.blob.size !== 15) {
             const ext = getImageExtensionFromBlob(item.blob);
             return {
@@ -174,7 +174,7 @@
             throw new Error(`未找到图片来源 (${item.filename || '未知图片'})`);
         }
 
-
+        // 3. 处理 Data URL
         const dataUrlPayload = parsePhotoshopDataUrl(item.url);
         if (dataUrlPayload) {
             const ext = getImageExtensionFromUrl(item.url, 'png');
@@ -189,7 +189,7 @@
             };
         }
 
-
+        // 4. 远程网络 URL 降级获取
         const blob = await fetchImageBlob(item.url);
         const ext = getImageExtensionFromBlob(blob);
         return {
@@ -369,7 +369,7 @@
                 `已导入 ${importedTotal} 张，${pending.length} 张未完成。${duplicateNotice}可确认有 ${retry.length} 张尚未置入。请保持原文档打开，结果不明的图片请到 Photoshop 核对。`,
                 '有图片未导入', '只重试失败项');
             if (accepted === true && current()) {
-
+                // 只用首次发送的文件和目标，不从当前画布或选区重新取图。
                 const retryFiles = retry.map(entry => entry.file);
                 showPhotoshopImportProgress('正在补导 Photoshop', `仅重试 ${retry.length} 张失败图片`, 75, { canCancel: false });
                 try {
@@ -395,13 +395,13 @@
         return { importedTotal, isAbortedResult, incomplete: total - importedTotal, duplicateNotice };
     }
 
-
+    // 同一批有多张图并行落盘。中止、切页或开始下一批后，旧回执不能恢复进度或送进 PS。
     async function preparePhotoshopImportBatch(imageItems, skippedNodeIds, isCurrent, onCancel, byDocument, owner) {
         function checkCurrent() {
             if (!isCurrent()) throw new DOMException('导入已中止', 'AbortError');
         }
 
-
+        // 只查一次本地文件清单。可用文件仍由宿主直读，缺缓存才取发起画布的原件。
         const sources = imageItems.map(item => bindPhotoshopSource(item, owner));
         const paths = sources.map(source => source.localPath).filter(Boolean);
         const [directory, exists] = await Promise.all([
@@ -449,7 +449,7 @@
         return name.replace(/_\d+$/, '');
     }
 
-
+    // 宿主可能在回执到达前后把 Photoshop 切到前台，短提示会被遮住。
     function showDocumentImportResult(message, duplicateNotice, token, owner) {
         showToast(message);
         if (!duplicateNotice) return;
@@ -462,13 +462,13 @@
         if (!document.hasFocus()) {
             waitForReturn();
         } else {
-
+            // 覆盖宿主异步激活及其短暂重试，普通的后续切窗不重放。
             window.addEventListener('blur', waitForReturn, { once: true });
             setTimeout(() => window.removeEventListener('blur', waitForReturn), 500);
         }
     }
 
-
+    // 两个按钮只决定目标、宿主命令和提示，批次状态、中止、回执及补导共用一条流程。
     async function runPhotoshopImport(items, options, byDocument) {
         const skippedNodeIds = new Set(options.initialSkippedNodeIds ? Array.from(options.initialSkippedNodeIds) : []);
         const sourceTab = CanvasDocument.active;

@@ -51,7 +51,7 @@ internal static class AgentDrawing
         var reader = new DoubaoTurn(cwd, attachments);
         var run = await AgentProcess.ExecuteAsync(exe, launchDir, args, input + "\n", token, (line, _) => reader.Accept(line));
         if (run.ExitCode != 0) throw ChatAgentClient.Failure(run.Error);
-
+        // A successful stream may contain only a caption. Export exactly this new session, never the most recent one.
         var export = await AgentProcess.ExecuteAsync(exe, launchDir, ["--export", reader.Finish()], null, token);
         if (export.ExitCode != 0) throw Missing("豆包");
         Uri uri = DoubaoAttachment(export.Text, brief);
@@ -184,7 +184,7 @@ internal static class AgentDrawing
         finally { turn.Cleanup(); }
     }
 
-
+    // Inspect the actual tool arguments before authorizing a single call. Never approve ImageGen globally.
     internal sealed class WorkBuddyTurn(string cwd, string prompt, IReadOnlyList<string> attachments)
     {
         private bool ready, approved, complete;

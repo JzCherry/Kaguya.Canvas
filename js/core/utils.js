@@ -1,4 +1,4 @@
-
+// === Toast 与通用工具 ===
 window.toastTimeout = undefined;
 window.currentMouseX = window.innerWidth / 2;
 window.currentMouseY = window.innerHeight / 2;
@@ -77,8 +77,8 @@ window.copyFeedbackQQ = function copyFeedbackQQ(qqNumber = '1157759406') {
     }
 };
 
-
-
+// 轻量兜底形变实现：仅在完整的 Morphicons 弹簧引擎（js/core/morph-engine.js）缺席时接管，
+// 避免两处同名定义因脚本加载顺序变化而互相覆盖，导致物理形变被静默降级
 window.morphIconFallback = function morphIconFallback(el, newHtmlOrIcon, preset = 'snappy') {
     if (!el || !newHtmlOrIcon) return;
     const target = el.tagName && el.tagName.toLowerCase() === 'svg' ? el : el.querySelector('svg');
@@ -87,7 +87,7 @@ window.morphIconFallback = function morphIconFallback(el, newHtmlOrIcon, preset 
         return;
     }
     target.classList.remove('morph-animating');
-
+    // 强制触发重绘以确保多次快速调用时弹簧动画均能正常播放
     void target.offsetWidth;
     target.classList.add('morph-animating');
 

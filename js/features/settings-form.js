@@ -1,11 +1,11 @@
-
+// 只隔离不参与校验和写入的界面副作用。单项失败不改变保存结果，也不阻断其它显示。
 function refreshSettingsView(effect) {
     const warn = error => console.warn('设置显示刷新失败', error?.name);
     try { Promise.resolve(effect()).catch(warn); }
     catch (error) { warn(error); }
 }
 
-
+// 其他窗口更新或整份恢复已经写入配置，只刷新显示，不再写回或触发第二次保存。
 function refreshPreferenceViews(changed) {
     if (!changed || changed.has('debugMode')) {
         refreshSettingsView(() => window.syncDebugModeClass?.());
@@ -13,6 +13,22 @@ function refreshPreferenceViews(changed) {
     }
     if (!changed || changed.has('historySidebarMode')) {
         refreshSettingsView(() => window.setHistoryDisplayMode?.(appSettings.historySidebarMode, { persist: false, toast: false }));
+    }
+    if (!changed || changed.has('connectionStyle')) {
+        refreshSettingsView(() => window.renderEdges?.());
+    }
+    if (!changed || changed.has('fontSourceZh') || changed.has('fontFamilyZh') || changed.has('fontSourceEn') ||
+        changed.has('fontFamilyEn') || changed.has('fontWeight')) {
+        refreshSettingsView(() => window.applyCustomFonts?.());
+    }
+    if (!changed || changed.has('fixedCanvasBackground')) {
+        refreshSettingsView(() => window.updateCanvasBackgroundPosition?.());
+    }
+    if (!changed || changed.has('previewRegenerateRequireHotkey') || changed.has('previewRegenerateHotkey')) {
+        refreshSettingsView(() => window.updatePreviewRegenerateHotkeyState?.());
+    }
+    if (!changed || changed.has('showShortcutTips')) {
+        refreshSettingsView(() => window.updateShortcutTips?.());
     }
 }
 
@@ -24,7 +40,7 @@ function refreshAppSettingsView(previous) {
         'updateFontPreview', 'updateShortcutTips']) refreshSettingsView(() => window[name]?.());
 }
 
-
+// 设置读写完成后按变更字段更新控件。通知只含字段名，不附带配置值。
 function applySettingsFields({ groups, shortcuts }) {
     const names = { apiKey: 'apikey', apiType: 'apitype', baseUrl: 'baseurl', cachePath: 'path-cache',
         imgbbApiKey: 'imgbb-apikey', comflyApiKey: 'comfly-apikey' };
@@ -49,7 +65,7 @@ function applySettingsFields({ groups, shortcuts }) {
             if (changed.has(key)) window[key + 'Draft'] = fields[key];
         }
     }
-
+    // 地址和配套凭据已一起刷新。自定义下拉框失败不能打断这一步。
     for (const { input, key, value } of selects) {
         try {
             if (key === 'defaultModel' && typeof generateModelSelectHTML === 'function') {
@@ -69,17 +85,29 @@ for (const [refresh, group] of [['fillApiSettingsForm', 'aiConfig'], ['fillStora
     CanvasBus.on(CanvasEvents.SETTINGS_REPLACED, () => {
         try { window[refresh](); }
         catch (error) {
-
+            // 整个面板不可用时仍覆盖旧输入，防止下次保存把旧地址和凭据带回来。
             console.warn('设置面板未能完整显示', group, error?.name);
             applySettingsFields({ groups: new Map([[group, new Set(Object.keys(window[group]))]]) });
         }
     });
 }
-for (const refresh of ['refreshAppDirectoryInfo', 'resetCustomModelForm', 'updateGDriveUI', 'refreshMcpAuthorization']) {
+for (const refresh of ['refreshAppDirectoryInfo', 'resetCustomModelForm', 'updateGDriveUI', 'refreshMcpAuthorization',
+    'reloadCanvasThemeFromStorage', 'reloadDockCustomizerFromStorage']) {
     CanvasBus.on(CanvasEvents.SETTINGS_REPLACED, () => window[refresh]?.());
 }
-CanvasBus.on(CanvasEvents.SETTINGS_REPLACED, () => refreshPreferenceViews());
-CanvasBus.on(CanvasEvents.SETTINGS_THEME_RESTORED, theme => window.applyCanvasTheme?.(theme, { persist: false, toast: false }));
+CanvasBus.on(CanvasEvents.SETTINGS_REPLACED, () => {
+    refreshPreferenceViews();
+    refreshSettingsView(() => window.canvasTabs?.setTabsHidden?.(localStorage.getItem('canvas_tabs_hidden') === 'true', { persist: false }));
+    refreshSettingsView(() => window.setCanvasStatusCollapsed?.(localStorage.getItem('canvas_status_collapsed') === 'true', { persist: false }));
+    refreshSettingsView(() => window.applyHistorySidebarWidth?.(parseInt(localStorage.getItem('history_sidebar_width') || '', 10) || 340, false));
+    if (document.getElementById('settings-modal')?.classList.contains('show')) {
+        refreshSettingsView(() => window.refreshStorageBreakdownUI?.());
+    }
+});
+CanvasBus.on(CanvasEvents.SETTINGS_THEME_RESTORED, theme => {
+    if (typeof window.reloadCanvasThemeFromStorage === 'function') window.reloadCanvasThemeFromStorage();
+    else window.applyCanvasTheme?.(theme, { persist: false, toast: false });
+});
 
 window.syncDebugModeClass = function syncDebugModeClass() {
     document.documentElement.classList.toggle('debug-mode', !!(window.appSettings && window.appSettings.debugMode));
@@ -87,7 +115,7 @@ window.syncDebugModeClass = function syncDebugModeClass() {
 
 syncDebugModeClass();
 
-
+// 地址与协议确定凭据的适用范围。表单切换目标时先清草稿，显式载入记忆时可重新配对。
 const serviceForms = {
     api: { address: 'cfg-baseurl', protocol: 'cfg-apitype', secrets: ['cfg-apikey', 'cfg-new-api-user-id', 'cfg-new-api-system-token'] },
     model: { address: 'new-model-baseurl', protocol: 'new-model-apitype', secrets: ['new-model-key'] },
@@ -147,8 +175,16 @@ function fillStorageSettingsForm() {
     const webdavFile = document.getElementById('cfg-webdav-file');
     if (cacheEl) cacheEl.value = storageConfig.cachePath;
     if (autoEl) autoEl.checked = !!storageConfig.autoDownload;
-    if (manualDownloadPath) manualDownloadPath.value = storageConfig.manualDownloadPath || '';
-    if (autoDownloadPath) autoDownloadPath.value = storageConfig.autoDownloadPath || '';
+    if (manualDownloadPath) {
+        manualDownloadPath.value = storageConfig.manualDownloadPath || '';
+        const defaultManual = typeof window.getDefaultManualDownloadPath === 'function' ? window.getDefaultManualDownloadPath() : '';
+        if (defaultManual) manualDownloadPath.placeholder = `默认：${defaultManual}`;
+    }
+    if (autoDownloadPath) {
+        autoDownloadPath.value = storageConfig.autoDownloadPath || '';
+        const defaultAuto = typeof window.getDefaultAutoDownloadPath === 'function' ? window.getDefaultAutoDownloadPath() : '';
+        if (defaultAuto) autoDownloadPath.placeholder = `默认：${defaultAuto}`;
+    }
     if (mainDataDirectory) mainDataDirectory.value = storageConfig.mainDataDirectory || '';
     if (tempDirectory) tempDirectory.value = storageConfig.tempDirectory || '';
     if (webdavUrl) webdavUrl.value = storageConfig.webdavUrl || '';
@@ -285,9 +321,9 @@ window.readAppSettingsFromForm = function readAppSettingsFromForm({ deferDisplay
     if (debugModeEl) {
         target.debugMode = debugModeEl.checked;
     }
+    // 历史上限由侧栏在确认输入后单独保存，设置表单不能代为提交尚未输完的数字。
 
-
-
+    // 双字体表单读取
     const fontSourceZhEl = document.getElementById('cfg-font-source-zh');
     const fontFamilyZhEl = document.getElementById('cfg-font-family-zh');
     const fontFilePathZhEl = document.getElementById('cfg-font-file-path-zh');
@@ -318,7 +354,7 @@ window.readAppSettingsFromForm = function readAppSettingsFromForm({ deferDisplay
         target.fontWeight = fontWeightEl.value;
     }
 
-
+    // 读取参考图上传配置
     const refImageModeEl = document.getElementById('cfg-ref-image-mode');
     const imgbbApiKeyEl = document.getElementById('cfg-imgbb-apikey');
     if (refImageModeEl) {
@@ -332,15 +368,15 @@ window.readAppSettingsFromForm = function readAppSettingsFromForm({ deferDisplay
         target.comflyApiKey = comflyApiKeyEl.value.trim();
     }
 
-
+    // 读取连线形状配置
     const connectionStyleEl = document.getElementById('cfg-connection-style');
     if (connectionStyleEl) target.connectionStyle = connectionStyleEl.value;
 
-
+    // 读取历史记录侧栏模式配置
     const historySidebarModeEl = document.getElementById('cfg-history-sidebar-mode');
     if (historySidebarModeEl) target.historySidebarMode = historySidebarModeEl.value;
 
-
+    // 读取启动时恢复上一次画布模式配置
     const startupRestoreModeEl = document.getElementById('cfg-startup-restore-mode');
     if (startupRestoreModeEl) {
         target.startupRestoreMode = startupRestoreModeEl.value || 'ask';
@@ -441,7 +477,7 @@ window.fillAppSettingsForm = function fillAppSettingsForm() {
     if (maxHistoryImagesEl) {
         maxHistoryImagesEl.value = window.appSettings.maxHistoryImages ?? settingsDefaults.maxHistoryImages;
     }
-
+    // 双字体表单填充
     const fontSourceZhEl = document.getElementById('cfg-font-source-zh');
     const fontFamilyZhEl = document.getElementById('cfg-font-family-zh');
     const fontFilePathZhEl = document.getElementById('cfg-font-file-path-zh');
@@ -472,7 +508,7 @@ window.fillAppSettingsForm = function fillAppSettingsForm() {
         fontWeightEl.value = window.appSettings.fontWeight || settingsDefaults.fontWeight;
     }
 
-
+    // 填充参考图上传配置表单
     const refImageModeEl = document.getElementById('cfg-ref-image-mode');
     const imgbbApiKeyEl = document.getElementById('cfg-imgbb-apikey');
     if (refImageModeEl) {
@@ -486,13 +522,13 @@ window.fillAppSettingsForm = function fillAppSettingsForm() {
         comflyApiKeyEl.value = window.appSettings.comflyApiKey || '';
     }
 
-
+    // 填充启动时恢复上一次画布模式配置
     const startupRestoreModeEl = document.getElementById('cfg-startup-restore-mode');
     if (startupRestoreModeEl) {
         startupRestoreModeEl.value = window.appSettings.startupRestoreMode || localStorage.getItem('sys_startup_restore_action') || 'ask';
     }
 
-
+    // 所有会被下一次保存读取的字段必须先写齐。
     window.shortcutSettingsDraft = {};
     if (typeof getShortcutMap === 'function') window.appSettings.shortcuts = getShortcutMap();
     refreshSettingsView(() => window.renderShortcutSettings?.());

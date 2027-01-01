@@ -1,4 +1,4 @@
-
+// === 裁剪与拼回节点 ===
 const cropImageLoadCache = new Map();
 const CROP_IMAGE_CACHE_MAX_ITEMS = 24;
 const scheduledCropOutputTasks = new WeakMap();
@@ -51,14 +51,14 @@ async function loadCropImage(url) {
             throw error;
         });
         cropImageLoadCache.set(key, loadPromise);
-
-
+        // 缓存的是已解码的 Image 元素，反复更换裁剪源会无上限堆积整张位图，
+        // 这里按 FIFO 限制常驻条目数
         if (cropImageLoadCache.size > CROP_IMAGE_CACHE_MAX_ITEMS) {
             const oldestKey = cropImageLoadCache.keys().next().value;
             if (oldestKey !== undefined && oldestKey !== key) cropImageLoadCache.delete(oldestKey);
         }
     } else {
-
+        // 命中即视为最近使用，重新插入以维持 FIFO 淘汰顺序贴近 LRU
         const cached = cropImageLoadCache.get(key);
         cropImageLoadCache.delete(key);
         cropImageLoadCache.set(key, cached);
@@ -106,7 +106,7 @@ async function getCropSourceFullImageUrl(node, outputOwner = null) {
 
 const cropOutputRequests = new WeakMap();
 const restoredCropSelections = new WeakSet();
-
+// 每轮成功枚举才更新来源。仅以条目身份比较，同名同大小的替换也能生效。
 const cropFolderEntries = new WeakMap();
 
 function restoreCropSelection(node) {
@@ -124,7 +124,7 @@ function syncCropSourceSignature(node, sourceInfo) {
     const ref = active?.imageRef || '';
     const legacy = source ? source.id + ':' + hashTextForSignature(sourceInfo.url) : '';
     const signature = ref ? source.id + ':ref:' + ref : legacy;
-
+    // 旧文件保存的是临时地址的散列。重开时只在第一次绑定同一来源时接回选区。
     const restored = restoredCropSelections.delete(node);
     if (source?.type === 'folder') {
         const entry = source.folderImages?.[0];
@@ -325,18 +325,18 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
     ctx.fillRect(0, 0, cssW, cssH);
 
     if ((node.cropMode || 'rect') === 'brush') {
-
+        // 1. 先绘制半透明原图做背景
         ctx.save();
         ctx.globalAlpha = 0.35;
         ctx.drawImage(img, view.x, view.y, view.w, view.h);
         ctx.restore();
 
-
+        // 2. 绘制高亮的涂抹区域
         const paths = Array.isArray(node.cropBrushPaths) ? node.cropBrushPaths : [];
         const eraserPaths = Array.isArray(node.cropBrushEraserPaths) ? node.cropBrushEraserPaths : [];
 
         if (paths.length > 0) {
-
+            // 创建遮罩 Canvas
             const maskCanvas = document.createElement('canvas');
             maskCanvas.width = view.w;
             maskCanvas.height = view.h;
@@ -383,7 +383,7 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
                 });
             }
 
-
+            // 用离屏 Canvas 将不透明原图和遮罩融合
             const tempCanvas = document.createElement('canvas');
             tempCanvas.width = view.w;
             tempCanvas.height = view.h;
@@ -392,11 +392,11 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
             tempCtx.globalCompositeOperation = 'destination-in';
             tempCtx.drawImage(maskCanvas, 0, 0);
 
-
+            // 绘制到主画布上
             ctx.drawImage(tempCanvas, view.x, view.y);
         }
 
-
+        // 3. 绘制鼠标悬停时的随动画笔大小圆形光标
         if (isCropNodeSelected(node) && canvas.__cropMouseLocalX != null && canvas.__cropMouseLocalY != null) {
             const currentSize = (node.cropBrushTool || 'brush') === 'eraser'
                 ? (Number(node.cropEraserSize) || Number(node.cropBrushSize) || 42)
@@ -407,7 +407,7 @@ function drawLoadedCropCanvas(canvas, node, img, options = {}) {
             ctx.beginPath();
             ctx.arc(canvas.__cropMouseLocalX, canvas.__cropMouseLocalY, cursorRadius, 0, Math.PI * 2);
 
-
+            // 双重描边保证在任何背景色上均可辨识
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
             ctx.lineWidth = 2.5;
             ctx.stroke();
@@ -467,7 +467,7 @@ function clearCropNodeResult(node, status) {
 function hasCropSelection(node) {
     if (!node) return false;
     if ((node.cropMode || 'rect') === 'brush') return Array.isArray(node.cropBrushPaths) && node.cropBrushPaths.length > 0;
-    return true;
+    return true; // 矩形模式默认已有有效选区（getDefaultCropRect）
 }
 
 function scheduleCropNodeOutputAfterEdit(node, options = {}) {
@@ -912,7 +912,7 @@ function pushCropBrushPoint(node, point) {
     if (path) path.push(point);
 }
 
-
+// 切页只停止前台刷新，已发起的计算和文件输出仍属于原画布。
 function canFinishImageOutput(owner, node) {
     return owner.owns(node) && canvasTabs.isOpen(owner);
 }
@@ -983,7 +983,7 @@ async function updateCropNodeOutput(node) {
     node.cropResultPending = false;
     node.cropStatus = mode === 'brush' ? '画笔裁剪已准备输出' : '矩形裁剪已准备输出';
 
-
+    // 自动为裁剪结果注册工作区资源库，获取专属 imageRef，杜绝后续降质
     if (node.cropResultUrl && typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
         window.registerWorkspaceImageBlobFromUrl(node.cropResultUrl, {
             prefix: 'crop', resources: owner.imageResources,
@@ -993,7 +993,7 @@ async function updateCropNodeOutput(node) {
         }).catch(() => {});
     }
 
-
+    // 立即为裁剪结果生成缩略图，确保在绘图节点中能正常显示
     if (node.cropResultUrl && typeof buildCanvasPreviewImage === 'function') {
         Promise.resolve().then(async () => {
             try {
@@ -1018,7 +1018,7 @@ async function updateCropNodeOutput(node) {
                     }
                 }
             } catch (e) {
-
+                // 缩略图生成失败不影响裁剪结果
             }
         });
     }
@@ -1026,7 +1026,7 @@ async function updateCropNodeOutput(node) {
     return node.cropResultUrl;
 }
 
-
+// 在开始计算时固定输出目标。等待文件写入期间用户可以换目录或切页，不把回执写到新目标。
 function captureCropOutputFolders(owner, node, enabled) {
     if (!enabled) return [];
     const ids = new Set(owner.edges.filter(e => e.source === node.id).map(e => e.target));
@@ -1145,7 +1145,7 @@ async function outputCropNodeAsImageNode(node) {
     const y = (Number(node.y) || 0) + (sourceHeight - targetHeight) / 2;
     const title = `${node.title || '裁剪'} 输出`;
 
-
+    // 自动为裁剪出的高清位图注册工作区 imageRef，持久化无损存储
     let imageRef = node.imageRef || '';
     if (!imageRef && url && typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
         try {
@@ -1585,7 +1585,7 @@ async function composeStitchImage(node, request) {
         if (stitchRequests.get(node) === request) node.stitchStatus = '输入或画布已变化，请重新拼回';
         return '';
     };
-
+    // 在切页前一起绑定原图与补丁，不能从新画布按同一编号补读。
     const read = async (source, fallback) => {
         if (source && typeof getNodeOutputImageUrlAsync === 'function') {
             try { return await getNodeOutputImageUrlAsync(source, owner) || fallback; } catch (_) {}
@@ -1622,7 +1622,7 @@ async function composeStitchImage(node, request) {
     node.stitchStatus = `已拼回 ${formatResolution(canvas.width, canvas.height)}${featherRadius ? ` · 羽化${featherRadius}px` : ''}`;
     node.stitchInputSignature = signature;
 
-
+    // 自动为拼回超清原图注册工作区 imageRef
     if (node.stitchResultUrl && typeof window.registerWorkspaceImageBlobFromUrl === 'function') {
         const output = node.stitchResultUrl;
         window.registerWorkspaceImageBlobFromUrl(output, {
@@ -1758,7 +1758,7 @@ window.updateStitchNodeOutput = updateStitchNodeOutput;
 window.bindStitchNode = bindStitchNode;
 window.refreshConnectedStitchNodesForSource = refreshConnectedStitchNodesForSource;
 
-
+// === 自动在失去焦点时完成裁剪 ===
 let previouslySelectedCrops = new Set();
 
 function checkCropNodeSelectionDeselected() {
@@ -1767,7 +1767,7 @@ function checkCropNodeSelectionDeselected() {
     for (const node of previouslySelectedCrops) {
         if (selected.has(node) || !state.nodes.includes(node)) continue;
         const task = scheduledCropOutputTasks.get(node);
-
+        // 失焦只提前执行本次编辑的待处理任务。单纯查看和切换画布不产生新输出。
         if (task && hasCropSelection(node) && getCropSourceImageInfo(node)) {
             runCropNodeOutput(node, { recordHistory: true, showErrors: false, outputToFolder: task.outputToFolder }).catch(() => {});
         }
@@ -1775,7 +1775,7 @@ function checkCropNodeSelectionDeselected() {
     previouslySelectedCrops = selected;
 }
 
-
+// 优先注册到安全业务事件总线，彻底消除对全局 window.onNodeSelectionChange 的猴子补丁劫持
 if (window.CanvasBus && typeof window.CanvasBus.on === 'function') {
     window.CanvasBus.on('node:selection-changed', checkCropNodeSelectionDeselected);
 } else {

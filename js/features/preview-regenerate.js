@@ -1,4 +1,4 @@
-
+// === 预览节点再次生成 ===
 (function() {
     function getPreviewItemsForRegenerate(node) {
         if (!node) return [];
@@ -91,7 +91,7 @@
             showToast('当前预览节点没有可重试的图片');
             return false;
         }
-
+        // 同一预览节点内的多个图选择全部重试时，共享同一个历史记录 batchId，在历史记录中合并显示
         const sharedBatchId = 'hist_batch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
         const attempts = retryItems.map((item, itemIdx) => {
             return startCanvasNodeTask(info.aiNode.id, {

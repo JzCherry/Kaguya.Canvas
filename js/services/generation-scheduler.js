@@ -1,4 +1,4 @@
-
+// 受理后只有这里结束任务。预览和历史按分支交付，不能用一条异常覆盖整批。
 const generationPipeline = (() => {
     async function countdown(run) {
         if (run.options?.externalRelay?.skipCountdown) return;
@@ -75,7 +75,7 @@ const generationPipeline = (() => {
         const generationMode = getNodeGenerationMode(node);
         generationDebug.generationMode = generationMode;
 
-
+        // --- 统一模型标识：所有模型均保持原模型名（与 Banana 系列一致，不拼接尺寸后缀，尺寸参数统一通过 Payload 传递） ---
         const actualModelId = currentModel;
 
         generationDebug.actualModel = actualModelId;
@@ -113,13 +113,13 @@ const generationPipeline = (() => {
         return asyncTaskOptions;
     }
 
-
+    // 同一分支只组装一次请求，每格最多发起一次。大图让出一帧后仍检查取消。
     async function sendSlots(control, count, size, send) {
         const pending = [];
         for (let i = 0; i < count; i++) {
             if (i && size > 131072) await yieldToPaintFrame();
             throwIfSignalAborted(control.signal);
-
+            // 同步异常也只归入对应的格子。后一格可能让出一帧，立即观察早到的拒绝。
             let request;
             try { request = Promise.resolve(send(i)); }
             catch (error) { request = Promise.reject(error); }
@@ -129,7 +129,7 @@ const generationPipeline = (() => {
         return pending;
     }
 
-    async function executeBranch(run, task, tIdx) {
+    async function executeBranch(run, task, tIdx, runSerializedDispatch) {
         const { node, generationControl, generationDebug, tasks, countPerTask,
             targetPreviewNodes, targetPreviewNode, replaceResultIndex, previewReplacementState, apiConfig,
             endpoint, actualModelId, currentModelRef, nodeDrawingParams,
@@ -156,6 +156,7 @@ const generationPipeline = (() => {
         };
 
         const asyncTaskOptions = trackRequest(run, tIdx, submittedTasks, getSlotIndex);
+        const earlyPrepared = new Map();
         const phaseTimer = generationPreviews.scheduleProgress(run, targetPn);
         let settledResults;
         try {
@@ -165,16 +166,22 @@ const generationPipeline = (() => {
         }
 
         async function settleBranch() {
-            let promises = await generationRequests.dispatch({
+            const dispatchArgs = {
                 apiConfig, endpoint, actualModelId, currentModelRef, nodeDrawingParams, generationNode: run.settings,
                 baseFetchOptions, generationMode, task, tIdx,
                 taskCount: tasks.length, taskDebug, countPerTask, asyncTaskOptions, lovart: run.lovart,
                 retryStatus: i => makeRetryStatusHandler(getSlotIndex(i)),
                 sendSlots: (size, send) => sendSlots(generationControl, countPerTask, size, send)
-            });
+            };
+            let promises = await (runSerializedDispatch
+                ? runSerializedDispatch(() => {
+                    throwIfSignalAborted(generationControl.signal);
+                    return generationRequests.dispatch(dispatchArgs);
+                })
+                : generationRequests.dispatch(dispatchArgs));
 
             if (!outputFolderNode) {
-                const preview = { generationControl, tIdx, apiType: apiConfig.apiType, task, cacheOptions };
+                const preview = { generationControl, tIdx, apiType: apiConfig.apiType, task, cacheOptions, earlyPrepared };
                 promises = promises.map((promise, i) => promise.then(data =>
                     generationPreviews.showEarly(data, getSlotIndex(i), preview)));
             }
@@ -194,7 +201,7 @@ const generationPipeline = (() => {
         if (apiConfig.apiType !== 'local-agent') generationResults.describeBranch(taskDebug, settledResults, validResults, errorMsgs);
 
         const pn = await generationPreviews.commit({ generationControl, tIdx, cacheOptions, outputFolderNode,
-            previewReplacementState, validResults, resultSlots, errorMsgs, failedRequests });
+            previewReplacementState, validResults, resultSlots, errorMsgs, failedRequests, earlyPrepared });
         if (!pn || !generationRuntime.canDeliverGeneration(generationControl)) return;
         await generationResults.deliver(run, task, tIdx, taskDebug, pn, {
             validResults, imageResults, errorMsgs, retainUnsaved: generationPreviews.retainUnsaved
@@ -214,7 +221,14 @@ const generationPipeline = (() => {
         prepareSubmission(run);
         throwIfSignalAborted(run.generationControl.signal);
         run.dispatched = true;
-        const settled = await Promise.allSettled(run.tasks.map((task, index) => executeBranch(run, task, index)));
+        // 仅序列化各分支的发包入队阶段（不等待网络响应），确保同一预览节点的各张图片连续入队
+        let dispatchTurn = Promise.resolve();
+        const runSerializedDispatch = (fn) => {
+            const next = dispatchTurn.then(fn, fn);
+            dispatchTurn = next.catch(() => {});
+            return next;
+        };
+        const settled = await Promise.allSettled(run.tasks.map((task, index) => executeBranch(run, task, index, runSerializedDispatch)));
         if (!generationRuntime.canDeliverGeneration(run.generationControl)) throw createAbortError();
         let error = null;
         for (const [index, branch] of settled.entries()) {
@@ -264,7 +278,7 @@ const generationPipeline = (() => {
             cacheOptions: { prefix: 'gen', resources: generationControl.resources, signal: generationControl.signal } });
         let outcome = 'unsubmitted';
         try {
-
+            // 挂载完成才允许外部观察者切换画布。一个任务只发布一次开始事件。
             generationPreviews.mount(run);
             CanvasBus.emit(CanvasEvents.GENERATION_STARTED);
             options.onStarted?.();

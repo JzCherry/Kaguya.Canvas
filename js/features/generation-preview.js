@@ -1,4 +1,4 @@
-
+// 每轮只持有自己创建的预览和原有预览的回退信息。先规划，再显示占位。
 const generationPreviews = (() => {
     function captureOutput(tab, node, options) {
         const nodeId = node.id;
@@ -39,14 +39,14 @@ const generationPreviews = (() => {
             : null;
         if (targetPreviewNode) {
             let matchedTaskIndex = -1;
-
+            // 1. 优先：如果预览节点已记录绑定的上游源节点标识，从最新 tasks 中精准匹配
             if (Array.isArray(targetPreviewNode.sourceNodeIds) && targetPreviewNode.sourceNodeIds.length > 0) {
                 matchedTaskIndex = tasks.findIndex(t => {
                     if (!Array.isArray(t.sourceNodeIds) || t.sourceNodeIds.length !== targetPreviewNode.sourceNodeIds.length) return false;
                     return targetPreviewNode.sourceNodeIds.every((id, idx) => id === t.sourceNodeIds[idx]);
                 });
             }
-
+            // 2. 兜底：如果未记录或未精确匹配到，按几何空间索引对齐
             let targetTaskIndex = matchedTaskIndex >= 0 ? matchedTaskIndex : Number(options.targetTaskIndex);
             if (!Number.isInteger(targetTaskIndex) || targetTaskIndex < 0) {
                 targetTaskIndex = existingLinkedPreviews.findIndex(pn => pn.id === targetPreviewNode.id);
@@ -130,7 +130,7 @@ const generationPreviews = (() => {
                 startTime: pn.startTime, timeTaken: pn.timeTaken
             });
         }
-
+        // 为预览节点持久化绑定上游任务源节点标识 (确保后续单节点重试时精准对应)
         if (!outputFolderNode && Array.isArray(targetPreviewNodes)) {
             targetPreviewNodes.forEach((pn, tIdx) => {
                 if (pn && pn.type === 'preview' && tasks[tIdx]) {
@@ -143,7 +143,7 @@ const generationPreviews = (() => {
             });
         }
 
-
+        // 判断是否有参考图需要上传至 Comfly 或 ImgBB
         const local = run.apiConfig.apiType === 'local-agent';
         const hasLocalRefs = !local && tasks.some(task => {
             const sourceRefs = task.refs || [];
@@ -192,7 +192,7 @@ const generationPreviews = (() => {
             pn.timeTaken = null;
             if (!created.has(pn)) generationView.stitch(run.tab, pn);
         });
-
+        // 重新按实际高度排列新建预览节点Y坐标，消除 fitPreviewNodeToGrid 缩小高度后的多余间距并保持垂直居中
         if (created.size > 1 && !outputFolderNode) {
             const sortedPreviews = [...created]
                 .sort((a, b) => (Number(a.y) || 0) - (Number(b.y) || 0));
@@ -289,7 +289,7 @@ const generationPreviews = (() => {
                 pn.activePreviewIndex ??= slot;
             }
         } else {
-
+            // 一条分支可能已显示较早返回的图片。只替换尚在等待的格子。
             pn.results = pn.results?.length
                 ? pn.results.map(item => item?.type === 'pending' ? result : item)
                 : [result];
@@ -310,7 +310,7 @@ const generationPreviews = (() => {
         }
     }
 
-
+    // 预览只接收本次任务的目标对象，后台完成时不借用当前画布的同号控件。
     function nameGenerationImage(res, resIdx, task, tIdx, node) {
         const ext = typeof getImageExtensionFromUrl === 'function'
             ? getImageExtensionFromUrl(res.url, node.imageFormat || 'png')
@@ -328,7 +328,7 @@ const generationPreviews = (() => {
         }
     }
 
-
+    // 首个结果和整批结果都先更新所属节点，再由视图决定是否刷新。
     async function prepareImage(control, node, slot, item, cacheOptions) {
         function publish(text) {
             if (!generationRuntime.canDeliverGeneration(control) || !node.downloadStatuses) return;
@@ -345,7 +345,7 @@ const generationPreviews = (() => {
         await generationResults.ensureThumb(item);
     }
 
-    async function showEarlyGenerationResult(data, slotIndex, { generationControl, tIdx, apiType, task, cacheOptions }) {
+    async function showEarlyGenerationResult(data, slotIndex, { generationControl, tIdx, apiType, task, cacheOptions, earlyPrepared }) {
         const { source: node, token: generationToken, targets } = generationControl;
         const previewNode = targets[tIdx];
         if (!generationRuntime.canDeliverGeneration(generationControl)) return data;
@@ -380,6 +380,9 @@ const generationPreviews = (() => {
                 }
             }
             if (!generationRuntime.canDeliverGeneration(generationControl)) return data;
+            if (earlyItem.type === 'image' && !earlyItem.downloadError && earlyItem.imageRef && earlyPrepared instanceof Map) {
+                earlyPrepared.set(slotIndex, earlyItem);
+            }
             const nextResults = Array.isArray(previewNode.results) ? previewNode.results.slice() : [];
             const previousCustomFilename = nextResults[slotIndex]?.customFilename || '';
             if (earlyItem.type === 'image' && previousCustomFilename) {
@@ -396,7 +399,7 @@ const generationPreviews = (() => {
     }
 
     async function commitGenerationPreview({ generationControl, tIdx, cacheOptions, outputFolderNode,
-        previewReplacementState, validResults, resultSlots, errorMsgs, failedRequests }) {
+        previewReplacementState, validResults, resultSlots, errorMsgs, failedRequests, earlyPrepared }) {
         const { source: node, token: generationToken, targets } = generationControl;
         const pn = targets[tIdx];
         const taskFinishedAt = Date.now();
@@ -431,17 +434,35 @@ const generationPreviews = (() => {
                     ? Math.min(Math.max(0, parseInt(replacementStateForDownload.replaceResultIndex, 10) || 0), Math.max(0, (pn.results?.length || 1) - 1))
                     : resultSlots.get(resultItem);
 
-                pn.downloadStatuses = pn.downloadStatuses || {};
-                pn.downloadStatuses[targetSlotIndex] = '0%';
-                pn.generationPhase = 'downloading';
-                try {
-                    await prepareImage(generationControl, pn, targetSlotIndex, resultItem, cacheOptions);
-                } finally {
-                    if (pn.downloadStatuses && !generationRuntime.hasOtherActiveSlotController(pn.id, targetSlotIndex, generationToken)) {
-                        delete pn.downloadStatuses[targetSlotIndex];
-                        if (Object.keys(pn.downloadStatuses).length === 0) {
-                            pn.downloadStatuses = null;
-                            pn.generationPhase = null;
+                const reused = earlyPrepared instanceof Map ? earlyPrepared.get(targetSlotIndex) : null;
+                const canReuseEarly = !!(
+                    reused &&
+                    reused.type === 'image' &&
+                    !reused.downloadError &&
+                    reused.imageRef &&
+                    reused.url === resultItem.url &&
+                    (!cacheOptions?.resources || cacheOptions.resources.has(reused.imageRef))
+                );
+                if (canReuseEarly) {
+                    earlyPrepared.delete(targetSlotIndex);
+                    for (const key of ['imageRef', 'sourceKind', 'sourceQuality', 'bytes', 'thumb', 'canvasThumbMaxSize', 'origW', 'origH', 'historyThumb', 'filename', 'referenceFilename']) {
+                        if (reused[key] !== undefined) resultItem[key] = reused[key];
+                    }
+                    delete resultItem.downloadError;
+                    delete resultItem.downloadErrorMsg;
+                } else {
+                    pn.downloadStatuses = pn.downloadStatuses || {};
+                    pn.downloadStatuses[targetSlotIndex] = '0%';
+                    pn.generationPhase = 'downloading';
+                    try {
+                        await prepareImage(generationControl, pn, targetSlotIndex, resultItem, cacheOptions);
+                    } finally {
+                        if (pn.downloadStatuses && !generationRuntime.hasOtherActiveSlotController(pn.id, targetSlotIndex, generationToken)) {
+                            delete pn.downloadStatuses[targetSlotIndex];
+                            if (Object.keys(pn.downloadStatuses).length === 0) {
+                                pn.downloadStatuses = null;
+                                pn.generationPhase = null;
+                            }
                         }
                     }
                 }
@@ -520,7 +541,7 @@ const generationPreviews = (() => {
         return pn;
     }
 
-
+    // 历史关闭时，失败图片留在发起文档。独立预览不会成为下次生图的覆盖目标。
     function retainUnsaved(run, images) {
         if (!images.length || !generationRuntime.canDeliverGeneration(run.generationControl)) return false;
         const { tab, node, outputTarget } = run;

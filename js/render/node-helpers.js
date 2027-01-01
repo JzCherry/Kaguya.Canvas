@@ -1,4 +1,4 @@
-
+// === 节点创建与节点辅助函数 ===
         const AUTO_TEXT_NODE_MIN_WIDTH = 240;
         const AUTO_TEXT_NODE_MIN_HEIGHT = 160;
         const AUTO_TEXT_NODE_MAX_WIDTH = 920;
@@ -133,12 +133,12 @@
             }
 
             if (effectiveType === 'text') {
-
+                // 来自菜单的默认文本 → 变成 placeholder
                 if (options.fromMenu && actualContent && !options._keepContent) {
                     actualPlaceholder = actualContent;
                     actualContent = '';
                 }
-
+                // 粘贴/拖入的文本 → 自动计算大小
                 if (options._autoSize && actualContent) {
                     const autoSize = computeAutoTextNodeSize(actualContent);
                     actualWidth = autoSize.width;
@@ -237,7 +237,7 @@
             });
         }
 
-
+        // 手工复制产生独立作品。历史快照共享的只读笔画和嵌套结果也要隔离。
         function duplicateNodeData(node) {
             const copy = cloneSingleNode(node);
             for (const key of ['messages', 'strokes', 'imageSketch', 'results', 'processorResults']) {
@@ -377,7 +377,7 @@
         let pendingClipboard = null;
         window.isCanvasClipboardPending = () => !!pendingClipboard;
 
-
+        // 一次快捷键复制同时生成两种内容。画布标签共享节点快照，系统只能由一个写入者接管。
         const canvasCopySession = (() => {
             let sequence = 0;
             let preferNodes = false;
@@ -396,7 +396,7 @@
             };
         })();
 
-
+        // 剪贴板属于整页。复制时就固定来源，粘贴时不能按原编号去目标画布里碰运气。
         async function clipboardImage(item, output, fromCanvas) {
             const ref = item.imageRef;
             const fields = [output, 'fullImage', 'original', 'originalUrl', 'url'];
@@ -528,7 +528,7 @@
 
             inMemoryNodesClipboard = payload;
             window.__kaguyaNodesClipboardMemory = inMemoryNodesClipboard;
-
+            // 图片已占用系统剪贴板时，节点只留在本窗口，不写入系统文本或共享站点缓存。
             if (options.internal) return true;
 
             const jsonStr = JSON.stringify(payload);
@@ -581,7 +581,7 @@
         }
 
         async function getCanvasNodesClipboardPayload() {
-
+            // 优先读取系统剪贴板文本，确保从其他画布窗口复制节点回来时不会被本窗口旧内存缓存遮挡
             if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
                 try {
                     const clipboardPromise = navigator.clipboard.readText();

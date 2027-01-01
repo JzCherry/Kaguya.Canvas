@@ -1,6 +1,6 @@
+// 辉夜姬.Canvas - 绘图与对话入口、待取任务和原图重试 (api.js)
 
-
-
+        // 任务取回与原图重试共用画布归属、进度和交付检查。切页只影响刷新，关闭或替换后放弃交付。
         function previewRecoveryTarget(node, tab, resources, valid) {
             const active = () => tab === CanvasDocument.active;
             const isVisible = () => active() && tab.owns(node);
@@ -44,7 +44,7 @@
                     targetIndex: resultIndex, canWrite: target.canWrite, progress: target.progress
                 });
                 if (!target.publish(staged)) return;
-
+                // 只更新下载生成的字段，保留等待期间用户改过的文件名和取回信息。
                 for (const key of ['imageRef', 'sourceKind', 'sourceQuality', 'bytes', 'thumb', 'canvasThumbMaxSize', 'origW', 'origH']) {
                     if (key in item) res[key] = item[key];
                 }
@@ -76,7 +76,7 @@
             const pending = generationRuntime.recoveryTask(node, targetIndex);
             const lovart = pending?.lovart;
             if (lovart && (explicitTaskId || !localAgent.check(lovartDrawing.codex, false, 'image'))) return false;
-
+            // 旧单号没有服务和格子归属，只接受明确输入或本轮的待取任务。
             let taskId = explicitTaskId || pending?.taskId;
             let localModel = lovart ? lovartDrawing.codex : pending?.modelRef || aiConfig.defaultModel;
             let effectiveConfig = getEffectiveApiConfig(localModel);
@@ -91,7 +91,7 @@
                     return await checks.get(key) === serviceId;
                 };
                 if (!pending.modelRef || !await matches(effectiveConfig)) {
-
+                    // 分享文件只有服务摘要。在本机找唯一适用的凭据，不向多个账号试发请求。
                     let selected = null;
                     for (const { ref, config } of recoveryApiConfigs()) {
                         if (!await matches(config)) continue;
@@ -144,15 +144,27 @@
                 CanvasBus.emit(CanvasEvents.GENERATION_STARTED);
                 repaint();
                 CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, { message: '正在按任务编号取回图片…', level: 'info' });
-                const result = lovart ? await lovartDrawing.recover(lovart, control.signal) : await pollOpenAIImageTask(String(taskId), baseUrl, headers, {
-                    signal: control.signal,
-                    timeoutMs: 1000000,
-                    maxPollAttempts: 300,
-                    pollInterval: 2500,
-                    onRetryStatus: (statusInfo) => {
-                        if (canWrite()) setNodeGenerationRetryStatus(node, null, targetIndex, statusInfo, control.tab);
-                    }
-                });
+                const result = lovart
+                    ? await lovartDrawing.recover(lovart, control.signal)
+                    : (window.yanzuAdapter?.isYanzuBaseUrl?.(baseUrl)
+                        ? await window.yanzuAdapter.recoverTask(String(taskId), baseUrl, effectiveConfig.apiKey.trim(), {
+                            signal: control.signal,
+                            timeoutMs: 1000000,
+                            maxPollAttempts: 300,
+                            pollInterval: 3000,
+                            onRetryStatus: (statusInfo) => {
+                                if (canWrite()) setNodeGenerationRetryStatus(node, null, targetIndex, statusInfo, control.tab);
+                            }
+                        })
+                        : await pollOpenAIImageTask(String(taskId), baseUrl, headers, {
+                            signal: control.signal,
+                            timeoutMs: 1000000,
+                            maxPollAttempts: 300,
+                            pollInterval: 2500,
+                            onRetryStatus: (statusInfo) => {
+                                if (canWrite()) setNodeGenerationRetryStatus(node, null, targetIndex, statusInfo, control.tab);
+                            }
+                        }));
                 if (!canWrite()) return false;
 
                 let imageItems = [];
@@ -160,7 +172,9 @@
                     imageItems = createImageResultItems(result);
                 }
                 if ((!imageItems || imageItems.length === 0) && typeof extractGeminiResultItems === 'function') {
-                    imageItems = extractGeminiResultItems(result);
+                    const geminiItems = extractGeminiResultItems(result);
+                    const geminiImages = geminiItems.filter(item => item && item.type === 'image');
+                    imageItems = geminiImages.length > 0 ? geminiImages : geminiItems;
                 }
                 if (!imageItems || imageItems.length === 0) {
                     const directItems = collectImageResultItems(result);
@@ -216,7 +230,7 @@
                 if (!canWrite()) return false;
                 const rawMsg = err?.message || String(err);
                 const friendlyMsg = typeof parseFriendlyErrorMessage === 'function' ? parseFriendlyErrorMessage(err) : rawMsg;
-
+                // 新输入的编号会随工程保存。同一任务再次失败时保留原记录及其服务归属。
                 if (!pending || String(pending.taskId) !== String(taskId)) {
                     node.errorMessages = [rawMsg];
                     node.friendlyErrorMsg = friendlyMsg;
@@ -239,7 +253,7 @@
                     setNodeGenerationRetryStatus(node, null, targetIndex, { type: 'reset' }, control.tab);
                 }
                 generationRuntime.unregisterAIImageGenerationController(token);
-
+                // 重新查询旧任务不应把两次操作之间的空闲时间算作生图用时。
                 if (!node.activeGenerationTokens?.length) node.isGenerating = false;
                 generationRuntime.stopPreviewNodeTimerIfDone(node, Date.now(), !node.activeGenerationTokens?.length);
                 if (isVisible()) {
@@ -253,8 +267,8 @@
             return await fetchImageByTaskId(nodeId);
         }
 
-
-
+        // === 处理对话发送逻辑 (含上游上下文与多模态参考图支持) ===
+        // 入口只在本地校验通过后报告受理。等待完成的调用方还要核对最终结果。
         function startCanvasNodeTask(nodeId, options = {}) {
             let accept;
             const started = new Promise(resolve => { accept = resolve; });
@@ -290,7 +304,7 @@
             const effectiveKey = apiConfig.apiKey;
             if (!effectiveKey && !localAgent.isLocal(currentModelRef)) { CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, { message: apiConfig.keyError || '请先配置 API KEY', needsApiSettings: tab === CanvasDocument.active }); return; }
 
-
+            // 先核对目录，再从本次读取的列表取图。准备失败时不提交消息，也不清草稿。
             const { inputs, folders, stillLinked } = generationInputs.capture(node, tab);
             const syncRefs = () => syncNodeOrderedReferenceImages(node, { inputs, includeParallelInputs: false });
             let syncedRefs;
@@ -305,7 +319,7 @@
                     for (const ref of syncedRefs) {
                         if (ref?.type !== 'folder-image' || ref.url) continue;
                         if (attempt.ignored || !canvasTabs.isOpen(tab)) return;
-
+                        // 重新枚举后可能只有路径。按本次结果取图，避免同名缓存，也不把原图写进引用列表。
                         const [data, thumb] = await Promise.all([readFolderImageAsDataUrl(ref), loadFolderReferenceThumbnail(ref)]);
                         if (!thumb || !data) throw new Error('文件夹图片读取失败');
                         ref.originalUrl = data;
@@ -338,12 +352,12 @@
                 }
             });
 
-
-
+            // 3. 追加用户消息并更新界面状态
+            // 提交历史、重绘和开始回调都可能同步切换标签。先绑定当前聊天原图。
             const source = window.captureImageSource(tab);
             snapshot.flush();
             node.messages.push({ role: 'user', content: rawText, time: new Date().toLocaleTimeString('zh-CN', { hour12: false }) });
-
+            // 读取参考目录时可能又输入了文字，外部指定消息也不应替用户清空草稿。
             if (!explicit && node.chatDraft === draft) node.chatDraft = '';
             node.isGenerating = true;
             generationRuntime.trackChat(node, attempt);
@@ -352,15 +366,15 @@
             options.onStarted?.();
 
             try {
-
-
+                // 4. 将所有参考图统一安全转换为 Data URL (Base64)
+                // 保留引用的原图编号，统一从发起对话的画布读取。
                 const visionUrls = (await Promise.all((syncedRefs || []).filter(Boolean)
                     .map(ref => prepareVisionImageUrl(ref, node, source)))).filter(Boolean);
 
                 if (attempt.ignored) return false;
                 const response = await generationRequests.chat({ node, apiConfig, currentModel, effectiveKey,
                     displayText, visionUrls, upstreamTexts, attempt });
-
+                // 已返回的图片按原规则统计。统计失败不改写对话结果，也不重发请求。
                 if (response?.metrics?.count) void generationResults.recordStats(response.metrics);
                 if (attempt.ignored) return false;
                 node.messages.push({ role: 'ai', content: response.reply, time: new Date().toLocaleTimeString('zh-CN', { hour12: false }) });
@@ -409,11 +423,11 @@
             const retryCurrent = () => !retry || (retry.preview && tab.owns(retry.preview) &&
                 tab.edges.some(e => e.source === node.id && e.target === retry.preview.id));
             if (!retryCurrent()) { notifyRelayFail('重试目标已变更'); return; }
-            debugConfirmAborted = false;
+            debugConfirmAborted = false; // 重置调试中止状态
             const wasGenerating = !!node.isGenerating;
             if (!externalRelay && typeof syncAIPromptEditorToNode === 'function') syncAIPromptEditorToNode(nodeId);
             if (!externalRelay && !node.isRelay) saveLastAIParams(node);
-
+            // 执行参数在点击时固定。进度、取消和写回仍使用原画布上的节点。
             const priorRun = latestGeneration.get(node);
             const currentModelRef = (externalRelay && externalRelay.modelOverride)
                 ? externalRelay.modelOverride
@@ -439,7 +453,7 @@
                 CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, '重试所需的输入已改变，请检查原来的连线');
                 return;
             }
-
+            // 反推需要全部有序参考图。单张重试只刷新所选分支和共享输入。
             const uniqueInputFolders = scope && !settings.reverseRefEnabled ? folders.filter(f => scope.required.has(f)) : folders;
             if (uniqueInputFolders.length > 0) {
                 const failed = await generationInputs.refreshFolders(uniqueInputFolders);
@@ -477,7 +491,7 @@
                 basePrompt = [basePrompt, extPrompt].filter(Boolean).join('\n');
             }
 
-
+            // 反推也可能产生费用，先确认绘图凭据和输出目的地。
             if (!effectiveKey && !localAgent.isLocal(currentModelRef)) {
                 const msg = apiConfig.keyError || '请先配置 API KEY';
                 CanvasBus.emit(CanvasEvents.GENERATION_NOTICE, { message: msg, needsApiSettings: tab === CanvasDocument.active });
@@ -487,9 +501,9 @@
             const output = generationPreviews.captureOutput(tab, settings, options);
             if (!output) { notifyRelayFail('无法创建预览输出节点'); return; }
 
-
+            // 5. 反推参考图适配
             const baseRefImages = plan.baseRefImages;
-
+            // 同源工程可有相同图号。在让出页面前绑定原件，不能从后来激活的画布补图。
             const referenceSource = {
                 filePath: tab.filePath || '',
                 images: new Map()
@@ -526,7 +540,7 @@
                             ...t,
                             prompt: t.prompt ? `${reversedPrompt}\n${t.prompt}` : reversedPrompt
                         }));
-
+                        // 仍按点击时的内容生成，用户随后输入的下一版提示词留在编辑器中。
                         if (node.prompt === originalPrompt) {
                             node.prompt = reversedPrompt;
                             canvasTabs.recordChange(tab);
@@ -558,6 +572,11 @@
                 return;
             }
             if (!retryCurrent()) { notifyRelayFail('重试目标已变更'); return; }
+            // Folder inputs can finish loading after the caller canceled or changed canvases.
+            if (externalRelay?.canSubmit && !externalRelay.canSubmit()) {
+                notifyRelayFail('转接请求已取消或画布已切换');
+                return;
+            }
             const previews = generationPreviews.plan(tab, settings, options, tasks, wasGenerating || latestGeneration.get(node) !== priorRun, output);
             if (!previews) { notifyRelayFail('无法规划预览输出'); return; }
             latestGeneration.set(node, {});

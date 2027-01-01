@@ -1,4 +1,4 @@
-
+// 字体加载、预览及字体选择
 window.loadedFontPathZh = '';
 window.loadedFontPathEn = '';
 window.loadedFontPathZhPreview = '';
@@ -10,7 +10,7 @@ window.applyCustomFonts = async function applyCustomFonts() {
 
     root.style.setProperty('--font-global-weight', fontWeight || settingsDefaults.fontWeight);
 
-
+    // 检查中英文字体是否为空以执行互借兜底逻辑
     const isZhEmpty = (fontSourceZh === 'system' && !fontFamilyZh) || (fontSourceZh === 'file' && !fontFilePathZh);
     const isEnEmpty = (fontSourceEn === 'system' && !fontFamilyEn) || (fontSourceEn === 'file' && !fontFilePathEn);
 
@@ -32,7 +32,7 @@ window.applyCustomFonts = async function applyCustomFonts() {
         actualFilePathEn = fontFilePathZh;
     }
 
-
+    // 1. 加载中文本地字体
     if (actualSourceZh === 'file' && actualFilePathZh && window.nativeBridge && window.nativeBridge.isAvailable()) {
         if (actualFilePathZh !== window.loadedFontPathZh) {
             try {
@@ -52,7 +52,7 @@ window.applyCustomFonts = async function applyCustomFonts() {
         }
     }
 
-
+    // 2. 加载英文本地字体
     if (actualSourceEn === 'file' && actualFilePathEn && window.nativeBridge && window.nativeBridge.isAvailable()) {
         if (actualFilePathEn !== window.loadedFontPathEn) {
             try {
@@ -72,7 +72,7 @@ window.applyCustomFonts = async function applyCustomFonts() {
         }
     }
 
-
+    // 3. 拼接中英文字体样式，实现中英文混排
     let zhPart = (actualSourceZh === 'system' && actualFamilyZh) ? `"${actualFamilyZh}"` : (actualSourceZh === 'file' ? '"CustomFontZh"' : '"Microsoft YaHei"');
     let enPart = (actualSourceEn === 'system' && actualFamilyEn) ? `"${actualFamilyEn}"` : (actualSourceEn === 'file' ? '"CustomFontEn"' : '"Segoe UI"');
 
@@ -97,7 +97,7 @@ window.updateFontPreview = async function updateFontPreview() {
 
     const fontWeight = document.getElementById('cfg-font-weight')?.value || settingsDefaults.fontWeight;
 
-
+    // 互借兜底逻辑
     const isZhEmpty = (fontSourceZh === 'system' && !fontFamilyZh) || (fontSourceZh === 'file' && !fontFilePathZh);
     const isEnEmpty = (fontSourceEn === 'system' && !fontFamilyEn) || (fontSourceEn === 'file' && !fontFilePathEn);
 
@@ -119,7 +119,7 @@ window.updateFontPreview = async function updateFontPreview() {
         actualFilePathEn = fontFilePathZh;
     }
 
-
+    // 载入中文预览字体
     if (actualSourceZh === 'file' && actualFilePathZh && window.nativeBridge && window.nativeBridge.isAvailable()) {
         if (actualFilePathZh !== window.loadedFontPathZhPreview) {
             try {
@@ -137,7 +137,7 @@ window.updateFontPreview = async function updateFontPreview() {
         }
     }
 
-
+    // 载入英文预览字体
     if (actualSourceEn === 'file' && actualFilePathEn && window.nativeBridge && window.nativeBridge.isAvailable()) {
         if (actualFilePathEn !== window.loadedFontPathEnPreview) {
             try {
@@ -167,7 +167,7 @@ window.updateFontPreview = async function updateFontPreview() {
     previewBox.style.fontFamily = previewFontVal;
     previewBox.style.fontWeight = fontWeight;
 
-
+    // 多层级对照样张渲染联动：大标题自动加粗阶梯、正文保持基准字重
     const specimenTitle = previewBox.querySelector('.specimen-title');
     const specimenBody = previewBox.querySelector('.specimen-body');
     const specimenMeta = previewBox.querySelector('.specimen-meta');
@@ -241,7 +241,7 @@ window.toggleFontSourceFields = function toggleFontSourceFields(lang) {
         fileGroup.style.display = fontSource === 'file' ? 'flex' : 'none';
     }
 
-
+    // 同步分段按钮的 active 状态
     const tabs = document.querySelectorAll(`#segmented-font-source-${lang} .font-source-tab`);
     tabs.forEach(tab => {
         tab.classList.toggle('active', tab.getAttribute('data-value') === fontSource);
@@ -264,7 +264,7 @@ window.selectFontSource = function selectFontSource(lang, value) {
 
 window.initSystemFontsList = async function initSystemFontsList() {
     if (window.systemFonts && window.systemFonts.length > 0) {
-
+        // 已经获取并缓存过系统字体列表，直接刷新下拉渲染，无需重新发起耗时请求
         if (typeof window.initCustomFontSelect === 'function') {
             window.initCustomFontSelect('custom-font-select-container-zh', 'cfg-font-family-zh', 'custom-fonts-dropdown-zh');
             window.initCustomFontSelect('custom-font-select-container-en', 'cfg-font-family-en', 'custom-fonts-dropdown-en');
@@ -274,7 +274,7 @@ window.initSystemFontsList = async function initSystemFontsList() {
 
     let fonts = [];
 
-
+    // 1. 尝试通过 nativeBridge 获取本地打包的系统字体，设置 500 毫秒硬超时以防客户端挂起
     if (window.nativeBridge && window.nativeBridge.isAvailable()) {
         try {
             const res = await window.nativeBridge.request('getSystemFonts', {}, { timeoutMs: 500 });
@@ -286,7 +286,7 @@ window.initSystemFontsList = async function initSystemFontsList() {
         }
     }
 
-
+    // 2. 如果 nativeBridge 未获取到，或者在网页预览模式下，尝试使用 Web 端的 queryLocalFonts API
     if ((!fonts || fonts.length === 0) && typeof window.queryLocalFonts === 'function') {
         try {
             const localFonts = await window.queryLocalFonts();
@@ -301,10 +301,10 @@ window.initSystemFontsList = async function initSystemFontsList() {
         }
     }
 
-
+    // 3. 如果依然没有获取到，使用一个覆盖全面的中英文常见系统字体兜底列表
     if (!fonts || fonts.length === 0) {
         fonts = [
-
+            // 中文字体 (Chinese Fonts)
             "Microsoft YaHei", "微软雅黑", "PingFang SC", "苹方", "Heiti SC", "黑体",
             "SimSun", "宋体", "SimHei", "KaiTi", "楷体", "FangSong", "仿宋",
             "MiSans", "HarmonyOS Sans", "OPPO Sans", "Source Han Sans", "思源黑体",
@@ -312,7 +312,7 @@ window.initSystemFontsList = async function initSystemFontsList() {
             "STKaiti", "华文楷体", "STSong", "华文宋体", "STFangsong", "华文仿宋",
             "YouYuan", "幼圆", "LiSu", "隶书", "FZShuTi", "方正舒体", "FZYaoti", "方正姚体",
 
-
+            // 英文字体 (English Fonts)
             "Segoe UI", "Arial", "Helvetica", "Times New Roman", "Georgia", "Verdana",
             "Courier New", "Consolas", "Calibri", "Trebuchet MS", "Garamond", "Impact",
             "Comic Sans MS", "Inter", "Roboto", "SF Pro", "SF Pro Display", "SF Pro Text",
@@ -322,7 +322,7 @@ window.initSystemFontsList = async function initSystemFontsList() {
 
     window.systemFonts = Array.from(new Set(fonts)).sort();
 
-
+    // 分别初始化中文和英文字体下拉列表
     if (typeof window.initCustomFontSelect === 'function') {
         window.initCustomFontSelect('custom-font-select-container-zh', 'cfg-font-family-zh', 'custom-fonts-dropdown-zh');
         window.initCustomFontSelect('custom-font-select-container-en', 'cfg-font-family-en', 'custom-fonts-dropdown-en');
@@ -335,7 +335,7 @@ window.initCustomFontSelect = function initCustomFontSelect(containerId, inputId
     const dropdown = document.getElementById(dropdownId);
     if (!container || !input || !dropdown) return;
 
-
+    // 避免重复事件绑定
     if (input.dataset.customSelectInitialized === 'true') {
         if (dropdown.style.display === 'block') {
             const filtered = filterFonts();
@@ -524,5 +524,5 @@ window.chooseNativeFontFile = async function chooseNativeFontFile(inputId) {
     }
 };
 
-
+// 页面加载时自动应用字体
 window.applyCustomFonts();

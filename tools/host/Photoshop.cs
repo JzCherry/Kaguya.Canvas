@@ -12,7 +12,7 @@ namespace KaguyaCanvasHost;
 
 internal sealed partial class CanvasForm
 {
-
+    // 在分派后台任务前登记。准备文件期间也能中止，且不会被另一批导入覆盖。
     private void QueuePhotoshopImport(string requestId, JsonElement root, bool byDocument)
     {
         JsonElement data = root.Clone();
@@ -105,7 +105,7 @@ internal sealed partial class CanvasForm
         ManagedImageCache.Record(mainDataDirectory, GetConfiguredTempDirectory(), path, "photoshop");
     }
 
-
+    // 逐张回执按原数组下标关联。文件缺失或内容变化时，不把后面的图片错配给前面的文档。
     private static string[] CheckPhotoshopSources(List<PhotoshopImportItem> items, JsonElement files)
     {
         if (items.Count != files.GetArrayLength())
@@ -288,7 +288,7 @@ internal sealed partial class CanvasForm
                         }
                     }
 
-
+                    // 关键时序：所有图片完全导入成功之后，才根据配置唤醒激活 Photoshop 窗口
                     if (!isAborted && openPhotoshopAfterImport)
                     {
                         TryActivatePhotoshopWindow();
@@ -488,7 +488,7 @@ internal sealed partial class CanvasForm
                         }
                     }
 
-
+                    // 关键时序：所有图片完全导入成功之后，才根据配置唤醒激活 Photoshop 窗口
                     if (!isAborted && openPhotoshopAfterImport)
                     {
                         TryActivatePhotoshopWindow();
@@ -548,15 +548,15 @@ internal sealed partial class CanvasForm
 
     private void StartPhotoshopScript(string scriptPath)
     {
-
-
+        // 1. 优先尝试从已运行的 Photoshop 实例中通过 COM 纯后台静默派发！
+        // 耗时 < 5ms，ROT 命中则直接调用 DoJavaScript 执行，未命中瞬间返回 false，绝不挂起卡死！
         if (RunPhotoshopScriptSilentlyViaCom(scriptPath))
         {
             return;
         }
 
-
-
+        // 2. 如果 COM 连接未命中（Photoshop 桌面客户端默认未注册到 ROT），降级通过 ShellExecute 派发给已运行的 Photoshop
+        // 必须使用 UseShellExecute = true 配合 WindowStyle = Minimized，Windows Shell 才会利用 DDE/IPC 将脚本参数正确转发给已存在的 Photoshop 窗口，且不会弹出阻断焦点的前台窗口！
         string? photoshopExe = FindPhotoshopExecutable();
         if (!string.IsNullOrWhiteSpace(photoshopExe))
         {
@@ -581,8 +581,8 @@ internal sealed partial class CanvasForm
     {
         try
         {
-
-
+            // 从 ROT 快速获取已运行的 Photoshop COM 对象实例（几毫秒内返回）
+            // 绝不调用 Activator.CreateInstance！当 Photoshop 已在运行或未以管理员提权时，CreateInstance 会在 DCOM 中死锁阻塞 30~90 秒！
             object? photoshopApp = null;
             foreach (string candidate in PhotoshopProgIdCandidates)
             {
@@ -598,7 +598,7 @@ internal sealed partial class CanvasForm
             Type photoshopType = photoshopApp.GetType();
             string evalCommand = $"$.evalFile('{scriptPath.Replace("\\", "/")}')";
 
-
+            // 在后台任务中调用 Photoshop 标准 COM 接口 DoJavaScript
             Task comTask = Task.Run(() =>
             {
                 photoshopType.InvokeMember(
@@ -609,8 +609,8 @@ internal sealed partial class CanvasForm
                     new object[] { evalCommand });
             });
 
-
-
+            // 快速等待 200ms 检测 COM 调用是否立即抛错（如 RPC 通信失败或方法不支持）
+            // 如果 200ms 内出现 Fault 异常，则判定 COM 失败降级走 ShellExecute
             bool waitCompleted = comTask.Wait(200);
             if (waitCompleted && comTask.IsFaulted)
             {
@@ -660,7 +660,7 @@ internal sealed partial class CanvasForm
         }
         catch
         {
-
+            // Best effort only.
         }
     }
 

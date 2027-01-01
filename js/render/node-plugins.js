@@ -1,5 +1,5 @@
-
-
+// 辉夜姬.Canvas - 独立节点插件渲染与事件注册中心 (node-plugins.js)
+// 收录 text / parallel / folder / image / sketch / compare / crop / imageProcessor / stitch / group 节点插件
 
 function buildTextNodeContent(node) {
     const ph = node.placeholder || '';
@@ -48,7 +48,7 @@ async function exportDebugNodeContent(nodeId) {
     const blob = new Blob([node.content || ''], { type: 'text/plain;charset=utf-8' });
     try {
         if (typeof saveBlobWithConfiguredPath === 'function') {
-            await saveBlobWithConfiguredPath(blob, getDebugNodeExportFilename(node), storageConfig.manualDownloadPath || '');
+            await saveBlobWithConfiguredPath(blob, getDebugNodeExportFilename(node), typeof window.getEffectiveManualDownloadPath === 'function' ? window.getEffectiveManualDownloadPath() : (storageConfig.manualDownloadPath || ''));
         } else {
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -144,7 +144,7 @@ function buildFolderNodeContent(node) {
     
     let previewHtml = '';
     if (images.length > 0) {
-        const isCollapsed = node.folderCollapsed !== false;
+        const isCollapsed = node.folderCollapsed !== false; // default to true
         previewHtml = `<div class="folder-preview-panel">`;
         if (isCollapsed) {
             const firstRef = images[0];
@@ -170,7 +170,7 @@ function buildFolderNodeContent(node) {
                     </div>
                 `;
             });
-
+            // Append collapse trigger
             previewHtml += `
                 <div class="folder-preview-item folder-preview-collapse-trigger" data-nodeid="${escapeHtml(node.id)}" title="收起文件夹预览">
                     <div class="ref-collapse-placeholder" style="width:100%; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center;">
@@ -395,7 +395,7 @@ function buildImageProcessorNodeContent(node) {
     const lockRatio = node.processorLockRatio !== false;
     const formatBytes = bytes => typeof formatImageProcessorBytes === 'function' ? formatImageProcessorBytes(bytes) : `${bytes} B`;
 
-
+    // 选中的图片 ID 集合
     const allIds = sourceInfos.map(s => s.id || s.node?.id).filter(Boolean);
     const selectedIds = Array.isArray(node.processorSelectedIds) ? node.processorSelectedIds : allIds;
     const isSelected = sid => selectedIds.includes(sid);
@@ -405,12 +405,12 @@ function buildImageProcessorNodeContent(node) {
         .filter(s => isSelected(s.id || s.node?.id))
         .reduce((sum, s) => sum + (Number(s.sourceBytes) || 0), 0);
 
-
+    // 格式切换按钮
     const formatButtons = Object.keys(formats).map(key => `
         <button class="processor-format-btn ${formatValue === key ? 'active' : ''}" type="button" data-processor-format="${escapeHtml(key)}">${escapeHtml(formats[key].label || key)}</button>
     `).join('');
 
-
+    // 构建表格行
     let rowsHtml = '';
     if (sourceInfos.length === 0) {
         rowsHtml = `
@@ -478,7 +478,7 @@ function buildImageProcessorNodeContent(node) {
 
     return `
         <div class="image-processor-card image-compressor-card">
-
+            <!-- 顶部标题栏 -->
             <div class="processor-top-bar">
                 <div class="processor-top-left">
                     <span class="processor-title-text">图片压缩</span>
@@ -497,17 +497,17 @@ function buildImageProcessorNodeContent(node) {
                 </div>
             </div>
 
-
+            <!-- 顶部微光流体进度条 -->
             <div class="processor-progress-track ${isBusy ? 'active' : ''}">
                 <div class="processor-progress-bar" style="width: ${progressPercent}%;"></div>
             </div>
 
-
+            <!-- 主区域左右分栏 -->
             <div class="processor-main-split">
-
+                <!-- 左侧：表格和底部操作栏（约 68%） -->
                 <div class="processor-left-col">
                     <div class="processor-table-container">
-
+                        <!-- 表头 -->
                         <div class="processor-table-head">
                             <div class="processor-th processor-col-check">
                                 <input type="checkbox" class="processor-select-all-checkbox" ${allChecked ? 'checked' : ''} ${isBusy ? 'disabled' : ''} title="全选 / 取消全选">
@@ -520,13 +520,13 @@ function buildImageProcessorNodeContent(node) {
                             <div class="processor-th processor-col-ratio"><span class="processor-th-chip">下降比</span></div>
                         </div>
 
-
+                        <!-- 表格内容 -->
                         <div class="processor-table-body custom-scrollbar">
                             ${rowsHtml}
                         </div>
                     </div>
 
-
+                    <!-- 左侧底部操作栏 -->
                     <div class="processor-bottom-bar">
                         <div class="processor-bottom-left">
                             <button type="button" class="processor-toggle-all-btn qk-btn-secondary" ${isBusy ? 'disabled' : ''}>${allChecked ? '取消全选' : '全选'}</button>
@@ -541,10 +541,10 @@ function buildImageProcessorNodeContent(node) {
                     </div>
                 </div>
 
-
+                <!-- 右侧：设置控制面板（约 32%） -->
                 <div class="processor-right-col">
                     <div class="processor-panel-inner">
-
+                        <!-- 压缩方式 -->
                         <div class="processor-setting-group">
                             <div class="processor-group-label"><span class="processor-label-chip">压缩方式</span></div>
                             <div class="processor-radios">
@@ -570,7 +570,7 @@ function buildImageProcessorNodeContent(node) {
                                 </label>
                             </div>
 
-
+                            <!-- 目标体积数值与单位输入 -->
                             <div class="processor-target-row ${mode === 'target' ? '' : 'disabled'}">
                                 <div class="processor-target-val-box">
                                     <span class="processor-sub-label">目标体积</span>
@@ -586,7 +586,7 @@ function buildImageProcessorNodeContent(node) {
                             </div>
                         </div>
 
-
+                        <!-- 分辨率控制 -->
                         <div class="processor-setting-group">
                             <div class="processor-group-label">
                                 <span class="processor-label-text">当前图片分辨率（单位：像素）</span>
@@ -603,7 +603,7 @@ function buildImageProcessorNodeContent(node) {
                             </label>
                         </div>
 
-
+                        <!-- 格式转换（融合画布现有功能） -->
                         <div class="processor-setting-group">
                             <div class="processor-group-label"><span class="processor-label-text">格式转换</span></div>
                             <div class="processor-format-grid">
@@ -821,7 +821,7 @@ function bindPluginNodeSpecificEvents(el, node) {
             item.addEventListener('click', e => {
                 e.stopPropagation();
                 if (item.classList.contains('folder-preview-collapsed')) {
-                    node.folderCollapsed = false;
+                    node.folderCollapsed = false; // toggle expand
                     delete node.folderManualSize;
                     delete node.userManualSize;
                     markNodeDirty(node.id);
@@ -992,7 +992,7 @@ window.buildCropNodeContent = buildCropNodeContent;
 window.buildImageProcessorNodeContent = buildImageProcessorNodeContent;
 window.buildStitchNodeContent = buildStitchNodeContent;
 
-
+// === 节点插件化注册表统一注册 ===
 if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
     window.NodeRegistry.register('group', { title: '分组', renderContent: node => buildGroupNodeContent(node) });
     window.NodeRegistry.register('ai', { title: '绘图', renderContent: (node, view) => buildAINodeContent(node, view.refPanelHtml) });
@@ -1042,7 +1042,7 @@ if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
             if (typeof bindImageProcessorNode === 'function') bindImageProcessorNode(el, node);
         }
     });
-
+    // 1. 对比节点插件
     window.NodeRegistry.register('compare', {
         type: 'compare',
         title: '对比',
@@ -1088,7 +1088,7 @@ if (window.NodeRegistry && typeof window.NodeRegistry.register === 'function') {
         }
     });
 
-
+    // 2. 拼回节点插件
     window.NodeRegistry.register('stitch', {
         type: 'stitch',
         title: '拼回',

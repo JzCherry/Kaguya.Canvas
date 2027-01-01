@@ -32,7 +32,7 @@ function isAborted() {
 }
 
 function writeProgress(current, total, layerName, filename) {
-
+    // 保持静默极速内存操作，避免多图置入循环内同步磁盘 I/O 争用卡顿
 }
 
 function escapeJsonString(value) {
@@ -131,7 +131,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         app.activeDocument = targetDoc;
         targetDoc.activeLayer = layer;
 
-
+        // 1. 全选整个画布（创建与画布尺寸 100% 吻合的选区）
         var descSelectAll = new ActionDescriptor();
         var refChnl = new ActionReference();
         refChnl.putProperty(c2t("Chnl"), s2t("selection"));
@@ -139,7 +139,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descSelectAll.putEnumerated(s2t("to"), c2t("Ordn"), c2t("Al  "));
         executeAction(s2t("set"), descSelectAll, DialogModes.NO);
 
-
+        // 2. 将当前活动图层与选区垂直居中对齐 (ADSCentersVertical)
         var descV = new ActionDescriptor();
         var refV = new ActionReference();
         refV.putEnumerated(c2t("Lyr "), c2t("Ordn"), c2t("Trgt"));
@@ -147,7 +147,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descV.putEnumerated(s2t("using"), s2t("alignDistributeSelector"), s2t("ADSCentersVertical"));
         executeAction(s2t("align"), descV, DialogModes.NO);
 
-
+        // 3. 将当前活动图层与选区水平居中对齐 (ADSCentersHorizontal)
         var descH = new ActionDescriptor();
         var refH = new ActionReference();
         refH.putEnumerated(c2t("Lyr "), c2t("Ordn"), c2t("Trgt"));
@@ -155,7 +155,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descH.putEnumerated(s2t("using"), s2t("alignDistributeSelector"), s2t("ADSCentersHorizontal"));
         executeAction(s2t("align"), descH, DialogModes.NO);
 
-
+        // 4. 取消选区
         var descDeselect = new ActionDescriptor();
         var refDesel = new ActionReference();
         refDesel.putProperty(c2t("Chnl"), s2t("selection"));
@@ -163,7 +163,7 @@ function alignLayerToCanvasCenter(layer, targetDoc) {
         descDeselect.putEnumerated(s2t("to"), c2t("Ordn"), c2t("None"));
         executeAction(s2t("set"), descDeselect, DialogModes.NO);
     } catch (alignErr) {
-
+        // 几何数学平移兜底
         try {
             var b = layer.bounds;
             var left = getUnitPixels(b[0]);
@@ -220,7 +220,7 @@ function centerAndFitLayer(layer, targetDoc, docW, docH) {
             layer.resize(fallbackScale * 100, fallbackScale * 100, AnchorPosition.MIDDLECENTER);
         }
 
-
+        // 强制执行高可靠画布居中对齐
         alignLayerToCanvasCenter(layer, targetDoc);
     } catch (e) {
         alignLayerToCanvasCenter(layer, targetDoc);
@@ -256,7 +256,7 @@ function getItemLayerName(item, index) {
     return cleanLayerName(p, l, index);
 }
 
-
+// 放置成功后仍可能在改名或调整尺寸时抛错。无法确认没有新增图层时不允许重放。
 function layerStamp(doc) {
     try {
         if (!doc.id || !doc.activeLayer.id) return "";
@@ -345,8 +345,8 @@ try {
     } else {
         app.preferences.rulerUnits = Units.PIXELS;
 
-
-
+        // 建立已打开文档的索引映射表（忽略大小写与扩展名）
+        // 文档名也可能是 constructor 等对象成员名，索引统一加前缀。
         var openDocsMap = {};
         var duplicateNames = {};
         for (var d = 0; d < app.documents.length; d++) {
@@ -361,7 +361,7 @@ try {
         var errors = [];
         var items = [];
 
-
+        // 按目标文档分组
         var docGroups = {};
         var hasAmbiguousDocument = false;
         for (var j = 0; j < validItems.length; j++) {
@@ -395,7 +395,7 @@ try {
         var hasRetry = false;
         var processedCount = 0;
 
-
+        // 分文档执行批量置入并挂起历史记录
         for (var docKey in docGroups) {
             if (!docGroups.hasOwnProperty(docKey)) continue;
             if (wasAborted || isAborted()) {

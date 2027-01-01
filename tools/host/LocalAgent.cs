@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace KaguyaCanvasHost;
 
-
+// Only the trusted canvas bridge can create a job. Web content never supplies a command or a path.
 internal sealed partial class CanvasForm
 {
     private readonly LocalAgentJobs localAgentJobs = new();
@@ -162,7 +162,7 @@ internal static class CodexClient
     private const int MaxImageBytes = AgentProcess.MaxImageBytes;
     internal static string? FindProgram()
     {
-
+        // Desktop installs expose a versioned bin folder even when the GUI inherited an older PATH.
         string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "OpenAI", "Codex", "bin");
         if (Directory.Exists(folder))
@@ -253,7 +253,7 @@ internal static class CodexClient
         }
         finally
         {
-
+            // Only the attachments created here are ours. Never clean the CLI image library.
             foreach (string file in inputs) { try { File.Delete(file); } catch (IOException) { } }
             try { dir.Delete(false); } catch (IOException) { }
         }
@@ -303,7 +303,7 @@ internal static class CodexClient
         var files = folder.EnumerateFiles("*.png", SearchOption.TopDirectoryOnly).Take(2).ToArray();
         if (files.Length != 1 || (files[0].Attributes & FileAttributes.ReparsePoint) != 0 ||
             files[0].LastWriteTimeUtc < started.AddSeconds(-2) || files[0].Length is < 24 or > MaxImageBytes) throw new LocalAgentException(missing);
-
+        // Never follow paths printed in the assistant's reply.
         using var stream = files[0].Open(FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is < 24 or > MaxImageBytes) throw new LocalAgentException(missing);
         byte[] bytes = new byte[stream.Length];

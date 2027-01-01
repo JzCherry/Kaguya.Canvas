@@ -261,7 +261,7 @@ async function importImageJobsInBatches(jobs, options = {}) {
             const batch = imageJobs.slice(start, start + batchSize);
             const batchNodeIds = [];
 
-
+            // 并行预备同一批次内所有任务的数据 payload，充分利用浏览器异步 I/O 与图像解码并发
             const preparedPayloads = await Promise.all(batch.map(async (job) => {
                 if (job.prepared || job.src) return { ok: true, payload: job.prepared || job.src };
                 try {
@@ -402,16 +402,133 @@ async function importImageJobsInBatches(jobs, options = {}) {
     }
 }
 
-window.addEventListener('paste', async (e) => {
-    if (e.target.closest('.node-content-text, .node-ai-prompt, .rich-ref-editor') || e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+let nativePasteFallbackTimer = null;
+let pendingKeyPaste = null;
 
-    const clipboardData = e.clipboardData || window.clipboardData;
-    if (!clipboardData) return;
+function isPasteEditableElement(el) {
+    if (!el || typeof el !== 'object') return false;
+    return !!(
+        (typeof el.closest === 'function' && el.closest('.node-content-text, .node-ai-prompt, .rich-ref-editor')) ||
+        el.isContentEditable ||
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT'
+    );
+}
 
+function getPasteWorldCoords() {
+    const mouseX = (typeof window.currentMouseX === 'number' && Number.isFinite(window.currentMouseX)) ? window.currentMouseX : window.innerWidth / 2;
+    const mouseY = (typeof window.currentMouseY === 'number' && Number.isFinite(window.currentMouseY)) ? window.currentMouseY : window.innerHeight / 2;
+    const worldCoords = typeof screenToWorld === 'function' ? screenToWorld(mouseX, mouseY) : { x: 0, y: 0 };
+    return { mouseX, mouseY, worldCoords };
+}
 
+function cancelNativeClipboardPasteFallback() {
+    if (nativePasteFallbackTimer !== null) {
+        clearTimeout(nativePasteFallbackTimer);
+        nativePasteFallbackTimer = null;
+    }
+}
 
+async function tryImportNativeClipboardImages({ worldCoords, pasteTab, attempt, allowFailureToast = true, sawEmptyWebImage = false, replaceSelected = true } = {}) {
+    if (!(window.nativeBridge && typeof window.nativeBridge.isAvailable === 'function' && window.nativeBridge.isAvailable() && typeof window.readNativeImageAsFile === 'function')) {
+        return { handled: false, imported: false };
+    }
+    const targetTab = pasteTab || window.canvasTabs.getActiveTab();
+    const canPaste = () => {
+        if (attempt?.claimed) return false;
+        if (targetTab === window.canvasTabs.getActiveTab()) return true;
+        if (attempt) attempt.claimed = true;
+        showToast('画布已切换，请回到原画布重新粘贴');
+        return false;
+    };
+    if (!canPaste()) return { handled: true, imported: false };
+    try {
+        const clipFileRes = await window.nativeBridge.request('getClipboardImageFiles', {}, { timeoutMs: 6000 });
+        if (!canPaste()) return { handled: true, imported: false };
+        const clipFiles = (clipFileRes && Array.isArray(clipFileRes.files)) ? clipFileRes.files.filter(f => f && f.path) : [];
+        if (clipFiles.length > 0) {
+            if (attempt) attempt.claimed = true;
+            if (state.clipboard) {
+                state.clipboard.nodes = [];
+            }
+            const fileJobs = clipFiles.map(entry => {
+                const titleHint = entry.name || '粘贴图片';
+                return {
+                    x: worldCoords.x,
+                    y: worldCoords.y,
+                    title: titleHint,
+                    file: { size: Number(entry.size || 0) || 0 },
+                    getSrc: (signal) => window.readNativeImageAsFile(entry.path, entry.name).then(file => {
+                        if (signal && signal.aborted) {
+                            throw new DOMException('导入已中止', 'AbortError');
+                        }
+                        return prepareImageFileForCanvas(file, signal, {
+                            title: file.name || titleHint,
+                            sourceKind: 'paste'
+                        });
+                    })
+                };
+            });
+            await importImageJobsInBatches(fileJobs, { x: worldCoords.x, y: worldCoords.y, isPaste: true, replaceSelected });
+            return { handled: true, imported: true };
+        }
+        if (clipFileRes?.hasImageHint || sawEmptyWebImage) {
+            const reason = clipFileRes?.errorReason || 'empty-image';
+            window.operationLog?.record('粘贴图片', '失败', { reason, formats: clipFileRes?.formats || '' });
+            if (allowFailureToast) {
+                showToast(reason === 'locked'
+                    ? '剪贴板正被其他程序占用，请稍候再按 Ctrl+V 重试'
+                    : '未能从剪贴板读取到完整图片，请在原软件重新复制后再粘贴');
+            }
+            return { handled: true, imported: false };
+        }
+        return { handled: false, imported: false };
+    } catch (clipErr) {
+        if (!canPaste()) return { handled: true, imported: false };
+        if (sawEmptyWebImage) {
+            window.operationLog?.record('粘贴图片', '失败', { reason: 'native-error' });
+            if (allowFailureToast) {
+                showToast('未能从剪贴板读取到完整图片，请在原软件重新复制后再粘贴');
+            }
+            return { handled: true, imported: false };
+        }
+        return { handled: false, imported: false };
+    }
+}
 
+window.scheduleNativeClipboardPasteFallback = function scheduleNativeClipboardPasteFallback() {
+    if (!(window.nativeBridge && typeof window.nativeBridge.isAvailable === 'function' && window.nativeBridge.isAvailable())) return;
+    cancelNativeClipboardPasteFallback();
+    const attempt = { tab: window.canvasTabs.getActiveTab(), ...getPasteWorldCoords(), claimed: false, pending: null };
+    pendingKeyPaste = attempt;
+    nativePasteFallbackTimer = setTimeout(async () => {
+        nativePasteFallbackTimer = null;
+        try {
+            if (!document.hasFocus()) return;
+            if (window.__sketchPadOpen || window.SketchPad?.isOpen?.()) return;
+            if (isPasteEditableElement(document.activeElement) || activeImageImportSession) return;
+            if (typeof canvasCopySession !== 'undefined' && canvasCopySession.prefersNodes()) return;
+            attempt.pending = tryImportNativeClipboardImages({
+                worldCoords: attempt.worldCoords, pasteTab: attempt.tab, attempt
+            });
+            await attempt.pending;
+        } finally {
+            // Pair only a late event for this keypress. The next Ctrl+V gets its own attempt.
+            if (pendingKeyPaste === attempt) setTimeout(() => {
+                if (pendingKeyPaste === attempt) pendingKeyPaste = null;
+            }, 500);
+        }
+    }, 90);
+};
+
+function extractClipboardImageBlobs(clipboardData) {
+    // 必须在任何异步操作（await）前立即同步提取剪贴板图片 Blob：
+    // Chromium / WebView2 会在事件循环交出控制权后销毁 DataTransferItem，导致后续 getAsFile() 返回 null
+    // 注意：clipboardData.items.getAsFile() 与 clipboardData.files[i] 会返回不同的 File 包装实例（引用不相等），不能同时收集后再用 Set 去重
     const syncImageBlobs = [];
+    let sawEmptyWebImage = false;
+    if (!clipboardData) return { syncImageBlobs, sawEmptyWebImage };
     const imageExtPattern = /\.(png|jpe?g|webp|gif|bmp|avif|jfif|svg)$/i;
     const rawItems = clipboardData.items || [];
     for (let i = 0; i < rawItems.length; i++) {
@@ -421,9 +538,13 @@ window.addEventListener('paste', async (e) => {
             try {
                 const blob = item.getAsFile();
                 if (blob && ((blob.type && blob.type.startsWith('image/')) || imageExtPattern.test(blob.name || ''))) {
-                    syncImageBlobs.push(blob);
+                    if (blob.size > 0) syncImageBlobs.push(blob);
+                    else sawEmptyWebImage = true;
+                } else if (item.type && item.type.indexOf('image') !== -1) {
+                    sawEmptyWebImage = true;
                 }
             } catch (blobErr) {
+                sawEmptyWebImage = true;
                 console.warn('提取剪贴板图片Blob失败:', blobErr);
             }
         }
@@ -434,30 +555,95 @@ window.addEventListener('paste', async (e) => {
             const file = rawFiles[i];
             if (!file) continue;
             if ((file.type && file.type.startsWith('image/')) || imageExtPattern.test(file.name || '')) {
-                syncImageBlobs.push(file);
+                if (file.size > 0) syncImageBlobs.push(file);
+                else sawEmptyWebImage = true;
             }
         }
     }
+    return { syncImageBlobs, sawEmptyWebImage };
+}
 
-    const mouseX = (typeof window.currentMouseX === 'number' && Number.isFinite(window.currentMouseX)) ? window.currentMouseX : window.innerWidth / 2;
-    const mouseY = (typeof window.currentMouseY === 'number' && Number.isFinite(window.currentMouseY)) ? window.currentMouseY : window.innerHeight / 2;
-    const worldCoords = typeof screenToWorld === 'function' ? screenToWorld(mouseX, mouseY) : { x: 0, y: 0 };
+function prepareClipboardImagePaste(event, { replaceSelected = false } = {}) {
+    const clipboardData = event?.clipboardData || window.clipboardData;
+    const { syncImageBlobs, sawEmptyWebImage } = extractClipboardImageBlobs(clipboardData);
+    const pasteTab = window.canvasTabs?.getActiveTab?.();
+    const { worldCoords } = getPasteWorldCoords();
 
+    return {
+        hasSyncImages: syncImageBlobs.length > 0,
+        sawEmptyWebImage,
+        async importImages() {
+            if (pasteTab && pasteTab !== window.canvasTabs?.getActiveTab?.()) {
+                showToast('画布已切换，请回到原画布重新粘贴');
+                return { handled: true, imported: false };
+            }
+            if (syncImageBlobs.length > 0) {
+                if (state.clipboard) {
+                    state.clipboard.nodes = [];
+                }
+                const imageJobs = syncImageBlobs.map(blob => ({
+                    x: worldCoords.x,
+                    y: worldCoords.y,
+                    title: blob.name || '粘贴图片',
+                    file: blob,
+                    getSrc: (signal) => prepareImageFileForCanvas(blob, signal, { title: blob.name || '粘贴图片', sourceKind: 'paste' })
+                }));
+                await importImageJobsInBatches(imageJobs, { x: worldCoords.x, y: worldCoords.y, isPaste: true, replaceSelected });
+                return { handled: true, imported: true };
+            }
+            return tryImportNativeClipboardImages({
+                worldCoords,
+                pasteTab,
+                allowFailureToast: true,
+                sawEmptyWebImage,
+                replaceSelected
+            });
+        }
+    };
+}
+window.prepareClipboardImagePaste = prepareClipboardImagePaste;
 
+window.addEventListener('paste', async (e) => {
+    const clipboardData = e.clipboardData || window.clipboardData;
+    const editable = isPasteEditableElement(e.target);
+    if (!clipboardData && !editable) return;
+    cancelNativeClipboardPasteFallback();
+    const attempt = pendingKeyPaste;
+    pendingKeyPaste = null;
+    if (editable) {
+        if (attempt) attempt.claimed = true;
+        return;
+    }
+    const pasteTab = window.canvasTabs.getActiveTab();
+    if (attempt && attempt.tab !== pasteTab) {
+        if (!attempt.claimed) showToast('画布已切换，请回到原画布重新粘贴');
+        attempt.claimed = true;
+        e.preventDefault();
+        return;
+    }
+
+    // === 关键修复：必须在任何异步操作（await）前立即同步提取剪贴板图片 Blob ===
+    const { syncImageBlobs, sawEmptyWebImage } = extractClipboardImageBlobs(clipboardData);
+
+    const { mouseX, mouseY, worldCoords } = attempt || getPasteWorldCoords();
+
+    // 同窗 Ctrl+C 的节点快照不依赖目标画布里的节点编号。刚复制完就粘贴时等待本次快照。
     const rawText = clipboardData.getData('text') || '';
     if (canvasCopySession.prefersNodes() && (!rawText.trim() || window.isCanvasClipboardPending())) {
         e.preventDefault();
+        if (attempt) attempt.claimed = true;
         await window.pasteNodesPackage({ internal: true, targetX: worldCoords.x, targetY: worldCoords.y });
         return;
     }
     if (rawText.trim()) canvasCopySession.release();
 
-
+    // 从另一窗口明确复制的节点包优先于普通文字。
     const isNodePackage = rawText.trim().startsWith('<!-- KAGUYA_CANVAS_NODES -->') ||
         (typeof window.parseCanvasNodesPayload === 'function' && !!window.parseCanvasNodesPayload(rawText));
 
     if (isNodePackage) {
         e.preventDefault();
+        if (attempt) attempt.claimed = true;
         const payload = window.parseCanvasNodesPayload?.(rawText);
         if (!payload) { showToast('复制的节点包无法读取'); return; }
         if (typeof window.pasteNodesPackage === 'function') {
@@ -466,12 +652,14 @@ window.addEventListener('paste', async (e) => {
         }
     }
 
-
+    // 优先导入粘贴事件实际提供的图片。
     if (syncImageBlobs.length > 0) {
-
+        // 外部图片粘贴（如微信截图、Snipaste、浏览器复制图片等）：优先直接导入为新图片节点！
         e.preventDefault();
+        if (attempt?.claimed) return;
+        if (attempt) attempt.claimed = true;
         if (state.clipboard) {
-
+            // 清理内部旧的节点缓存，避免后续按键发生混淆
             state.clipboard.nodes = [];
         }
         const imageJobs = syncImageBlobs.map(blob => ({
@@ -485,51 +673,18 @@ window.addEventListener('paste', async (e) => {
         return;
     }
 
-
-    if (window.nativeBridge && typeof window.nativeBridge.isAvailable === 'function' && window.nativeBridge.isAvailable() && typeof window.readNativeImageAsFile === 'function') {
-        const pasteTab = window.canvasTabs.getActiveTab();
-        const canPaste = () => {
-            if (pasteTab === window.canvasTabs.getActiveTab()) return true;
-            showToast('画布已切换，请回到原画布重新粘贴');
-            return false;
-        };
-        try {
-            const clipFileRes = await window.nativeBridge.request('getClipboardImageFiles', {}, { timeoutMs: 4000 });
-            if (!canPaste()) return;
-            const clipFiles = (clipFileRes && Array.isArray(clipFileRes.files)) ? clipFileRes.files.filter(f => f && f.path) : [];
-            if (clipFiles.length > 0) {
-                e.preventDefault();
-                if (state.clipboard) {
-                    state.clipboard.nodes = [];
-                }
-                const fileJobs = clipFiles.map(entry => {
-                    const titleHint = entry.name || '粘贴图片';
-                    return {
-                        x: worldCoords.x,
-                        y: worldCoords.y,
-                        title: titleHint,
-                        file: { size: Number(entry.size || 0) || 0 },
-                        getSrc: (signal) => window.readNativeImageAsFile(entry.path, entry.name).then(file => {
-                            if (signal && signal.aborted) {
-                                throw new DOMException('导入已中止', 'AbortError');
-                            }
-                            return prepareImageFileForCanvas(file, signal, {
-                                title: file.name || titleHint,
-                                sourceKind: 'paste'
-                            });
-                        })
-                    };
-                });
-                await importImageJobsInBatches(fileJobs, { x: worldCoords.x, y: worldCoords.y, isPaste: true });
-                return;
-            }
-        } catch (clipErr) {
-            if (!canPaste()) return;
-
-        }
+    // WebView 没收到完整图片时，尝试读取宿主剪贴板中的文件列表或原生位图（支持重试与透明通道）。
+    const nativePasteResult = await (attempt?.pending || tryImportNativeClipboardImages({
+        worldCoords, pasteTab, attempt,
+        allowFailureToast: true,
+        sawEmptyWebImage
+    }));
+    if (nativePasteResult.handled || pasteTab !== window.canvasTabs.getActiveTab()) {
+        e.preventDefault();
+        return;
     }
 
-
+    // 外部纯文本。
     if (rawText && rawText.trim().length > 0) {
         e.preventDefault();
         createNode({ x: worldCoords.x, y: worldCoords.y, title: '文本便签', type: 'text', content: rawText, _autoSize: true });
@@ -537,7 +692,7 @@ window.addEventListener('paste', async (e) => {
         return;
     }
 
-
+    // 保留旧操作直接指定节点编号的入口。
     if (state.clipboard?.nodes && state.clipboard.nodes.length > 0 && typeof window.pasteDirectNodesAtCursor === 'function') {
         e.preventDefault();
         window.pasteDirectNodesAtCursor({ mouseX, mouseY });
@@ -635,8 +790,8 @@ container.addEventListener('drop', async (e) => {
             }
         }
     } catch(err) {
-
-
+        // 拖入普通文本时 JSON.parse 必然失败，属预期；但后续导入流程抛错也会落到这里，
+        // 静默会让问题完全不可见，至少留一条告警便于诊断
         console.warn('[drag-paste] 处理拖放数据失败:', err);
     }
 
@@ -648,6 +803,15 @@ container.addEventListener('drop', async (e) => {
                 showOpenWorkspacePending?.('正在导入拖入的画布...');
                 await loadWorkspaceFile(file);
             }
+            return;
+        }
+
+        const presetFiles = files.filter(file => window.isPresetPackageFile?.(file) || /\.kagycfg$/i.test(file.name || ''));
+        if (presetFiles.length > 0) {
+            if (presetFiles.length > 1) {
+                showToast?.('一次仅支持导入一个预设包，已打开第一个', 3000);
+            }
+            await window.importPresetPackageFile?.(presetFiles[0]);
             return;
         }
 

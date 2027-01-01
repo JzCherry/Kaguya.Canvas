@@ -127,12 +127,12 @@ namespace KaguyaCanvasHost
                         Pin(id);
                         return r.Folder;
                     }
-                    catch (Exception) {   }
+                    catch (Exception) { /* Never overwrite a suspect folder. */ }
                 }
                 string next = prefix + "-" + Guid.NewGuid().ToString("N");
                 string target = Path.Combine(root,next);
                 if (Directory.Exists(target) || File.Exists(Map(next))) throw new IOException();
-
+                // Write ownership before extraction. An interrupted copy cannot authorize deleting extra files.
                 var lines = new[] { target }.Concat(expected.Select(pair => pair.Value + " " + pair.Key));
                 VersionStore.AtomicWrite(Map(next),Encoding.UTF8.GetBytes(string.Join("\n",lines)));
                 Directory.CreateDirectory(target);

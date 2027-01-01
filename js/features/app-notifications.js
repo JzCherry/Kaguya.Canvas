@@ -1,4 +1,4 @@
-
+// 系统通知和标签页提示不参与生图任务的成功判定。
 CanvasBus.on(CanvasEvents.GENERATION_COMPLETED, ({ status, message }) => {
     const pending = window.notifyGenerationResult?.(status, { message });
     pending?.catch?.(error => console.warn('系统通知发送失败', error?.name));

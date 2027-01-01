@@ -1,4 +1,4 @@
-
+// Lovart uses the authorized Codex connection. It is an image channel, never a language model.
 window.lovartDrawing = (() => {
     const prefix = 'local-agent:lovart:';
     const is = id => typeof id === 'string' && id.startsWith(prefix);
@@ -32,7 +32,7 @@ window.lovartDrawing = (() => {
         return pending;
     }
 
-
+    // Only keep public labels and the choices supported by the drawing controls.
     async function describe(id, signal) {
         if (specs.has(id)) return specs.get(id);
         const current = await list();
@@ -167,7 +167,7 @@ window.lovartDrawing = (() => {
     async function generate(job) {
         const { prompt, images, controller: { signal }, lovart: { batch, accepted } } = job;
         const { fields, owner } = batch;
-
+        // Serialize only submission until the canvas has a project. Each cell owns its own receipt.
         const submit = () => localAgent.lovartRequest('lovartSubmit',
             { ...fields, prompt, images, project: projects.get(owner) || '' }, signal);
         let data;

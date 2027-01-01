@@ -20,7 +20,18 @@ internal sealed partial class CanvasForm
         public string TabId { get; init; } = string.Empty;
         public int OutputWidth { get; init; }
         public int OutputHeight { get; init; }
-        public string Status { get; set; } = "running";
+        public volatile string Status = "running"; // running | success | error
+
+        public bool TryFail(string message)
+        {
+            lock (this)
+            {
+                if (Status != "running") return false;
+                Error = message;
+                Status = "error";
+                return true;
+            }
+        }
         public string Error { get; set; } = string.Empty;
         public string OutputFilename { get; set; } = string.Empty;
         public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
@@ -30,12 +41,12 @@ internal sealed partial class CanvasForm
     {
         public int Port { get; init; }
         public HttpListener? Listener { get; set; }
-        public string NodeId { get; set; } = string.Empty;
-        public string TabId { get; set; } = string.Empty;
+        public string NodeId { get; init; } = string.Empty;
+        public string TabId { get; init; } = string.Empty;
         public string Title { get; set; } = "转接";
         public string Model { get; set; } = string.Empty;
         public string ModelName { get; set; } = string.Empty;
-        public string Status { get; set; } = "stopped";
+        public string Status { get; set; } = "stopped"; // running | conflict | stopped
         public string Error { get; set; } = string.Empty;
         public readonly object DataLock = new();
         public readonly Dictionary<string, byte[]> Uploads = new(StringComparer.OrdinalIgnoreCase);
@@ -85,7 +96,7 @@ internal sealed partial class CanvasForm
         }
     }
 
-    private static void CloseRelayListener(RelayPortEntry entry)
+    private void CloseRelayListener(RelayPortEntry entry)
     {
         try
         {
@@ -100,12 +111,22 @@ internal sealed partial class CanvasForm
         }
         foreach (var job in entry.Jobs.Values)
         {
-            if (job.Status == "running")
-            {
-                job.Status = "error";
-                job.Error = "转接节点已关闭或画布已切换";
-            }
+            CancelRelayJob(job, "转接节点已关闭或画布已切换");
         }
+    }
+
+    private void CancelRelayJob(RelayJobEntry job, string reason)
+    {
+        if (!job.TryFail(reason) || IsDisposed || Disposing || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (!IsDisposed && !Disposing && webView.CoreWebView2 != null)
+                    SendNativeEvent("comfyRelayCancel", new { promptId = job.PromptId, port = job.Port, nodeId = job.NodeId });
+            }));
+        }
+        catch (InvalidOperationException) { /* Window already closed. */ }
     }
 
     private object SyncComfyRelayServers(JsonElement root)
@@ -148,7 +169,7 @@ internal sealed partial class CanvasForm
 
             foreach (var item in desired)
             {
-
+                // 同一个激活标签页内若两个节点填了相同端口，后者标记为冲突
                 if (!activePorts.Add(item.port))
                 {
                     resultStatuses.Add(new
@@ -164,11 +185,10 @@ internal sealed partial class CanvasForm
                 }
 
                 if (_relayPorts.TryGetValue(item.port, out RelayPortEntry? existing)
+                    && existing.TabId == tabId && existing.NodeId == item.nodeId
                     && existing.Listener != null
                     && existing.Listener.IsListening)
                 {
-                    existing.NodeId = item.nodeId;
-                    existing.TabId = tabId;
                     existing.Title = item.title;
                     existing.Model = item.model;
                     existing.ModelName = item.modelName;
@@ -240,7 +260,7 @@ internal sealed partial class CanvasForm
                 }
             }
 
-
+            // 停止并释放不再属于当前激活标签页的所有端口
             var stalePorts = _relayPorts.Keys.Where(p => !activePorts.Contains(p)).ToList();
             foreach (int stalePort in stalePorts)
             {
@@ -274,6 +294,7 @@ internal sealed partial class CanvasForm
             return new { ok = false, message = "Relay job not found" };
         }
 
+        if (job.Status != "running") return new { ok = false, message = job.Error };
         if (status == "success")
         {
             try
@@ -304,30 +325,30 @@ internal sealed partial class CanvasForm
 
                 if (rawBytes == null || rawBytes.Length == 0)
                 {
-                    job.Status = "error";
-                    job.Error = "画布未返回有效的图片数据";
+                    job.TryFail("画布未返回有效的图片数据");
                     return new { ok = false, message = job.Error };
                 }
 
                 byte[] finalPng = EnsureExactPngBytes(rawBytes, job.OutputWidth, job.OutputHeight);
                 string shortId = promptId.Length >= 8 ? promptId[..8] : promptId;
                 string filename = $"photon-{shortId}.png";
-                SaveRelayCappedBytes(entry.Outputs, entry.OutputOrder, entry.DataLock, $"photon/{filename}", finalPng, 16);
-                job.OutputFilename = filename;
-                job.Status = "success";
-                job.Error = string.Empty;
+                lock (job)
+                {
+                    if (job.Status != "running") return new { ok = false, message = job.Error };
+                    SaveRelayCappedBytes(entry.Outputs, entry.OutputOrder, entry.DataLock, $"photon/{filename}", finalPng, 16);
+                    job.OutputFilename = filename;
+                    job.Status = "success";
+                }
                 return new { ok = true, filename, bytes = finalPng.Length };
             }
             catch (Exception ex)
             {
-                job.Status = "error";
-                job.Error = $"处理输出图片失败：{ex.Message}";
+                job.TryFail($"处理输出图片失败：{ex.Message}");
                 return new { ok = false, message = job.Error };
             }
         }
 
-        job.Status = "error";
-        job.Error = string.IsNullOrWhiteSpace(error) ? "画布生图失败" : error;
+        job.TryFail(string.IsNullOrWhiteSpace(error) ? "画布生图失败" : error);
         return new { ok = true };
     }
 
@@ -504,12 +525,15 @@ internal sealed partial class CanvasForm
             string checkpoint = string.Empty;
             string imageName = string.Empty;
             string maskName = string.Empty;
+            bool expectsImage = false, expectsMask = false;
             int outW = 0, outH = 0, latentW = 0, latentH = 0;
 
             foreach (JsonProperty prop in wf.EnumerateObject())
             {
                 if (prop.Value.ValueKind != JsonValueKind.Object) continue;
                 string classType = ReadJsonString(prop.Value, "class_type");
+                expectsImage |= classType == "LoadImage";
+                expectsMask |= classType == "LoadImageMask";
                 if (!prop.Value.TryGetProperty("inputs", out JsonElement inputs) || inputs.ValueKind != JsonValueKind.Object) continue;
 
                 if (classType == "CheckpointLoaderSimple")
@@ -556,6 +580,12 @@ internal sealed partial class CanvasForm
 
             byte[]? srcBytes = GetRelayStoredBytes(entry.Uploads, entry.DataLock, imageName);
             byte[]? maskBytes = GetRelayStoredBytes(entry.Uploads, entry.DataLock, maskName);
+            if (((expectsImage || expectsMask) && srcBytes == null) || (expectsMask && maskBytes == null))
+            {
+                string missing = srcBytes == null ? "原图" : "蒙版";
+                WriteRelayJson(resp, 400, new { error = new { type = "invalid_prompt", message = $"找不到{missing}，请重新上传后再提交。" } });
+                return;
+            }
             string mode = (srcBytes != null && maskBytes != null) ? "fill" : (srcBytes != null ? "expand" : "create");
 
             if (outW <= 0 || outH <= 0)
@@ -611,10 +641,10 @@ internal sealed partial class CanvasForm
 
             BeginInvoke(new Action(() =>
             {
-                if (IsDisposed || Disposing || webView.CoreWebView2 == null)
+                if (job.Status != "running") return;
+                if (entry.Listener == null || IsDisposed || Disposing || webView.CoreWebView2 == null)
                 {
-                    job.Status = "error";
-                    job.Error = "画布窗口尚未就绪";
+                    job.TryFail("转接节点已关闭或画布窗口尚未就绪");
                     return;
                 }
                 SendNativeEvent("comfyRelayPrompt", payload);
@@ -656,23 +686,7 @@ internal sealed partial class CanvasForm
                         string id = idEl.GetString() ?? string.Empty;
                         if (!string.IsNullOrEmpty(id) && entry.Jobs.TryGetValue(id, out RelayJobEntry? job))
                         {
-                            if (job.Status == "running")
-                            {
-                                job.Status = "error";
-                                job.Error = "任务已取消";
-                                BeginInvoke(new Action(() =>
-                                {
-                                    if (!IsDisposed && !Disposing && webView.CoreWebView2 != null)
-                                    {
-                                        SendNativeEvent("comfyRelayCancel", new
-                                        {
-                                            promptId = id,
-                                            port = entry.Port,
-                                            nodeId = job.NodeId
-                                        });
-                                    }
-                                }));
-                            }
+                            CancelRelayJob(job, "任务已取消");
                         }
                     }
                 }
@@ -699,7 +713,7 @@ internal sealed partial class CanvasForm
                 if (entry.Jobs.TryGetValue(id, out RelayJobEntry? job))
                 {
                     object? h = BuildRelayHistoryEntry(job);
-
+                    // 运行中必须返回 {}，绝不包含 prompt_id 键
                     if (h != null) history[id] = h;
                 }
             }
@@ -826,21 +840,18 @@ internal sealed partial class CanvasForm
         if (string.IsNullOrEmpty(key)) return null;
         lock (sync)
         {
+            key = key.Replace('\\', '/');
             if (store.TryGetValue(key, out byte[]? b)) return b;
-            string name = Path.GetFileName(key);
-            if (!string.IsNullOrEmpty(name))
+            if (key.Contains('/')) return null;
+            // Some clients send only a basename. Never guess between matching folders.
+            byte[]? found = null;
+            foreach (var kv in store)
             {
-                if (store.TryGetValue(name, out byte[]? b2)) return b2;
-                string suffix = "/" + name;
-                foreach (var kv in store)
-                {
-                    if (kv.Key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return kv.Value;
-                    }
-                }
+                if (!kv.Key.EndsWith("/" + key, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found != null) return null;
+                found = kv.Value;
             }
-            return null;
+            return found;
         }
     }
 

@@ -1,4 +1,4 @@
-
+// === Canvas theme picker ===
 (function initCanvasThemes() {
     const STORAGE_KEY = 'kaguya_canvas_theme_v1';
     const COLDGRID_SETTINGS_KEY = 'kaguya_coldgrid_theme_settings_v1';
@@ -69,7 +69,9 @@
 
     function writeStoredTheme(themeId) {
         try {
+            const prev = localStorage.getItem(STORAGE_KEY);
             localStorage.setItem(STORAGE_KEY, themeId);
+            if (prev !== themeId) window.scheduleGDriveAutoBackup?.();
         } catch (e) {}
     }
 
@@ -103,7 +105,10 @@
 
     function writeStoredColdgridSettings() {
         try {
-            localStorage.setItem(COLDGRID_SETTINGS_KEY, JSON.stringify(coldgridSettings));
+            const serialized = JSON.stringify(coldgridSettings);
+            const prev = localStorage.getItem(COLDGRID_SETTINGS_KEY);
+            localStorage.setItem(COLDGRID_SETTINGS_KEY, serialized);
+            if (prev !== serialized) window.scheduleGDriveAutoBackup?.();
         } catch (e) {}
     }
 
@@ -345,11 +350,26 @@
         if (panelEl?.classList.contains('show')) positionPanel(lastAnchor);
     });
 
+    function reloadCanvasThemeFromStorage() {
+        currentThemeId = readStoredTheme();
+        coldgridSettings = readStoredColdgridSettings();
+        applyCanvasTheme(currentThemeId, { persist: false, toast: false });
+        updateColdgridControls();
+    }
+
+    window.addEventListener('storage', event => {
+        if (event.storageArea === localStorage && (!event.key || event.key === STORAGE_KEY || event.key === COLDGRID_SETTINGS_KEY)) {
+            reloadCanvasThemeFromStorage();
+        }
+    });
+
     window.applyCanvasTheme = applyCanvasTheme;
     window.openCanvasThemePicker = openCanvasThemePicker;
     window.toggleCanvasThemePicker = toggleCanvasThemePicker;
     window.closeCanvasThemePicker = closeCanvasThemePicker;
     window.getColdgridThemeSettings = () => ({ ...coldgridSettings });
+    window.getCurrentCanvasThemeId = () => currentThemeId;
+    window.reloadCanvasThemeFromStorage = reloadCanvasThemeFromStorage;
     window.getCanvasThemes = () => THEMES.map(theme => ({ ...theme }));
 
     applyCanvasTheme(currentThemeId, { persist: false, toast: false });

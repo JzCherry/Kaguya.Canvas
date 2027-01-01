@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 namespace KaguyaCanvasHost;
 
-
+// Downloads, imported paths and legacy files do not establish ownership.
 internal static class ManagedImageCache
 {
     internal sealed record Receipt(string Name, string Kind, long Created, long Modified, long Length, string Digest);
@@ -101,11 +101,11 @@ internal static class ManagedImageCache
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-
+            // A cache without a receipt is retained.
         }
     }
 
-
+    // 始终删除核对过的那个文件。先读后按路径删除会误删期间换入的同名文件。
     [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern Microsoft.Win32.SafeHandles.SafeFileHandle OpenCacheFile(string path, uint access, uint share,
         IntPtr security, uint disposition, uint flags, IntPtr template);
@@ -141,7 +141,7 @@ internal static class ManagedImageCache
     {
         string directory = Path.GetFullPath(Path.Combine(temp, "staging"));
         var total = CleanDirectory(data, temp, directory, kind, cutoff, keep, hasExclusiveProfile);
-
+        // 剪贴板与 PS 的临时副本只在明确恢复出厂时回收，日常过期清理不改变外部引用。
         if (kind != "factory") return total;
         string root = Path.GetFullPath(Path.Combine(temp, "PhotoshopImport"));
         if (keep.Contains(root) || !Directory.Exists(root)) return total;
@@ -184,7 +184,7 @@ internal static class ManagedImageCache
                     Convert.ToHexString(SHA256.HashData(input)) != receipt.Digest) continue;
                 using FileStream record = OpenForRemoval(recordPath);
                 if (record.Length > 4096 || JsonSerializer.Deserialize<Receipt>(record) != receipt) continue;
-
+                // 核验大图时可能有新实例切入，共用资料后停止本批清理。
                 if (!hasExclusiveProfile()) return (deleted, bytes, failed + 1);
                 MarkForRemoval(input);
                 deleted++;

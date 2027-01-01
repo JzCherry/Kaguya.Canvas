@@ -1,4 +1,4 @@
-
+// 辉夜姬.Canvas - AI 绘图节点参数菜单与预设收藏夹管理模块 (node-ai-favorites.js)
 
 function buildAIParamMenu(className, label, value, options) {
         const currentValue = value == null ? '' : String(value);
@@ -599,7 +599,7 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
             { value: 'sync', label: '同步' }
         ];
 
-
+        // 模型选项分组
         const groupedModels = {};
         candidateModels.forEach(m => {
             const group = m.group || '其他模型';
@@ -830,7 +830,7 @@ function openAIParamFavoriteEditModal(favoriteId, sourceNode) {
                     return;
                 }
                 draft[field] = val;
-
+                // 如果改变了 GPT 模型的比例，连动更新尺寸
                 const isGPT = typeof window.isGPTImageModel === 'function' && window.isGPTImageModel(draft.model);
                 if (field === 'aspectRatio' && isGPT) {
                     bodyEl.innerHTML = renderEditBody();

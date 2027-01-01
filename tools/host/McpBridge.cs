@@ -154,8 +154,8 @@ internal sealed partial class CanvasForm
 
     private static bool IsAllowedMcpOrigin(string? originHeader)
     {
-
-
+        // Reject any browser cross-origin request (including Origin: null from sandboxed iframes).
+        // Native MCP clients do not send an Origin header.
         return string.IsNullOrWhiteSpace(originHeader);
     }
 
@@ -293,7 +293,7 @@ internal sealed partial class CanvasForm
 
                 if (!hasId)
                 {
-
+                    // JSON-RPC notification (e.g. notifications/initialized)
                     response.StatusCode = 202;
                     response.Close();
                     return;
@@ -346,7 +346,7 @@ internal sealed partial class CanvasForm
                     if (toolName == "capture_canvas_screenshot")
                     {
                         string screenshotResultJson = await CaptureMcpScreenshotResultAsync();
-
+                        // Record in frontend MCP operation log asynchronously (swallow errors safely)
                         _ = SendMcpBridgeRequestAsync("record_external_log", JsonSerializer.Serialize(new
                         {
                             toolName = "capture_canvas_screenshot",

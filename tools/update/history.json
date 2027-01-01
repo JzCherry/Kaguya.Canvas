@@ -1,5 +1,16 @@
 [
   {
+    "version": "27.1.1",
+    "items": [
+      { "id": "preset-package", "kind": "新增", "area": "预设包分发与导入", "text": "支持导出与拖入导入 .kagycfg 预设包，按分组勾选配置并支持自定义覆盖敏感密钥，强制排除本机路径与个人记录；导入时提供双端差异对比及合并或完全替换模式。", "level": "featured" },
+      { "id": "yanzu-api-adapter", "kind": "新增", "area": "生图接口兼容", "text": "新增独立彦祖 API（api.yanzuai.xyz）生图适配，支持异步任务轮询、原单回执恢复、nano-banana-3 模型映射及备用地址回退。", "level": "featured" },
+      { "id": "batch-concurrency-perf", "kind": "优化", "area": "并发与缓存性能", "text": "桌面端升级多端口本地代理池以解除大批量并发生图连接瓶颈，同节点任务按序入队并复用早期预览缓存，减少重复解码与落盘。", "level": "featured" },
+      { "id": "cloud-sync-and-paths", "kind": "优化", "area": "云同步与默认路径", "text": "补齐 Dock 自定义、主题透明度、模型分类、图片处理预设及多项界面偏好的云同步与防抖自动备份；手动与自动下载默认指向系统真实桌面，导出备份支持弹窗选择保存位置。" },
+      { "id": "hud-and-ui-polish", "kind": "优化", "area": "版本标识与界面细节", "text": "启用 vYY.M.N 三段式版本号，左下角版本与当前 API 标识改为淡态常显并适配历史侧栏让位；修复多处设置卡片圆角与分隔线细节，优化 Gemini 自动比例在 1:1 参考图下的传参。" },
+      { "id": "paste-sketch-stability", "kind": "修复", "area": "剪贴板与多项稳定性", "text": "修复 Photoshop 复制图片偶发无法粘贴、提示词框粘贴图片误入编辑器、发送生成后提示词框被压缩、Gemini 伴随文本与思考片段混入预览、保存工程后图片无法重进草图模式，以及更新回退后重下与 ComfyUI 转接隔离等问题。" }
+    ]
+  },
+  {
     "version": "9.3",
     "items": [
       { "id": "in-place-update-swap", "kind": "新增", "area": "程序更新", "text": "桌面更新改为原地替换当前程序文件并自动重启验收，失败时自动回滚；原版本文件自动归档至程序缓存目录，桌面快捷方式保持稳定名称无需反复重建。", "level": "featured" },

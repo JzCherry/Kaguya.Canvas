@@ -1,4 +1,4 @@
-
+// 操作记录和生成历史分开。跳转与键盘撤销、重做共用文档提交入口。
 CanvasBus.on(CanvasEvents.CANVAS_HISTORY_CHANGED, ({ restored, toast }) => {
     if (restored) window.renderOperationHistory?.();
     else window.refreshOperationHistoryIfVisible?.();
@@ -9,7 +9,7 @@ window.undo = function undo() {
     window.flushCanvasTextEdit();
     if (typeof window.stopActiveAlignAnimation === 'function') window.stopActiveAlignAnimation();
     if (window.historyIndex > 0) {
-
+        // 快照名称记录生成该版本的操作，撤销提示应取离开的版本。
         const entry = window.historyStates[window.historyIndex];
         const label = entry?.label ? `撤销：${entry.label}` : '撤销操作';
         return applyCanvasHistoryIndex(window.historyIndex - 1, { toast: label, actionLabel: '撤销' });
@@ -32,12 +32,12 @@ window.redo = function redo() {
     }
 };
 
-
+// === 历史生成记录系统 ===
 const historyKey = 'ai_generation_history';
 const historyMarkerKey = 'canvas_write_' + historyKey;
 let observedHistoryMarker;
 
-
+// 从磁盘读回的旧图片可能超过现行压缩上限。迁移和后续编辑原样保留这些字段。
 const persistedHistoryItems = new WeakSet();
 function isHistoryRecord(row) {
     return row && typeof row === 'object' && !Array.isArray(row);
@@ -45,8 +45,8 @@ function isHistoryRecord(row) {
 
 function readStoredHistory(marker, hadRecords = false) {
     const raw = localStorage.getItem(historyKey);
-
-
+    // 已登记的历史即使清空也应是 []。暂时读不到时，不能用空列表覆盖原件或消费关页暂存。
+    // 旧记录可能没有同步标记。已读过非空列表或键仍在时，暂时的空读不能视为首次使用。
     if (raw === null && marker === null && !hadRecords && !Object.hasOwn(localStorage, historyKey)) return [];
     const records = JSON.parse(raw);
     if (!Array.isArray(records) || !records.every(isHistoryRecord)) {
@@ -314,12 +314,14 @@ function getHistorySidebarWidth() {
 
 function updateHistoryKeyIndicator(isShowing) {
     const sidebar = document.getElementById('history-sidebar');
+    const versionDisplay = document.getElementById('canvas-version-display');
     const keyIndicator = document.getElementById('key-indicator');
     const shortcutTips = document.getElementById('shortcut-tips-bar');
     const visible = typeof isShowing === 'boolean' ? isShowing : !!(sidebar && sidebar.classList.contains('show'));
-
-
+    // 让位量写入 CSS 变量，由样式层用 transform: translateX() 位移，
+    // 避免直接改 left 触发整条 HUD 的布局回流
     const shiftX = visible ? getHistorySidebarWidth() : 0;
+    if (versionDisplay) versionDisplay.style.setProperty('--hud-shift-x', `${shiftX}px`);
     if (keyIndicator) keyIndicator.style.setProperty('--hud-shift-x', `${shiftX}px`);
     if (shortcutTips) shortcutTips.style.setProperty('--hud-shift-x', `${shiftX}px`);
 }
@@ -327,7 +329,13 @@ function updateHistoryKeyIndicator(isShowing) {
 function applyHistorySidebarWidth(width, persist = false) {
     const nextWidth = clampHistorySidebarWidth(width);
     document.documentElement.style.setProperty('--history-sidebar-width', `${nextWidth}px`);
-    if (persist) safeLocalStorageSet('history_sidebar_width', String(nextWidth));
+    if (persist) {
+        const prev = localStorage.getItem('history_sidebar_width');
+        const nextStr = String(nextWidth);
+        if (safeLocalStorageSet('history_sidebar_width', nextStr) && prev !== nextStr) {
+            window.scheduleGDriveAutoBackup?.();
+        }
+    }
     updateHistoryKeyIndicator();
     return nextWidth;
 }
@@ -380,10 +388,10 @@ function initHistorySidebarInteractions() {
     if (sidebar && sidebar.dataset.interactionReady === 'true') return;
     if (sidebar) sidebar.dataset.interactionReady = 'true';
 
-
+    // 初始化时根据持久化状态设置一次模式
     setHistoryDisplayMode(getHistoryDisplayMode(), { persist: false, toast: false });
 
-
+    // 边缘感应层事件
     if (edgeTrigger) {
         edgeTrigger.addEventListener('mouseenter', () => {
             if (historyDisplayMode !== 'autohide') return;
@@ -404,7 +412,7 @@ function initHistorySidebarInteractions() {
         });
     }
 
-
+    // 侧栏本身的进入与移出事件
     if (sidebar) {
         sidebar.addEventListener('mouseenter', () => {
             if (historyEdgeHoverTimer) {
@@ -423,7 +431,7 @@ function initHistorySidebarInteractions() {
         });
     }
 
-
+    // 全局鼠标指针靠近左边缘的探测 (用于弥补极薄热区手感)
     window.addEventListener('pointermove', (e) => {
         if (historyDisplayMode !== 'autohide') return;
         if (e.clientX <= 14 && e.clientY > 0 && e.clientY < window.innerHeight) {
@@ -443,7 +451,7 @@ function initHistorySidebarInteractions() {
         }
     }, { passive: true });
 
-
+    // 全局拖拽保护：从历史侧栏往画布拖拽图片时绝对不收起侧栏
     window.addEventListener('dragstart', (e) => {
         if (sidebar && sidebar.contains(e.target)) {
             isHistoryDragging = true;
@@ -463,7 +471,7 @@ function initHistorySidebarInteractions() {
         }
     });
 
-
+    // 右键上下文菜单点击切换模式
     if (menu) {
         menu.addEventListener('click', (e) => {
             const item = e.target.closest('.menu-item');
@@ -475,7 +483,7 @@ function initHistorySidebarInteractions() {
             menu.style.display = 'none';
         });
 
-
+        // 点击页面其他位置关闭该右键菜单
         window.addEventListener('pointerdown', (e) => {
             if (menu.style.display === 'block' && !menu.contains(e.target)) {
                 menu.style.display = 'none';
@@ -540,12 +548,12 @@ function getHistoryGroupStatus(group) {
     return 'success';
 }
 
-
+// 只登记这一页的增改，不能提前把超出上限的旧项标成手动删除。
 function currentHistoryLimit() {
     return getHistoryLimit() ?? window.appSettings.maxHistoryImages;
 }
 
-
+// 生成中只属于发起任务的窗口，不写入正文、关页暂存或其他窗口的合并基线。
 const runningHistoryItems = new Map();
 
 function pushGenerationHistoryItem(item) {
@@ -597,7 +605,7 @@ function getHistoryGroups() {
     return groups;
 }
 
-
+// 卡片只存编号。复制、下载和拖动时才提取原图，列表刷新不序列化整批图片。
 function runHistoryImageAction(button, action) {
     const card = button.closest('.history-thumb-wrap');
     const item = findHistoryItemById(card.dataset.id);
@@ -805,7 +813,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let lastRenderedGenerationHistoryHtml = '';
-
+// 列表更新是写入完成后的显示操作。失败时保留落盘结果，下次展开仍可重画。
 function redrawHistoryList() {
     try { renderHistoryList(); }
     catch (error) { console.warn('历史列表刷新失败', error?.name); }
@@ -981,7 +989,7 @@ async function exportHistoryDebugText(id) {
     const blob = new Blob([resolveHistoryDebugText(item)], { type: 'text/plain;charset=utf-8' });
     try {
         if (typeof saveBlobWithConfiguredPath === 'function') {
-            await saveBlobWithConfiguredPath(blob, getHistoryDebugFilename(item), storageConfig.manualDownloadPath || '');
+            await saveBlobWithConfiguredPath(blob, getHistoryDebugFilename(item), typeof window.getEffectiveManualDownloadPath === 'function' ? window.getEffectiveManualDownloadPath() : (storageConfig.manualDownloadPath || ''));
         } else {
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -1018,7 +1026,7 @@ function compactHistoryValueForStorage(value, options = {}) {
 function compactHistoryItemForStorage(item) {
     const compact = { ...item };
     compact.url = compactHistoryValueForStorage(compact.url || '');
-
+    // 旧存储需限制大小。数据库保留独立生成的缩略图，原图仍由工程管理。
     compact.thumb = historyMode === 'legacy' || item.thumb === item.url
         ? compactHistoryValueForStorage(item.thumb || '', { maxLength: 80000 })
         : (item.thumb || '');
@@ -1087,7 +1095,7 @@ async function sendHistoryDebugToCanvas(id) {
     if (!imageNode && (getHistoryImageUrl(item) || getHistoryThumbUrl(item))) {
         const options = await prepareHistoryImageNode(item, topLeft);
         if (window.canvasTabs.getActiveTab() !== owner || !findHistoryItemById(id)) return;
-
+        // 等待缩略图时可能从别的入口放入同一图片。
         imageNode = findHistoryImageNode(item);
         if (!imageNode && options) {
             imageNode = buildCanvasNode(options);
@@ -1160,8 +1168,8 @@ function handleHistoryItemClick(event, id) {
 let saveHistoryTimeout = null;
 let saveHistoryIdleId = null;
 let historyMode = 'loading';
-
-
+// 缩略图和调试文本可能很长。缓存只覆盖字段全是原始值的记录，
+// 不用对象身份推断内容没变。旧格式含嵌套数据时仍走完整序列化。
 const historyEncodings = new WeakMap();
 function historyRowValue(item, stored, encoded) {
     const keys = Object.keys(stored);
@@ -1195,7 +1203,7 @@ function indexHistory(items) {
     return rows;
 }
 
-
+// 退出时不能等待跨页队列。每页只暂存自己的变化，独立于配置导出和备份的键名范围。
 const historyPendingPrefix = 'canvas_history_pending_';
 let historyRetry = false;
 let historyWakeDuringSave = false;
@@ -1223,12 +1231,12 @@ function stageHistoryChanges() {
     safeLocalStorageSet(historyPendingPrefix + Date.now() + '_' + token, JSON.stringify({ edits, removed }));
 }
 
-
+// 在同一把历史写入锁里合并。更新不能复活别的页面已删除的记录。
 function readHistoryBatches(records, keys, consumed = null) {
     for (const key of keys) {
         const raw = localStorage.getItem(key);
         if (!raw) continue;
-
+        // 一份损坏的暂存不应阻止其他窗口正常保存。仅明确清空历史时一并移除。
         let batch;
         try { batch = JSON.parse(raw); } catch { continue; }
         if (!Array.isArray(batch?.edits) || !Array.isArray(batch.removed) ||
@@ -1249,7 +1257,7 @@ function readHistoryBatches(records, keys, consumed = null) {
     return records;
 }
 
-
+// 旧浏览器尚未启用数据库时沿用逐页锁。已完成迁移的设备不能回写另一份历史。
 const historyDatabaseMarker = 'database-v1';
 let historyWriteNotice = false;
 function historyWriteProblem(error) {
@@ -1262,7 +1270,7 @@ function historyWriteProblem(error) {
 function databaseRows(records, local) {
     const rows = new Map();
     for (const [id, value] of records) {
-
+        // 仅合并路径复用相同的正文。磁盘清理仍独立解析数据库快照。
         const known = local?.get(id);
         if (known && known.value === value) {
             rows.set(id, known);
@@ -1301,17 +1309,17 @@ async function initializeHistoryStore() {
         }
         return { rows: [...stored], raw };
     });
-
+    // 已在同一事务读回所有迁移记录，提交后只释放内容未变化的旧正文。
     const latest = localStorage.getItem(historyKey);
     if (latest !== null && latest !== initial.raw) throw new Error('迁移期间旧历史发生变化');
     if (latest !== null) localStorage.removeItem(historyKey);
-    try { localStorage.setItem(historyMarkerKey, historyDatabaseMarker); } catch {   }
+    try { localStorage.setItem(historyMarkerKey, historyDatabaseMarker); } catch { /* 数据已持久化，容量不足时不写小标记 */ }
     historyMode = 'database';
     if (!hasLocalHistoryEdits()) {
         historyBaseline = historyValues(initial.rows);
         window.globalHistory = initial.rows.map(([, row]) => row.item);
     } else {
-
+        // 初次加载期间本页可能已有新结果。补齐尚未显示的旧记录，不恢复本页已移除的项目。
         const local = indexHistory(globalHistory);
         for (const [id, row] of initial.rows) {
             if (historyBaseline.has(id) || local.has(id)) continue;
@@ -1341,7 +1349,7 @@ const historyReady = initializeHistoryStore().catch(error => {
     window.showToast?.('暂时无法读取历史，已保留原数据，下次打开侧栏或保存时会重试', 6000);
 });
 
-
+// 首次打开失败不代表整个会话都不能读写。重试只合并可核实的历史，不执行清空。
 let historyRecovery;
 async function ensureHistoryStore() {
     await historyReady;
@@ -1377,7 +1385,7 @@ async function writeHistoryRows(prepare, after = () => {}) {
 }
 
 function publishHistory({ rows, consumed, before }) {
-
+    // 事务提交等待期间新生成的结果留给下一笔写入，不能被较早的回执抹掉。
     const current = new Set(globalHistory);
     const added = globalHistory.filter(item => !before.has(item));
     const removed = [...before].some(item => !current.has(item));
@@ -1391,7 +1399,7 @@ function publishHistory({ rows, consumed, before }) {
     }
 }
 
-
+// 只把本窗口相对上次读写的变化合到最新记录，另一窗口删掉的旧项不能复活。
 function commitHistory(items, { clearedKeys, removing, readOnly = false, onReturn = false, records } = {}) {
     const local = indexHistory(items);
     let disk, marker;
@@ -1411,7 +1419,7 @@ function commitHistory(items, { clearedKeys, removing, readOnly = false, onRetur
         window.showToast?.('无法读取历史记录，已保留原数据');
         return false;
     }
-
+    // 单条、整批或缓存清理排队期间，另一窗口可能已经更新目标。保留新内容并返回失败。
     if (removing) {
         for (const [key, row] of removing) {
             const current = disk.get(key);
@@ -1431,7 +1439,7 @@ function commitHistory(items, { clearedKeys, removing, readOnly = false, onRetur
         if (!mine || (base && mine.value === base && row.value !== base)) merged.set(key, row);
         else merged.set(key, mine);
     }
-
+    // 取得写入锁后才按最新设置截断。写入失败时仍保留内存中的原记录。
     const limit = getHistoryLimit();
     if (limit === null && !clearedKeys) {
         if (!readOnly) window.showToast?.('暂时无法确认历史保留数量，已暂停写入');
@@ -1475,7 +1483,7 @@ function saveHistory(options = {}) {
             if (version === historySaveVersion) historyWriteProblem(error);
             return false;
         } finally {
-
+            // 回执顺序可能与发起顺序不同，旧成功不能抹去新失败所需的重试和关页暂存。
             if (version === historySaveVersion) historyRetry = !saved;
             historyPending--;
             if (!historyPending && historyWakeDuringSave) {
@@ -1493,14 +1501,14 @@ function saveHistory(options = {}) {
     else saveHistoryTimeout = setTimeout(execute, 180);
 }
 
-
+// 关闭可能被取消。先走跨窗口队列，真正离开且不进入缓存时才暂存。
 function flushScheduledHistory() {
     if (saveHistoryTimeout !== null || saveHistoryIdleId !== null) saveHistory({ immediate: true });
 }
 
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-
+        // 后台页可能收不到通知，且其他页面写入正文后同步标记仍可能被拒写。
         observedHistoryMarker = undefined;
         flushScheduledHistory();
     } else if (!retryHistoryOnReturn() && isHistorySidebarVisible() && historySidebarMode === 'generation') {
@@ -1526,7 +1534,7 @@ async function readUnseenHistoryForCleanup() {
     for (const [key, row] of indexHistory(disk)) {
         const local = current.get(key);
         if (local?.value === row.value) continue;
-
+        // 同一条记录已改图。合并前两边都要保留，否则旧项会让整批历史移除被拒。
         if (local) unseen.push(local.item);
         unseen.push(row.item);
     }
@@ -1539,7 +1547,7 @@ async function recoverPendingHistory() {
     return saved && !pendingHistoryKeys().length;
 }
 
-
+// 唤醒和同步通知都可能早于失败回执。只记一次机会，最后一笔成功时不再写。
 function retryHistoryOnReturn() {
     if (saveHistoryTimeout !== null || saveHistoryIdleId !== null) return false;
     if (historyPending) {
@@ -1553,7 +1561,7 @@ function retryHistoryOnReturn() {
 
 window.addEventListener('pageshow', event => {
     if (event.persisted && retryHistoryOnReturn()) return;
-
+    // 从页面缓存恢复时，即使标记相同也只读核对一次正文。
     if (event.persisted) refreshSavedHistory();
     recoverPendingHistory();
 });
@@ -1566,17 +1574,17 @@ window.addEventListener('storage', event => {
     if (saveHistoryTimeout !== null || saveHistoryIdleId !== null) return;
     if (event.key === historyMarkerKey ||
         (event.key === configRevisionKey && !configurationWriteInProgress(event.newValue))) {
-
+        // 历史同步或配置恢复结束可能早于本页的失败回执。只合并一次重试机会。
         if (historyPending) historyWakeDuringSave = true;
         else if (historyRetry) saveHistory({ immediate: true, refresh: true });
         return;
     }
     if (event.key !== historyKey) return;
-
+    // 本页写完后，另一页可能先于本页收到回执完成新写入。只读合并会核对基线，保留本页未写的编辑。
     refreshSavedHistory();
 });
 
-
+// 重新展开时还需显示本页未写的编辑。恢复可见时，已有列表只在实际更新后重绘。
 async function refreshSavedHistory({ opening = false, resumed = false } = {}) {
     if (opening) redrawHistoryList();
     if (historyMode === 'loading' || historyMode === 'unavailable') {
@@ -1587,7 +1595,7 @@ async function refreshSavedHistory({ opening = false, resumed = false } = {}) {
             await generationHistoryStore.enqueue(async () => {
                 const plan = await generationHistoryStore.transaction((records, exists) => {
                     if (!exists) throw new Error('历史索引缺失');
-
+                    // 先核对数据库中的顺序和正文。窗口回到前台时，无变化就保留本页及未提交编辑。
                     if (records.size === historyBaseline.size && records.size <= getHistoryLimit()) {
                         const ids = historyBaseline.keys();
                         let same = true;
@@ -1626,14 +1634,14 @@ window.deleteHistoryBatch = function(batchId) {
     return deleteHistoryRows(item => getHistoryBatchId(item) !== String(batchId || ''));
 };
 
-
+// 清理时必须一次写入完整的保留列表。写入失败不截断、不丢失内存中的历史。
 window.replaceGenerationHistory = async function replaceGenerationHistory(items, clear = false) {
     const retained = new Set(items);
     const removing = new Map();
     for (const [key, row] of indexHistory(globalHistory)) {
         if (!retained.has(row.item)) removing.set(key, { value: row.value, base: historyBaseline.get(key) });
     }
-
+    // 只清除确认时已有的项目，锁排队期间追加的结果要保留。
     const running = clear ? [...runningHistoryItems.keys()] : [];
     const pending = clear ? pendingHistoryKeys() : [];
     const clearedKeys = clear ? new Set([
@@ -1642,7 +1650,7 @@ window.replaceGenerationHistory = async function replaceGenerationHistory(items,
         ...readHistoryBatches(indexHistory(window.safeReadJsonArray(historyKey)), pending).keys()
     ]) : null;
     if (clear && historyMode === 'database') {
-
+        // 确认时先读取持久化的编号，补上广播还没送达的记录。排队期间的新结果不在此集合内。
         try {
             const ids = await generationHistoryStore.transaction(records => [...records.keys()], true);
             for (const id of ids) clearedKeys.add(id);
@@ -1670,7 +1678,7 @@ window.replaceGenerationHistory = async function replaceGenerationHistory(items,
 
 let clearingHistory = false;
 async function prepareHistoryClear() {
-
+    // 索引损坏仍可在确认后重建。整个库不可访问时不能退回旧存储假装清空成功。
     if (!await ensureHistoryStore()) await generationHistoryStore.open();
 }
 
@@ -1684,7 +1692,7 @@ async function clearConfirmedHistory() {
     }
     if (!repair) {
         if (!await window.replaceGenerationHistory([], true)) {
-
+            // 资料库也可能在启动后失效，下次操作要重新核实，不能一直沿用旧连接状态。
             if (historyMode === 'database') historyMode = 'unavailable';
             throw new Error('历史写入失败');
         }

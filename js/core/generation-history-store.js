@@ -1,5 +1,5 @@
-
-
+// 生成历史的事务存储。顺序与内容在同一笔事务提交，每条记录单独更新。
+// 多窗口以 IndexedDB 为准，通知只负责唤醒，不能用通知内容覆盖本地编辑。
 const generationHistoryStore = (() => {
     const database = 'kaguya_generation_history';
     const headKey = '@order';
@@ -30,7 +30,7 @@ const generationHistoryStore = (() => {
         return next;
     }
 
-
+    // prepare 必须同步读当前页的编辑。只在 oncomplete 后发布新基线。
     async function transaction(prepare, readOnly = false, reset = false) {
         const db = await open();
         return new Promise((resolve, reject) => {
@@ -79,8 +79,8 @@ const generationHistoryStore = (() => {
                     }
                 });
             }
-
-
+            // 只有用户明确清空无法读取的历史时，才跳过损坏的索引和正文。
+            // 清表、重建空索引和读回校验在同一事务，任何一步失败均回滚。
             if (reset) {
                 store.clear().onsuccess = guard(() => update(null, new Map()));
                 return;
@@ -117,7 +117,7 @@ const generationHistoryStore = (() => {
             channel.onmessage = event => {
                 if (cached?.token !== event.data) refresh();
             };
-        } catch {   }
+        } catch { /* 不支持广播时，在重新显示时重新核对。 */ }
     }
 
     function estimateBytes() {

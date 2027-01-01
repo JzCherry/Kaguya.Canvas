@@ -27,7 +27,7 @@ internal sealed class CurrentUserRegistration : IRegistration
     }
 }
 
-
+// Keep only links that the user asked Canvas to manage. A renamed link keeps its custom name.
 internal sealed class Maintenance(VersionStore store, IRegistration registration, string desktop)
 {
     private const string Extension = @"Software\Classes\.kagyv";

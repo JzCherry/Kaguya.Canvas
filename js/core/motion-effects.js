@@ -1,11 +1,11 @@
-
-
-
-
-
-
-
-
+/* 辉夜姬.Canvas - React Bits 动效核心引擎 (motion-effects.js)
+ * 包含：
+ *   01 文字输入：Split Text（遮罩升起）
+ *   02 参数文字切换：整串纯文本无拆字上浮（彻底避免冒号方变圆与字距跳动）
+ *   03 下拉选项展开：Animated List（共享追随滑块 + 短错峰入场）
+ *   04 选项切换：Gooey Nav（SVG 高对比 Alpha 融合液态粘连）
+ *   05 节点创建：Animated Content（WAAPI 轻浮弹簧落位，拖拽即停）
+ */
 (function () {
     'use strict';
 
@@ -276,14 +276,17 @@
 
         const text = node.nodeValue || '';
         const end = Math.min(offset, text.length);
-        const start = Math.max(0, end - count);
+        // Range offsets count UTF-16 code units. A code point can span two.
+        const chars = Array.from(text.slice(Math.max(0, end - count * 2), end)).slice(-count);
+        let cursor = end - chars.join('').length;
         const results = [];
-        for (let i = start; i < end; i++) {
-            const ch = text[i];
+        for (const ch of chars) {
+            const start = cursor;
+            cursor += ch.length;
             if (ch === ZERO_WIDTH_SPACE || ch === '\n' || ch === '\r') continue;
             const range = document.createRange();
-            range.setStart(node, i);
-            range.setEnd(node, i + 1);
+            range.setStart(node, start);
+            range.setEnd(node, cursor);
             const rect = range.getBoundingClientRect();
             if (rect && rect.width > 0 && rect.height > 0) {
                 results.push({ char: ch, rect, range });
@@ -319,7 +322,7 @@
         if (val.length > SPLIT_MAX_VALUE_LEN) return [];
         const safeEnd = Math.min(endIndex, val.length);
         const chars = Array.from(addedText);
-        const startPos = Math.max(0, safeEnd - chars.length);
+        const startPos = Math.max(0, safeEnd - addedText.length);
 
         mirror.textContent = '';
         mirror.appendChild(document.createTextNode(val.slice(0, startPos)));
@@ -471,9 +474,9 @@
         });
     }
 
-
-
-
+    /* -------------------------------------------------------------------
+       02 参数文字切换：整串纯文本无拆字（保护冒号 OpenType 特性与 kerning）
+       ------------------------------------------------------------------- */
     function rotateText(el, nextText, options = {}) {
         if (!el) return;
         const str = nextText == null ? '' : String(nextText);
@@ -506,9 +509,9 @@
         rotTimers.set(el, timer);
     }
 
-
-
-
+    /* -------------------------------------------------------------------
+       03 下拉选项展开：Animated List（伪元素滑块，零 DOM 注入保留同心圆角）
+       ------------------------------------------------------------------- */
     function setPanelHighlight(panel, item, instant = false) {
         if (!panel || !item) return;
         const x = item.offsetLeft;
@@ -571,7 +574,7 @@
         const prevTs = dropdownLastEnhanced.get(panel) || 0;
         if (now - prevTs < DROPDOWN_ENHANCE_DEDUP_MS) return;
         dropdownLastEnhanced.set(panel, now);
-
+        // 若意外存在旧版 DOM 滑块节点，立刻清除避免破坏 :first-child / :nth-child 同心圆角
         panel.querySelector(':scope > .rb-al-hl')?.remove();
         panel.classList.add('rb-al-ready');
         dropdownStateMap.set(panel, { isShown: false, lastItem: null });
@@ -640,9 +643,9 @@
         }
     }
 
-
-
-
+    /* -------------------------------------------------------------------
+       04 选项切换：纯锐利超椭圆流体滑块（::before 伪元素，免疫 innerHTML 重绘）
+       ------------------------------------------------------------------- */
     function getTabIdentity(el) {
         if (!el) return '';
         return el.dataset.tabId
@@ -657,7 +660,7 @@
         if (!container || container.dataset.rbGooeyInit === '1') return;
         container.dataset.rbGooeyInit = '1';
 
-
+        // 清理旧版可能残留的 DOM 层节点
         container.querySelector(':scope > .rb-gooey-layer')?.remove();
         container.classList.add('rb-gooey-nav', 'rb-gooey-ready');
 
@@ -764,14 +767,14 @@
         initGooeyNav(document.getElementById('canvas-tabs-list'), '.canvas-tab');
     }
 
-
-
-
+    /* -------------------------------------------------------------------
+       05 节点创建：Animated Content（WAAPI 轻浮弹簧落位，拖拽即取消）
+       ------------------------------------------------------------------- */
     function markNodeCreated(nodeId) {
         if (!nodeId) return;
         const now = performance.now();
         pendingCreatedNodes.set(nodeId, now);
-
+        // 清理过期记录
         for (const [id, ts] of pendingCreatedNodes.entries()) {
             if (now - ts > NODE_CREATE_TTL_MS * 2) pendingCreatedNodes.delete(id);
         }
@@ -801,9 +804,9 @@
         }, { once: true });
     }
 
-
-
-
+    /* -------------------------------------------------------------------
+       全局事件注册
+       ------------------------------------------------------------------- */
     function bindGlobalListeners() {
         document.addEventListener('compositionstart', (e) => {
             const t = e.target;
@@ -879,7 +882,7 @@
             clearTextOverlay();
         }, true);
 
-
+        // 全局兜底：覆盖裁剪比例、图像处理参数等所有 .ai-param-menu 下拉面板
         document.addEventListener('click', (e) => {
             const trigger = e.target.closest?.('.ai-param-trigger');
             if (!trigger) return;

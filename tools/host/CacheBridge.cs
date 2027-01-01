@@ -30,10 +30,10 @@ internal static class ProgramCache
             confirmed = true;
             await Task.Run(() => Sweep(temp,true));
         }
-        catch {   }
+        catch { /* Unavailable cache storage cannot invalidate a healthy launch. */ }
     }
 
-    internal static ResourceCache.Result Sweep(string temp, bool apply, bool includeHistory = false)
+    internal static ResourceCache.Result Sweep(string temp, bool apply, bool includeHistory = false, string protectedVersion = "")
     {
         var result = new ResourceCache.Result();
         if (!confirmed) return result;
@@ -50,13 +50,13 @@ internal static class ProgramCache
                     if (store.Trial == "") store.Reclaim(apply,result);
                 }
             }
-            SweepHistoryAndPlans(temp, store, apply, includeHistory, result);
+            SweepHistoryAndPlans(temp, store, apply, includeHistory, protectedVersion, result);
         }
         catch { result.Held++; }
         return result;
     }
 
-    private static void SweepHistoryAndPlans(string temp, VersionStore store, bool apply, bool includeHistory, ResourceCache.Result result)
+    private static void SweepHistoryAndPlans(string temp, VersionStore store, bool apply, bool includeHistory, string protectedVersion, ResourceCache.Result result)
     {
         try
         {
@@ -92,6 +92,7 @@ internal static class ProgramCache
                 if (!m.Success) continue;
                 string ver = m.Groups[1].Value;
                 if (VersionStore.Compare(ver, keepCurrent) == 0 ||
+                    VersionStore.Compare(ver, protectedVersion) == 0 ||
                     (!string.IsNullOrEmpty(keepPrevious) && VersionStore.Compare(ver, keepPrevious) == 0) ||
                     (!string.IsNullOrEmpty(keepPending) && VersionStore.Compare(ver, keepPending) == 0))
                     continue;
@@ -118,8 +119,8 @@ internal sealed partial class CanvasForm
     private bool programCleanup;
     private bool factorySettingsRestored;
 
-
-
+    // 从自选目录返回默认目录时，不能让上次迁出前的账号和设置重新生效。
+    // 只使用应用自己的 WebView2 资料库接口，不递归删除目录或下载文件。
     private async Task ClearPreviousDefaultProfileAsync()
     {
         string data = GetDefaultMainDataDirectory();
@@ -161,7 +162,7 @@ internal sealed partial class CanvasForm
             int failedCount = 0;
             long freedBytes = 0;
             try { googleCleared = ForgetLocalGoogleLogin(); }
-            catch {   }
+            catch { /* 单项失败不能让其余清理失效。 */ }
             bool current = SameDirectory(ReadJsonString(root, "path"), temp) && SameDirectory(GetConfiguredTempDirectory(), temp) &&
                 SameDirectory(GetConfiguredMainDataDirectory(), data);
             if (clean.GetBoolean() && current && HasExclusiveProfile())
@@ -190,7 +191,8 @@ internal sealed partial class CanvasForm
             bool imageCleanupComplete = failedCount == 0;
             try
             {
-                var result = await Task.Run(() => ProgramCache.Sweep(temp, true, true));
+                string keepVersion = desktopUpdates?.ProtectedVersion ?? "";
+                var result = await Task.Run(() => ProgramCache.Sweep(temp, true, true, keepVersion));
                 freedBytes += result.Removed;
                 failedCount += result.Held;
             }
@@ -201,7 +203,7 @@ internal sealed partial class CanvasForm
             bool updateReset = true;
             try { desktopUpdates?.ResetPreferences(); }
             catch { updateReset = false; }
-
+            // 仅在切换目录会丢失重试入口时暂留原路径。运行缓存占用不阻拦恢复。
             bool defaultMain = SameDirectory(data, GetDefaultMainDataDirectory());
             bool defaultTemp = SameDirectory(temp, GetDefaultTempDirectory());
             if (current && HasExclusiveProfile() && (googleCleared || defaultMain) &&
@@ -214,7 +216,7 @@ internal sealed partial class CanvasForm
                     tempDirectory = GetDefaultTempDirectory();
                     settingsReset = factorySettingsRestored = true;
                 }
-                catch {   }
+                catch { /* 单独报告目录恢复失败。 */ }
             }
             SendNativeSuccess(requestId, new { googleCleared, settingsReset, failedCount, freedBytes, tempDirectory,
                 updateReset, restartRequired = !defaultMain || !defaultTemp });
@@ -230,7 +232,8 @@ internal sealed partial class CanvasForm
         try
         {
             string temp = tempDirectory;
-            var result = await Task.Run(() => ProgramCache.Sweep(temp,true,true));
+            string keepVersion = desktopUpdates?.ProtectedVersion ?? "";
+            var result = await Task.Run(() => ProgramCache.Sweep(temp, true, true, keepVersion));
             SendNativeSuccess(requestId,new { removed = result.Removed, held = result.Held + result.Protected });
         }
         finally { programCleanup = false; }

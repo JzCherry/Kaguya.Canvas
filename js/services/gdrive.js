@@ -1,5 +1,5 @@
-
-
+// === Google Drive 云同步：桌面长期登录版 ===
+// 前端不再保存 Google access_token，OAuth / refresh_token / Drive API 均由 WebView2 host 处理。
 function gdriveGetClientId() {
     return 'local-desktop-oauth';
 }
@@ -12,7 +12,7 @@ window.gdriveState = {
 };
 
 function saveGdriveState() {
-
+    // 连接以宿主为准，写不下提示标记时也要显示实际账号。
     safeLocalStorageSet('sys_gdrive_was_connected', String(gdriveState.connected));
 }
 
@@ -54,9 +54,21 @@ function updateGDriveUI() {
     }
 }
 
-
+// 只在当前页面有效。切换期间不接收任务，切换前的队列、确认框和回执不能借用下一次登录。
 let driveSession = {};
+let autoBackupDebounceTimer = null;
+let lastAutoUploadedDigest = '';
+
+function cancelScheduledGDriveAutoBackup() {
+    if (autoBackupDebounceTimer) {
+        clearTimeout(autoBackupDebounceTimer);
+        autoBackupDebounceTimer = null;
+    }
+}
+
 function resetDriveSession(next) {
+    cancelScheduledGDriveAutoBackup();
+    lastAutoUploadedDigest = '';
     driveSession = next;
     refreshDriveAutoBackup();
     document.getElementById('gd-files-list-container')?.replaceChildren();
@@ -90,7 +102,7 @@ async function resetDesktopData(payload) {
 }
 
 function applyDriveStatus(data, persist = true) {
-
+    // 另一个版本也能更换本机登录记录。失联或换号时，放弃仍在排队的旧账号操作。
     const connected = !!data.connected;
     const userEmail = connected ? data.userEmail || '' : '';
     const account = connected && /^[0-9A-F]{64}$/.test(data.autoBackupAccount) ? data.autoBackupAccount : '';
@@ -138,7 +150,7 @@ async function gdriveLogin() {
     try {
         showToast('正在打开系统浏览器完成 Google 授权...');
         const data = await changeDriveAccount('googleDriveLogin', 240000);
-
+        // 重新授权失败时，宿主可能仍连接原账号。以实际状态刷新账号栏。
         const session = driveSession;
         const status = await loadGDriveStatus();
         if (session !== driveSession) return;
@@ -150,7 +162,7 @@ async function gdriveLogin() {
             showToast('无法确认 Google Drive 连接，请检查当前账号');
         }
     } catch (e) {
-
+        // 桥接超时并不代表宿主没有完成登录。不要重发授权请求。
         const session = driveSession;
         await loadGDriveStatus();
         if (session === driveSession) showToast('未能确认 Google 登录结果，请核对当前账号。' + formatGdriveLoginError(e));
@@ -257,12 +269,18 @@ async function uploadCurrentGoogleConfig(revision, session) {
 }
 
 function applyConfigFromCloud(config, revision = configRevision, before = null, session = null) {
+    cancelScheduledGDriveAutoBackup();
+    lastAutoUploadedDigest = '';
     if (!before && !session) return restoreConfiguration(config, revision, null, true);
-
+    // 下载期间其他实例可能换号，在写入本机前再次核实。旧快照的历史与统计不会导入。
     return finishConfigurationRestore(config, revision, before, session && (async () => {
         const status = session === driveSession && await loadGDriveStatus();
         if (session !== driveSession || !status?.connected) throw new Error('无法确认当前 Google Drive 账号，已取消恢复');
-    }), true);
+    }), true).then(result => {
+        cancelScheduledGDriveAutoBackup();
+        lastAutoUploadedDigest = '';
+        return result;
+    });
 }
 
 async function downloadFromGoogleDrive(silent) {
@@ -304,7 +322,7 @@ async function downloadFromGoogleDrive(silent) {
     }
 }
 
-
+// 一个账号一个本机开关。旧版只存 true，无法证明归属，不能用当前登录人代认。
 const driveBackupPrefix = 'sys_gdrive_auto_backup:';
 const pausedDriveAccounts = new Set();
 
@@ -331,7 +349,7 @@ function refreshDriveAutoBackup() {
                 if (localStorage.getItem('sys_gdrive_auto_backup') === 'true') {
                     note.textContent = '旧开关未记录账号，需要自动备份请重新勾选。';
                 }
-            } catch {   }
+            } catch { /* 无法读取偏好时保持关闭 */ }
         }
     }
 }
@@ -358,10 +376,20 @@ function toggleGDriveAutoBackup(checked) {
         showToast('自动备份设置未保存。本窗口已暂停自动备份，其他窗口或重启后请核对', 6000);
         return;
     }
-
+    // 明确选择后旧的无归属开关不再适用，清理失败也不能令它生效。
     try { localStorage.removeItem('sys_gdrive_auto_backup'); } catch {}
     refreshDriveAutoBackup();
     showToast(checked ? '已开启当前 Google 账号的自动备份' : '已关闭当前 Google 账号的自动备份');
+}
+
+function scheduleGDriveAutoBackup(delayMs = 3500) {
+    const account = driveSession?.autoBackupAccount;
+    if (!driveAutoEnabled(account)) return;
+    cancelScheduledGDriveAutoBackup();
+    autoBackupDebounceTimer = setTimeout(() => {
+        autoBackupDebounceTimer = null;
+        void gdriveRunAutoBackup(true);
+    }, Math.max(500, Number(delayMs) || 3500));
 }
 
 function gdriveRunAutoBackup(silent) {
@@ -378,16 +406,21 @@ async function runGoogleBackup(silent, revision, session, account) {
         revision !== localStorage.getItem(configRevisionKey) || !driveAutoEnabled(account)) return;
 
     try {
+        const payload = collectCloudConfig();
+        const { exportedAt, ...digestSource } = payload;
+        const currentDigest = account + ':' + JSON.stringify(digestSource);
+        if (silent && currentDigest === lastAutoUploadedDigest) return;
         const todayStr = new Date().toISOString().split('T')[0];
         const data = await window.nativeBridge.request('googleDriveAutoBackup', {
             autoBackupAccount: account,
-            configJson: JSON.stringify(collectCloudConfig(), null, 2),
+            configJson: JSON.stringify(payload, null, 2),
             dateStr: todayStr,
             maxDays: 15
         }, { timeoutMs: 240000 });
 
         if (session !== driveSession) return;
         if (data.ok) {
+            lastAutoUploadedDigest = currentDigest;
             await loadGDriveStatus();
             if (session === driveSession && !silent) {
                 let msg = '✅ 配置已成功备份至 Google Drive';
@@ -404,7 +437,7 @@ async function runGoogleBackup(silent, revision, session, account) {
                 cleanup: '备份已上传，核对或清理旧副本失败',
                 state: '备份已上传，本地同步时间保存失败'
             };
-
+            // 宿主拒绝并发文件操作时还没有进入上传阶段，保留实际的重试提示。
             const conflict = !data.stage && data.error ? formatGdriveError(data.error) : '';
             showToast(reason[data.stage] || conflict || '自动备份失败，请检查云盘连接', 5000);
         }
@@ -595,7 +628,9 @@ async function gdrivePreviewFileId(fileId, fileName) {
         const exportedAt = cfg.exportedAt ? new Date(cfg.exportedAt).toLocaleString('zh-CN') : '未标记时间';
         const customModelsCount = Array.isArray(cfg.customModels) ? cfg.customModels.length : 0;
         const favModelsCount = Array.isArray(cfg.favoriteModels) ? cfg.favoriteModels.length : 0;
-        const presetsCount = Array.isArray(cfg.nodePresets) ? cfg.nodePresets.length : 0;
+        const favParamsCount = Array.isArray(cfg.favoriteAIParams) ? cfg.favoriteAIParams.length : 0;
+        const favPromptsCount = Array.isArray(cfg.favoritePrompts) ? cfg.favoritePrompts.length : 0;
+        const hasDockCustom = cfg.dockCustomizer ? '已包含' : '未包含';
         const theme = cfg.canvasTheme || '默认主题';
 
         const infoText = `📄 备份文件: ${fileName}\n` +
@@ -603,7 +638,9 @@ async function gdrivePreviewFileId(fileId, fileName) {
             `🎨 画布主题: ${theme}\n` +
             `⚙️ 自定义模型数量: ${customModelsCount} 个\n` +
             `⭐ 收藏模型数量: ${favModelsCount} 个\n` +
-            `🧩 节点预设数量: ${presetsCount} 个`;
+            `🎛️ AI 参数预设数量: ${favParamsCount} 个\n` +
+            `💬 提示词收藏数量: ${favPromptsCount} 条\n` +
+            `🧭 界面与菜单自定义: ${hasDockCustom}`;
 
         if (typeof showCustomConfirm === 'function') {
             await showCustomConfirm(infoText, '备份文件数据预览');
@@ -631,6 +668,8 @@ window.uploadToGoogleDrive = uploadToGoogleDrive;
 window.applyConfigFromCloud = applyConfigFromCloud;
 window.downloadFromGoogleDrive = downloadFromGoogleDrive;
 window.toggleGDriveAutoBackup = toggleGDriveAutoBackup;
+window.scheduleGDriveAutoBackup = scheduleGDriveAutoBackup;
+window.cancelScheduledGDriveAutoBackup = cancelScheduledGDriveAutoBackup;
 window.gdriveRunAutoBackup = gdriveRunAutoBackup;
 window.gdriveFetchFileList = gdriveFetchFileList;
 window.openGDriveFilesModal = openGDriveFilesModal;

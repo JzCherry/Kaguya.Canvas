@@ -1,4 +1,4 @@
-
+// 设置页唯一的导出入口。仅合并脱敏运行记录、本窗口调试分类和数值概况。
 const buildDebugLogPackage = (() => {
     const encoder = new TextEncoder();
     const number = value => Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : null;
@@ -33,7 +33,7 @@ const buildDebugLogPackage = (() => {
         return row;
     }
 
-
+    // 浏览器原生压缩，旧内核可生成未压缩的标准 ZIP。只有下方三个固定、小型的 UTF-8 文件。
     function crc32(bytes) {
         let crc = 0xffffffff;
         for (const byte of bytes) {
@@ -48,7 +48,7 @@ const buildDebugLogPackage = (() => {
             const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
             const packed = new Uint8Array(await new Response(stream).arrayBuffer());
             if (packed.length < bytes.length) return packed;
-        } catch {   }
+        } catch { /* 不依赖外部库或云端压缩服务。 */ }
         return bytes;
     }
 

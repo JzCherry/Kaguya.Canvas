@@ -1,4 +1,4 @@
-
+// 存储目录查询、选择和迁移
 window.chooseNativeDownloadDirectory = async function chooseNativeDownloadDirectory(inputId) {
     const input = document.getElementById(inputId);
     if (!input) return;
@@ -7,8 +7,16 @@ window.chooseNativeDownloadDirectory = async function chooseNativeDownloadDirect
         return;
     }
     try {
-
-        const result = await window.nativeBridge.request('chooseFolder', { currentPath: input.value.trim() }, { timeoutMs: 0 });
+        // 系统选择框会返回选定路径或取消。等待用户选择的时间不计入读写超时。
+        let currentPath = input.value.trim();
+        if (!currentPath) {
+            if (inputId === 'cfg-manual-download-path') {
+                currentPath = window.getDefaultManualDownloadPath?.() || '';
+            } else if (inputId === 'cfg-auto-download-path') {
+                currentPath = window.getDefaultAutoDownloadPath?.() || window.getDefaultManualDownloadPath?.() || '';
+            }
+        }
+        const result = await window.nativeBridge.request('chooseFolder', { currentPath }, { timeoutMs: 0 });
         if (result.path) {
             if (inputId === 'cfg-main-data-directory' || inputId === 'cfg-temp-directory') {
                 if (directoryChangePending) return;
@@ -38,13 +46,13 @@ window.formatDirectorySize = function formatDirectorySize(bytes) {
 };
 
 window.getConfiguredDirectoryPath = function getConfiguredDirectoryPath(kind) {
-
+    // 输入框只是待确认的位置，保存和清理始终使用已生效的目录。
     return kind === 'mainDataDirectory'
         ? (storageConfig.mainDataDirectory || '')
         : (storageConfig.tempDirectory || window.__KAGUYA_TEMP_DIR__ || '');
 };
 
-
+// 目录标签和用量明细共用同一笔正在运行的查询，不长期缓存磁盘统计。
 let directoryQuery;
 CanvasBus.on(CanvasEvents.STORAGE_SETTINGS_SAVED, () => {
     if (directoryQuery && (directoryQuery.mainDataDirectory !== window.getConfiguredDirectoryPath('mainDataDirectory') ||
@@ -63,7 +71,7 @@ window.requestDirectoryStats = function requestDirectoryStats(fresh = false) {
             const result = await window.nativeBridge.request('getAppDirectories', {
                 mainDataDirectory, tempDirectory
             }, { timeoutMs: 120000 });
-
+            // 更换目录或手动刷新后，迟到的旧统计不能覆盖新数字。
             return query === directoryQuery ? result : directoryQuery.promise;
         } catch (error) {
             if (query !== directoryQuery) return directoryQuery.promise;
@@ -155,7 +163,7 @@ window.migrateAppDirectory = async function migrateAppDirectory(kind) {
         }
         storageConfig.tempDirectory = result.path;
         window.__KAGUYA_TEMP_DIR__ = result.path;
-
+        // 宿主已切换。只推进本页确认的这一项，避免下次同步把用户刚输入的下一个位置冲掉。
         observedSettings.storageConfig.tempDirectory = result.path;
         if (safeLocalStorageSet('sys_temp_directory', result.path)) {
             observedValues.set('sys_temp_directory', result.path);

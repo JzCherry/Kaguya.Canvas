@@ -23,10 +23,10 @@
             return headers;
         }
 
-
+        // WebDAV 请求统一带超时：服务器无响应时原实现会永久挂起，界面既无进度也无失败提示
         const WEBDAV_REQUEST_TIMEOUT_MS = 30000;
         async function webdavFetch(url, options = {}) {
-
+            // 缺少协议时浏览器会把地址当成本页的相对路径，不能向网页所在站点提交授权和备份。
             if (!/^https?:\/\/[^/\\\s]/i.test(url) || /[\\?#]/.test(url)) {
                 throw new Error('请填写以 https:// 或 http:// 开头的完整 WebDAV 地址，不含查询参数');
             }
@@ -36,7 +36,7 @@
             const timer = setTimeout(() => controller.abort(), WEBDAV_REQUEST_TIMEOUT_MS);
             try {
                 const response = await fetch(url, { ...options, redirect: 'error', signal: controller.signal });
-
+                // 收到响应头时正文可能还没到。读完或中止后才让出同步队列。
                 if (options.method === 'GET' && response.ok) {
                     const body = await response.text();
                     return { ok: true, text: async () => body };
@@ -77,7 +77,7 @@
             }
         }
 
-
+        // 串行处理同一页面的上传与恢复。排队期间更换账号或整份配置时，放弃过期请求。
         let davTail = Promise.resolve();
         function queueWebDAV(job) {
             if (!flushPendingSettings() || !readStorageSettingsFromForm() || !persistStorageSettings()) return;
@@ -123,7 +123,7 @@
                 const headers = getWebDAVHeaders();
                 const resp = await webdavFetch(targetUrl, { method: 'GET', headers });
                 if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
-
+                // 有些 WebDAV 代理会在 200 里返回登录页 HTML，直接 .json() 只会抛出难以理解的 SyntaxError
                 const raw = await resp.text();
                 let config;
                 try {
@@ -131,7 +131,7 @@
                 } catch (parseErr) {
                     throw new Error('服务器返回了非 JSON 格式的响应，请检查地址是否指向配置文件');
                 }
-
+                // 下载来源也属于本次恢复的前提，即使旧备份根本不含 WebDAV 字段。
                 await finishConfigurationRestore(config, revision, before, () => {
                     const changed = Object.values(webdavStorageKeys).some(key => localStorage.getItem(key) !== (before.get(key) ?? null));
                     if (changed || targetUrl !== buildWebDAVTargetUrl() || headers.Authorization !== getWebDAVHeaders().Authorization) {

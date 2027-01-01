@@ -1,19 +1,18 @@
-
+// === 配置管理 ===
         async function exportConfig() {
             let json;
             try { json = JSON.stringify(collectFullConfig(), null, 2); }
             catch (error) { showToast('导出失败，' + error.message); return; }
 
             if (window.nativeBridge?.isAvailable()) {
-
                 try {
-                    const saved = await window.nativeBridge.request('exportConfigBackup', { configJson: json });
-                    if (!/^canvas_ai_config(?:_[1-9]\d*)?\.json$/.test(saved?.name || '')) {
-                        throw new Error('缺少备份回执');
-                    }
-                    showToast('配置备份已保存到下载目录：' + saved.name);
-                } catch {
-                    showToast('未确认配置备份已保存，请先检查下载目录再重试');
+                    const saved = await window.nativeBridge.request('exportConfigBackup', { configJson: json }, { timeoutMs: 0 });
+                    const savedName = String(saved?.name || '').trim();
+                    if (!savedName) throw new Error('缺少备份回执');
+                    showToast('配置备份已保存：' + savedName);
+                } catch (err) {
+                    if (err?.message === 'cancelled') return;
+                    showToast('配置备份保存失败：' + (err?.message || '请检查目标位置后重试'));
                 }
                 return;
             }
@@ -42,7 +41,7 @@
                 'canvas_array_align_columns', 'canvas_tabs_hidden', 'canvas_status_collapsed', 'sketch_pad_prefs_v2']);
             const changes = new Map();
             for (const key of Object.keys(localStorage)) {
-
+                // 历史和统计必须在各自的写入锁内清空，不拆开正文和同步标记。
                 if (key === historyKey || key === GEN_STATS_KEY || key === configRevisionKey) continue;
                 if (/^(ai_|sys_|kaguya[_.]|canvas\.localAgent\.)/.test(key) || preferences.has(key)) changes.set(key, null);
             }
@@ -84,7 +83,7 @@
                 async function clearPart(name, action) {
                     try {
                         if (await action() !== false) return true;
-                    } catch {   }
+                    } catch { /* 其余独立项仍可清理。 */ }
                     failed.push(name);
                     return false;
                 }
@@ -100,7 +99,7 @@
                 await clearPart('最近打开记录', () => window.canvasTabs.clearRecentHandles());
                 let freed = '', restart = false;
                 await clearPart('桌面设置或 Google 登录', async () => {
-
+                    // 历史仍在时保留它可能引用的图片。只向宿主传已生效的旧目录。
                     let protectPaths = [];
                     let cleanImages = cleared && !!window.canvasTabs?.forEachWorkspaceSnapshot;
                     try {
@@ -230,7 +229,7 @@
         let pendingSettingsPanels = null;
         function fillSettingsForms(activeTab = 'api') {
             syncConfiguration();
-
+            // 优先立即填充当前激活 Tab
             if (activeTab === 'api' || !activeTab) {
                 fillApiSettingsForm();
             } else if (activeTab === 'storage') {
@@ -239,7 +238,7 @@
                 fillAppSettingsForm();
             }
 
-
+            // 下一帧前就编辑、切页或关闭时，也不能把尚未填充的面板当作空设置。
             const fillRemaining = () => {
                 if (pendingSettingsPanels !== fillRemaining) return;
                 pendingSettingsPanels = null;
@@ -267,7 +266,7 @@
             if (testBtn) testBtn.style.display = tab === 'api' ? 'inline-flex' : 'none';
         }
 
-
+        // 本机偏好单独写入，不触发 API 表单的自动保存。
         const localAgentSettings = (() => {
             const rows = new Map();
 
@@ -420,7 +419,7 @@
             const modal = document.getElementById(modalId);
             if (!modal) return;
 
-
+            // 优先立即拉起弹窗 UI，消除视觉延迟与掉帧感知
             modal.style.display = 'flex';
             requestAnimationFrame(() => modal.classList.add('show'));
 
@@ -466,6 +465,7 @@
             modal.classList.remove('show');
             setTimeout(() => { if (!modal.classList.contains('show')) modal.style.display = 'none'; }, 200);
             if (!discarded && modalId === 'settings-modal' && typeof gdriveRunAutoBackup === 'function') {
+                window.cancelScheduledGDriveAutoBackup?.();
                 gdriveRunAutoBackup(true);
             }
         }
@@ -504,7 +504,7 @@
             });
         });
 
-
+        // === API 连接验证逻辑 ===
         async function testApiConnection() {
             if (!syncConfiguration()) return;
             checkServiceDraft('api');
@@ -517,7 +517,7 @@
                 document.getElementById('cfg-apikey').value.trim() === globalKey &&
                 document.getElementById('cfg-baseurl').value.trim() === enteredUrl &&
                 (document.getElementById('cfg-default-model').value || aiConfig.defaultModel) === testModel;
-
+            // 验证的是正在编辑的连接。独立服务的模型不能替它通过验证。
             const modelConfig = getEffectiveApiConfig(testModel, { apiType, apiKey: globalKey, baseUrl });
             const sameService = modelConfig.apiKey === globalKey &&
                 canUseGlobalModelKey(modelConfig.baseUrl, modelConfig.apiType, enteredUrl, apiType);
@@ -573,7 +573,7 @@
             }
         }
 
-
+        // === 模型分类标签管理 ===
         let currentSelectedModelCategories = new Set(['图片']);
 
         function renderModelCategoryTags(selectedList = null) {
@@ -664,7 +664,7 @@
             showToast(`已添加分类: ${newCat}`);
         }
 
-
+        // === 绘图模型参数设置管理 ===
         let currentSelectedDrawingParams = new Set(['ratio', 'size', 'count']);
 
         function renderDrawingParamTags(selectedList = null) {
@@ -708,7 +708,7 @@
             if (currentSelectedDrawingParams.has(key)) {
                 currentSelectedDrawingParams.delete(key);
             } else {
-
+                // "比例、尺寸" 与 "分辨率" 二选一互斥联动
                 if (key === 'resolution') {
                     currentSelectedDrawingParams.delete('ratio');
                     currentSelectedDrawingParams.delete('size');
@@ -720,7 +720,7 @@
             renderDrawingParamTags(Array.from(currentSelectedDrawingParams));
         }
 
-
+        // === 模型列表多选与批量操作管理 ===
         window.selectedModelRefs = new Set();
 
         function updateBatchActionBar(totalCount, selectedCount) {
@@ -784,7 +784,7 @@
             renderCustomModelList();
         };
 
-
+        // 仅在当前表单或确认期间比较选中项，普通编辑不会更新整份配置的版本。
         function snapshotModelTargets(selected, models = getCustomModels()) {
             return JSON.stringify(models.filter(model => model && selected.has(getCustomModelRefFromItem(model))));
         }
@@ -970,7 +970,7 @@
             showToast(`✅ 已为选中的 ${count} 个模型更新绘图参数`);
         };
 
-
+        // === 模型分类快速筛选与视图联动 ===
         window.currentModelCategoryFilter = 'all';
 
         function renderModelCategoryFilterBar() {
@@ -1017,7 +1017,7 @@
             renderCustomModelList();
         };
 
-
+        // === 可折叠表单与渐进式高级配置控制 ===
         window.toggleCustomModelForm = function(forceOpen) {
             const collapsible = document.getElementById('model-form-collapsible');
             const toggleBtn = document.getElementById('btn-toggle-model-form');
@@ -1067,7 +1067,7 @@
             }
 
             const filtered = allModels.filter(m => {
-
+                // 1. 分类筛选
                 if (catFilter !== 'all') {
                     if (catFilter === '图片') {
                         const matchImage = typeof isModelMatchUsage === 'function' ? isModelMatchUsage(m, 'image') : (Array.isArray(m.categories) && m.categories.includes('图片'));
@@ -1080,7 +1080,7 @@
                         if (!cats.includes(catFilter)) return false;
                     }
                 }
-
+                // 2. 搜索框关键词过滤
                 if (!searchKw) return true;
                 const matchNote = String(m.note || '').toLowerCase().includes(searchKw);
                 const matchName = String(m.name || '').toLowerCase().includes(searchKw);
@@ -1313,7 +1313,7 @@
             const model = all.find(m => getCustomModelRefFromItem(m) === id || m.id === id);
             if (!model) return;
             
-
+            // 展开添加/编辑表单
             toggleCustomModelForm(true);
 
             const idInput = document.getElementById('new-model-id');
@@ -1354,14 +1354,14 @@
                 : (model.drawingParams || ['ratio', 'size', 'count']);
             renderDrawingParamTags(drawingParams);
 
-
+            // 若配置了独立 Key / Base URL / 或特殊协议，自动展开高级参数面板，否则默认收起
             if (model.apiKey || model.baseUrl || model.apiType === 'gemini') {
                 toggleModelAdvancedSettings(true);
             } else {
                 toggleModelAdvancedSettings(false);
             }
 
-
+            // 平滑滚动到表单卡片
             const formCard = document.getElementById('model-form-collapsible');
             if (formCard) formCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -1434,7 +1434,7 @@
             if (typeof hasShortcutDuplicates === 'function' && hasShortcutDuplicates()) {
                 if (typeof updateShortcutDuplicateState === 'function') updateShortcutDuplicateState();
             }
-
+            // 同一轮表单只提交一次。失败时保留表单，下一次关闭、备份或导出前重试。
             window._settingsSaveFailed = true;
             const next = readServiceSettings();
             const changes = apiSettingChanges(next);
@@ -1462,7 +1462,7 @@
             return true;
         }
 
-
+        // 实时保存设置逻辑
         const settingsModal = document.getElementById('settings-modal');
         if (settingsModal) {
             for (const name of Object.keys(serviceForms)) checkServiceDraft(name, true);
@@ -1500,7 +1500,7 @@
             settingsModal.addEventListener('input', handleAutoSave);
             settingsModal.addEventListener('change', handleAutoSave);
 
-
+            // 监听接口类型切换，自动填充谷歌/Gemini官方接口地址
             settingsModal.addEventListener('change', (e) => {
                 if (e.target.id === 'cfg-apitype') {
                     const val = e.target.value;
@@ -1563,7 +1563,7 @@
             const current = getApiMemoryList().find(entry => entry.id === id);
             if (!current) return;
             const newName = window.prompt('修改备注名称', current.name);
-
+            // 弹窗期间其他窗口可能清空或恢复配置，不能把弹窗前的整份记忆写回去。
             if (newName === null || !await configurationUnchangedAfterDialog(revision)) return;
             const memories = getApiMemoryList();
             const item = memories.find(entry => entry.id === id);
@@ -1626,7 +1626,7 @@ window.saveApiMemory = saveApiMemory;
 window.editApiMemory = editApiMemory;
 window.deleteApiMemory = deleteApiMemory;
 
-
+// === 画布存储管理与多分类呈现交互 ===
 
 function formatStorageLastCleanedTime(timestamp) {
     if (!timestamp || timestamp <= 0) return '未记录';
@@ -1663,12 +1663,12 @@ async function refreshStorageBreakdownUI(isManual = false, fresh = isManual) {
             ? await window.calculateCanvasStorageMetrics()
             : { totalBytes: 0, formattedTotal: '0 B', categories: [], retentionDays: '7', lastCleanedTime: 0 };
 
-
+        // 1. 总容量显示
         if (totalDisplayEl) {
             totalDisplayEl.textContent = metrics.formattedTotal || '0 B';
         }
 
-
+        // 2. 分段进度条
         if (meterBarEl) {
             if (metrics.totalBytes <= 0) {
                 meterBarEl.innerHTML = '<div class="storage-meter-seg" style="width: 100%; background: var(--line);"></div>';
@@ -1684,7 +1684,7 @@ async function refreshStorageBreakdownUI(isManual = false, fresh = isManual) {
             }
         }
 
-
+        // 3. 图例
         if (meterLegendEl) {
             let legendHtml = '';
             metrics.categories.forEach(cat => {
@@ -1698,7 +1698,7 @@ async function refreshStorageBreakdownUI(isManual = false, fresh = isManual) {
             meterLegendEl.innerHTML = legendHtml;
         }
 
-
+        // 4. 定时清理周期胶囊激活态与状态说明
         const currentRetention = metrics.retentionDays || '7';
         document.querySelectorAll('#storage-retention-pills .storage-pill-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.retention === currentRetention);
@@ -1722,7 +1722,7 @@ async function refreshStorageBreakdownUI(isManual = false, fresh = isManual) {
                 : `自动清理：运行中（每 30 分钟轮询清理超 ${currentRetention} 天文件） · 上次清理：${lastCleanedText}`;
         }
 
-
+        // 5. 分类列表详细项
         if (categoryListEl) {
             const catIconMap = {
                 history_images: '<svg class="svg-icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',

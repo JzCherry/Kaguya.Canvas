@@ -1,4 +1,4 @@
-
+// === .kagyv canvas open/save entrypoints ===
 window.canvasImageResources = window.canvasImageResources || new Map();
 window.canvasBlobUrls = window.canvasBlobUrls || [];
 window.currentCanvasFileName = window.currentCanvasFileName || '';
@@ -118,7 +118,7 @@ function endWorkspaceSaveSession(controller) {
     setWorkspaceSaveControlsVisible(false);
 }
 
-
+// 浏览器写入流在 close 前仍能放弃，桌面请求一旦发给宿主就没有中止接口。
 function startWorkspaceCommit(controller, pct = 65) {
     if (controller?.signal.aborted) throw new DOMException('保存已中止', 'AbortError');
     if (!controller || controller !== activeWorkspaceSaveController) return;
@@ -247,8 +247,8 @@ async function writeBlobToFileHandle(handle, blob, checkBeforeWrite, expected, c
             throw new DOMException('未授予画布文件写入权限，保存已被用户拒绝。', 'NotAllowedError');
         }
     }
-
-
+    // 两种保存入口对同一个空文件使用相同标记。不同版本仍由写入前后的原件核对区分。
+    // 文件内容相同只改时间的两个窗口仍须争用同一把写入锁。
     const version = expected.startsWith('0:') ? 'empty' : expected.split(':')[2] || expected;
     const key = 'kaguya:save:' + handle.name + ':' + version;
     return withWorkspaceCommitLock(key, renew =>
@@ -261,17 +261,17 @@ async function commitWorkspaceBlob(handle, blob, checkBeforeWrite, expected, con
     try {
         await assertWorkspaceVersion(handle, expected);
         checkBeforeWrite?.();
-
+        // 关流后原归档的 File 切片可能失效，先记住将要写入的完整内容。
         const planned = await window.workspaceFileVersion(blob, checkBeforeWrite);
         checkBeforeWrite();
         await writable.write(blob);
-
-
+        // 已开始写入的是点击保存时的快照。之后的新编辑由 finishWrite 保留为未保存，
+        // 此处仍须响应主动中止并拒绝覆盖外部改写。
         const verify = async () => {
             await assertWorkspaceVersion(handle, expected, () => {
                 if (controller?.signal.aborted) throw new DOMException('保存已中止', 'AbortError');
             });
-
+            // 复查分块读取期间的文件变化。最后一次读取也可能跨过挂起，读完再确认写入权。
             await assertWorkspaceVersion(handle, expected);
         };
         if (renew) await renew(verify);
@@ -285,8 +285,8 @@ async function commitWorkspaceBlob(handle, blob, checkBeforeWrite, expected, con
     }
 }
 
-
-
+// 同一文件可在不同标签中打开。桌面依赖原文件的偏移，网页的 File 切片也会随覆盖失效。
+// 只保留仍被其他标签引用的压缩图片，不更新它们的文件版本，以免旧副本覆盖新内容。
 async function protectOtherWorkspaceImages(path, ownResources, check, handle = null) {
     const key = value => String(value || '').trim().replaceAll('\\', '/').toLowerCase();
     const affected = [];
@@ -300,7 +300,7 @@ async function protectOtherWorkspaceImages(path, ownResources, check, handle = n
             affected.push({ images, ref, entry, other: entry.archiveHandle || snapshot.fileHandle });
         }
     });
-
+    // 同一旧版本的同一段只保留一份。读取失败时不改任何索引。
     const matches = new Map();
     const copies = new Map();
     for (const item of affected) {
@@ -312,7 +312,7 @@ async function protectOtherWorkspaceImages(path, ownResources, check, handle = n
                 matches.set(other, same);
                 check();
             }
-
+            // 通过文件输入框打开的工程没有句柄，无法排除同名原件。
             if (!(matches.get(other) ?? (entry.archiveSourceName === handle.name))) continue;
         }
         const id = entry.archiveVersion && JSON.stringify([entry.archiveVersion, entry.archiveOffset, entry.size, entry.mime]);
@@ -338,7 +338,7 @@ async function protectOtherWorkspaceImages(path, ownResources, check, handle = n
     }
 }
 
-
+// 替换或删除图片后，旧原图可能只在撤销记录中。覆盖前保留它的压缩数据。
 async function retainHistoryImages(fileEntries, imageResources, checkBeforeWrite) {
     if (!imageResources?.size) return;
     const included = new Set(fileEntries.values());
@@ -359,7 +359,7 @@ async function retainHistoryImages(fileEntries, imageResources, checkBeforeWrite
     }
 }
 
-
+// 桌面写入后先核对完整回执。只计量 UTF-8 字节，不重新读图或复制整份元数据。
 function verifyNativeWorkspaceReceipt(saved, request) {
     const invalid = () => { throw new Error('保存结果与画布不符，文件可能已写入，请核对原文件或另存为新文件'); };
     const pathKey = path => typeof path === 'string' ? path.replaceAll('/', '\\').toLowerCase() : '';
@@ -380,7 +380,7 @@ function verifyNativeWorkspaceReceipt(saved, request) {
         }
         return bytes;
     }
-
+    // KGYV v1 固定头 10 字节，资源数 2 字节。每项另有两个单字节长度和 4 字节数据长度。
     let end = 12 + byteLength(request.metaJson);
     const seen = new Set();
     for (const [i, resource] of request.resources.entries()) {
@@ -397,14 +397,14 @@ function verifyNativeWorkspaceReceipt(saved, request) {
     if (end !== saved.size) invalid();
 }
 
-
+// 覆盖文件后，原 File 上的切片可能立即失效。只重新索引文件，不整包复制图片。
 async function verifySavedWorkspace(handle, archive, planned, readImages = false) {
     const file = await handle.getFile();
     if (file.size !== archive.size) throw new Error('写入后文件大小发生变化');
     const version = await window.workspaceFileVersion(file);
     if (version.split(':')[2] !== planned.split(':')[2]) throw new Error('写入后文件内容发生变化');
     const saved = readImages && archive.fileEntries?.size ? await parseKagyvArchive(file) : null;
-
+    // 散列和解析依赖同一份 File 快照，完成后再看句柄是否还指向这份文件。
     await assertWorkspaceVersion(handle, version);
     return { file, saved, version };
 }
@@ -452,7 +452,7 @@ async function writeWorkspaceBlobToNativePath(blob, options = {}) {
     if (!isNativeWorkspaceAvailable()) throw new Error('当前环境不支持本地保存接口');
     if (options.signal?.aborted) throw new DOMException('保存已中止', 'AbortError');
     const filename = options.filename || getSuggestedWorkspaceName();
-
+    // 旧 Blob 入口没有工程版本与原图索引，仅可新建副本。正常覆盖必须走清单提交。
     const targetPath = options.path || '';
     const timeoutMs = Number(options.timeoutMs || 300000);
     const copy = { path: targetPath, filename, copyOnly: true, expectedVersion: 'missing' };
@@ -508,7 +508,7 @@ async function writeWorkspaceBlobToNativePath(blob, options = {}) {
     }
 }
 
-
+// 只放弃索引读取的等待。宿主可能稍后才返回，迟到的结果不能再触发兼容读取或切换画布。
 async function readNativeWorkspaceIndex(path, signal) {
     const read = window.nativeBridge.request('readWorkspaceArchiveIndex', { path }, { timeoutMs: 30000 });
     if (!signal) return read;
@@ -533,7 +533,7 @@ async function readNativeWorkspaceFile(path, name = '', options = {}) {
 
     throwIfWorkspaceImportAborted(signal);
 
-
+    // 极速通道：由 C# 宿主直接 Seek 扫描 .kagyv 元数据与图片偏移索引（零整文件拷贝）
     try {
         const indexRes = await readNativeWorkspaceIndex(normalizedPath, signal);
         throwIfWorkspaceImportAborted(signal);
@@ -555,9 +555,9 @@ async function readNativeWorkspaceFile(path, name = '', options = {}) {
         console.warn('[Import] 原生极速索引读取不可用，降级走兼容路径:', indexErr);
     }
 
-
-
-
+    // 兼容兜底路径：通过 WebView2 虚拟主机拦截器一次性 HTTP GET 获取整个文件为 Blob
+    // 后续解析走零拷贝 Blob.slice()，比逐图片 Range 请求快 10~50 倍（1 次往返 vs N 次）
+    // 注意：拦截器对 local-file/read 设置了 immutable 缓存策略，需加时间戳防止读到旧版本
     const getFileBlobOnce = async () => {
         const fileUrl = `/local-file/read?path=${encodeURIComponent(normalizedPath)}&_t=${Date.now()}`;
         const response = await fetch(fileUrl, { signal });
@@ -575,7 +575,7 @@ async function readNativeWorkspaceFile(path, name = '', options = {}) {
     try {
         const firstTry = await getFileBlobOnce();
         if (firstTry) return firstTry;
-
+        // 刚启动或磁盘稍慢时做一次极速重试（等待 100ms）
         await new Promise(r => setTimeout(r, 100));
         throwIfWorkspaceImportAborted(signal);
         const secondTry = await getFileBlobOnce();
@@ -585,7 +585,7 @@ async function readNativeWorkspaceFile(path, name = '', options = {}) {
         console.warn('[Import] 整文件 HTTP GET 失败，降级使用分片读取:', fetchErr);
     }
 
-
+    // 降级：分片读取（旧路径，兼容无 HTTP 拦截器的情况）
     if (typeof window.createNativePathArchiveSource !== 'function') throw new Error('当前版本缺少本地画布片段读取器');
     return window.createNativePathArchiveSource(normalizedPath, {
         name: name || options.name || '',
@@ -610,7 +610,7 @@ async function buildWorkspaceFileBuffer(options = {}) {
     };
 }
 
-
+// 前台输入还可能在编辑器中，后台只读该标签自己的历史和任务版本。
 function workspaceRevision(tab) {
     const source = !tab || tab === window.canvasTabs?.getActiveTab() ? window : tab;
     return { revision: source.historyStates?.[source.historyIndex], taskRevision: tab?.taskRevision };
@@ -643,7 +643,7 @@ async function saveWorkspaceWithDialog(options = {}) {
     const failures = [];
     const diagnostics = { saveNumber, onImageFailure: failure => failures.push(failure) };
     let outcome = '已取消', reason;
-
+    // 归档前后都要检查。切走再切回、撤销后重新编辑都可能复用原来的下标。
     function checkBeforeWrite() {
         if (saveController?.signal.aborted) throw new DOMException('保存已中止', 'AbortError');
         if (window.canvasTabs && (!viewToken || owner !== window.canvasTabs.getActiveTab() || owner.viewToken !== viewToken)) {
@@ -680,7 +680,7 @@ async function saveWorkspaceWithDialog(options = {}) {
         outcome = changed ? '写入时有新修改' : '完成';
         const result = (changed ? '已写入保存时的版本，请回到原画布确认最新改动并重新保存' : message) + draftNotice;
         CanvasBus.emit(CanvasEvents.WORKSPACE_COMMITTED, { saved: true, message: result, delay: 180 });
-
+        // 关闭操作只有在当前版本也已保存时才能继续。
         return !changed;
     }
     async function chooseIncompleteCopy(skippedCount, suggestedName, native) {
@@ -759,13 +759,13 @@ async function saveWorkspaceWithDialog(options = {}) {
         const suggestedName = getSuggestedWorkspaceName();
         saveController = beginWorkspaceSaveSession();
 
-
+        // 1. 优先使用 C# 原生流式直写引擎 (Native Streaming Pipeline)
         if (isNativeWorkspaceAvailable()) {
             let targetPath = forceSaveAs ? '' : String(window.currentCanvasFilePath || '').trim();
             let expectedVersion = owner?.fileVersion || '';
             let sourceMissing = false;
 
-
+            // 若当前绑定的原文件已被删除或移动，自动引导用户另存为新文件
             if (!forceSaveAs && targetPath && typeof window.checkLocalFilesExist === 'function') {
                 const existsMap = await window.checkLocalFilesExist([targetPath]);
                 checkBeforeWrite();
@@ -778,7 +778,7 @@ async function saveWorkspaceWithDialog(options = {}) {
                 }
             }
             
-
+            // 如果需要另存为、尚无保存路径或原文件已不存在，先弹出 SaveFileDialog 获取保存路径
             if (!targetPath) {
                 console.time('[SavePerformance] Native Path Dialog Wait Time');
                 const pickRes = await window.nativeBridge.request('chooseSavePath', {
@@ -795,7 +795,7 @@ async function saveWorkspaceWithDialog(options = {}) {
                     expectedVersion = pickRes.fileVersion || '';
                 }
             }
-
+            // 旧文件升级只允许新建同名 .kagyv，不使用旧文件的授权覆盖已有新工程。
             const upgrade = /\.kagy$/i.test(targetPath);
             if (upgrade) targetPath += 'v';
 
@@ -803,7 +803,7 @@ async function saveWorkspaceWithDialog(options = {}) {
             await waitSaveProgressFrame();
             checkBeforeWrite();
 
-
+            // 先整理资源位置，宿主写入阶段再读取归档切片。
             console.time('[SavePerformance] Build Save Manifest');
             const manifest = await window.buildWorkspaceSaveManifest({
                 ...diagnostics, checkBeforeWrite,
@@ -868,7 +868,7 @@ async function saveWorkspaceWithDialog(options = {}) {
             verifyNativeWorkspaceReceipt(saved, request);
             if (copy) return finishIncompleteCopy();
 
-
+            // 保存成功后，将所有已入库资源的索引信息升级为 .kagyv 归档切片引用，并释放 tempPath
             let needRehydrateUrls = false;
             if (imageResources) {
                 saved.resourceIndices.forEach(item => {
@@ -878,7 +878,7 @@ async function saveWorkspaceWithDialog(options = {}) {
                         entry.archiveVersion = saved.fileVersion;
                         entry.archiveOffset = item.offset;
                         entry.size = item.length;
-                        entry.tempPath = '';
+                        entry.tempPath = ''; // 改从归档读取，未引用的缓存由存储清理统一处理
                         entry.sliceSource = null;
                         if (entry.url && typeof entry.url === 'string' && (entry.url.includes('/local-file/read') || entry.url.includes('/local-image'))) {
                             entry.url = '';
@@ -902,7 +902,7 @@ async function saveWorkspaceWithDialog(options = {}) {
             return finishWrite(fileInfo, '画布已保存');
         }
 
-
+        // 2. 降级走原有的 Web / FileSystemAccess 逻辑
         let saveHandle = null;
         let canUseExistingHandle = !forceSaveAs && window.currentCanvasFileHandle;
         if (canUseExistingHandle) {
@@ -935,7 +935,7 @@ async function saveWorkspaceWithDialog(options = {}) {
                 ? owner.fileVersion : await window.workspaceFileVersion(await saveHandle.getFile(), checkBeforeWrite);
             const refreshed = await assertWorkspaceVersion(saveHandle, expectedVersion);
             if (refreshed && sameFile) {
-
+                // 文件被同步工具重新落盘时，旧 File 的切片可能失效。仅在全文一致时换用同一位置的新切片。
                 checkBeforeWrite();
                 expectedVersion = refreshed.version;
                 for (const entry of imageResources.values()) {
@@ -1127,7 +1127,7 @@ async function loadWorkspaceFromNativePath(path, name = '', options = {}) {
 
 async function openKagyvFile() {
     try {
-
+        // 1. 原生桌面环境优先：通过原生对话框提取系统绝对物理路径，确保流式切片与归档零内存直读拥有物理磁盘依据
         if (isNativeWorkspaceAvailable()) {
             const picked = await window.nativeBridge.request('openWorkspaceFile', {}, { timeoutMs: 0 });
             const path = picked?.path || '';
@@ -1141,7 +1141,7 @@ async function openKagyvFile() {
             return;
         }
 
-
+        // 2. 现代 Web 浏览器环境：通过 File System Access API 打开文件句柄
         if (window.showOpenFilePicker) {
             const handle = await requestWorkspaceOpenHandle();
             if (!handle) return;
@@ -1236,14 +1236,14 @@ function hasUnsavedWorkspaces() {
     return !!window.canvasDirty || !!window.canvasTabs?.getUnsavedTabs().length;
 }
 
-
+// 关标签、快捷键和桌面退出共用一个关闭流程，保存期间也不能覆盖正在等待的确认。
 function runWorkspaceClose(action) {
     if (workspaceCloseInProgress || nativeCloseConfirmResolver || isWorkspaceFileBusy()) return null;
     workspaceCloseInProgress = true;
     return action().finally(() => { workspaceCloseInProgress = false; });
 }
 
-
+// 放弃只对本次退出时确认过的编辑和任务版本有效。后台又有新内容时重新核对该页。
 async function confirmAllWorkspacesBeforeClose() {
     const tabs = window.canvasTabs;
     const discarded = new Map();
@@ -1268,7 +1268,7 @@ async function confirmAllWorkspacesBeforeClose() {
         } else return 'cancel';
     }
     await window.operationLog?.flushBeforeExit();
-
+    // 退出等待中仍可能有文本编辑或任务回填。旧确认只适用于当时放弃的版本。
     window.flushCanvasTextEdit();
     if (tabs?.getUnsavedTabs().some(tab => !matchesWorkspaceRevision(tab, discarded.get(tab)))) {
         showToast('等待退出时画布有新改动，已停止关闭');
@@ -1335,7 +1335,7 @@ window.addEventListener('keydown', event => {
     if (!modal || !modal.classList.contains('show')) return;
     if (event.isComposing) return;
     
-
+    // 防御输入框输入
     const active = document.activeElement;
     const isEditing = active && (
         active.tagName === 'INPUT' || 

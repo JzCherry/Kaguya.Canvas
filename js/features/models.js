@@ -1,4 +1,4 @@
-
+// === 核心模型管理系统 ===
 window.API_MODELS = [];
 try {
     localStorage.removeItem('cached_api_models');
@@ -12,6 +12,7 @@ try {
                 const host = parsed.hostname;
                 if (host.includes('apilio')) return 'apilio';
                 if (host.includes('comfly')) return 'comfly';
+                if (host.includes('yanzuai')) return '彦祖 API';
                 if (host.includes('apis.is') || host.includes('apis.')) return 'apis';
                 if (host.includes('googleapis') || host.includes('google.dev')) return 'Google';
                 if (host.includes('openai')) return 'OpenAI';
@@ -32,6 +33,7 @@ try {
             } catch (e) {
                 if (rawUrl.includes('apilio')) return 'apilio';
                 if (rawUrl.includes('comfly')) return 'comfly';
+                if (rawUrl.includes('yanzuai')) return '彦祖 API';
                 if (rawUrl.includes('apis')) return 'apis';
                 if (rawUrl.includes('google')) return 'Google';
                 if (rawUrl.includes('openai')) return 'OpenAI';
@@ -126,7 +128,7 @@ try {
                 return Array.from(window.DEFAULT_DRAWING_PARAMS || ['ratio', 'size', 'count']);
             }
 
-
+            // 互斥处理："比例、尺寸" 与 "分辨率" 二选一
             const hasResolution = list.includes('resolution');
             const hasRatioOrSize = list.includes('ratio') || list.includes('size');
             if (hasResolution && hasRatioOrSize) {
@@ -195,7 +197,7 @@ try {
                 };
             });
 
-
+            // 全站可用模型列表严格来源于用户保存的 customModels 与内置 systemModels，未勾选导入的 API 原始模型绝不混入
             const all = [...systemModels, ...customModels];
             const map = new Map();
             all.forEach(m => map.set(m.id, m)); 
@@ -283,7 +285,7 @@ try {
                 if (node.type === 'ai' && !lovartDrawing.select(node, modelId)) return;
                 if (node.type !== 'ai' && lovartDrawing.is(modelId)) return;
                 if (node.type === 'ai' && !localAgent.isLocal(modelId)) {
-
+                    // 本地绘图只用张数。切回 API 时按保留下来的尺寸格式做原有的型号转换。
                     const wasGPT2 = localAgent.isLocal(oldModel)
                         ? /^\d+x\d+$/i.test(String(node.imageSize || '').trim())
                         : isGPTImage2Model(oldModel);
@@ -348,14 +350,18 @@ try {
                 node.model = modelId;
                 commitCanvasEdit({}, { node, nodes: false });
                 if(node.type === 'ai') {
+                    const prevAiModel = localStorage.getItem('ai_model');
                     localStorage.setItem('ai_model', modelId);
+                    if (prevAiModel !== modelId) window.scheduleGDriveAutoBackup?.();
                     saveLastAIParams(node);
                 } else if (node.type === 'chat') {
+                    const prevChatModel = localStorage.getItem('chat_model');
                     localStorage.setItem('chat_model', modelId);
+                    if (prevChatModel !== modelId) window.scheduleGDriveAutoBackup?.();
                 }
                 
-
-
+                // 局部更新下拉选择器的触发文本与 title，不重绘整个节点
+                // 如果是绘图（ai）节点，因为需要根据模型决定是否显示/隐藏质量参数选择栏，则需要完整重绘
                 const nodeEl = document.getElementById(nodeId);
                 nodeEl?.querySelector('.ms-dropdown.show')?.classList.remove('show');
                 nodeEl?.classList.remove('model-dropdown-open');
@@ -513,7 +519,7 @@ try {
             const node = state.nodes.find(n => n.id === nodeId);
             const nodeType = node ? (node.type === 'ai' ? 'image' : 'chat') : 'chat';
             
-
+            // 精准按多分类/使用场景过滤模型
             let allModels = localAgent.models(getAllModels()).filter(m => isModelMatchUsage(m, nodeType));
             let html = '';
             const lovart = nodeType === 'image' && localAgent.enabled(lovartDrawing.codex);
@@ -603,7 +609,7 @@ try {
             }
         });
 
-
+        // === 查重检测辅助函数 ===
         function checkModelDuplicateStatus(modelId) {
             const customModels = typeof getCustomModels === 'function' ? getCustomModels() : [];
             const allModels = typeof getAllModels === 'function' ? getAllModels() : [];
@@ -644,7 +650,7 @@ try {
             };
         }
 
-
+        // === API 模型同步弹窗状态管理 ===
         window.apiSyncState = {
             models: [],
             detectedSource: 'API同步',
@@ -677,7 +683,7 @@ try {
                 searchInput.value = '';
             }
 
-
+            // 重置 tab 激活样式
             document.querySelectorAll('.api-sync-filter-tab').forEach(tab => {
                 tab.classList.toggle('active', tab.dataset.apiFilter === 'all');
             });
@@ -717,7 +723,7 @@ try {
             const filterTab = window.apiSyncState.currentFilterTab || 'all';
             const selectedIds = window.apiSyncState.selectedIds;
 
-
+            // 计算各类计数
             let countAll = allFetched.length;
             let countImage = 0;
             let countChat = 0;
@@ -738,7 +744,7 @@ try {
                 };
             });
 
-
+            // 更新头部 Tab 计数
             const countAllEl = document.getElementById('api-sync-count-all');
             if (countAllEl) countAllEl.textContent = countAll;
             const countImageEl = document.getElementById('api-sync-count-image');
@@ -750,7 +756,7 @@ try {
             const countDupEl = document.getElementById('api-sync-count-dup');
             if (countDupEl) countDupEl.textContent = countDup;
 
-
+            // 根据 tab 与 searchKw 过滤
             const filtered = modelStatuses.filter(item => {
                 if (filterTab === 'image' && !item.isImage) return false;
                 if (filterTab === 'chat' && item.isImage) return false;
@@ -765,7 +771,7 @@ try {
                 return true;
             });
 
-
+            // 更新全选与选中统计
             const totalSelected = selectedIds.size;
             const selectedCountEl = document.getElementById('api-sync-selected-count');
             if (selectedCountEl) {
@@ -859,7 +865,7 @@ try {
             const searchKw = window.apiSyncState.searchKw;
             const filterTab = window.apiSyncState.currentFilterTab || 'all';
 
-
+            // 针对当前筛选视图进行全选或全不选
             allFetched.forEach(m => {
                 const modelId = m.modelId || m.id || '';
                 const dupInfo = checkModelDuplicateStatus(modelId);
@@ -916,7 +922,7 @@ try {
             showToast('已仅勾选所有已有模型');
         }
 
-
+        // === 执行导入所选模型 (查重追加来源) ===
         function importSelectedApiModels() {
             const selectedIds = window.apiSyncState.selectedIds;
             if (!selectedIds || selectedIds.size === 0) {
@@ -941,7 +947,7 @@ try {
 
                 if (dupInfo.isDuplicate) {
                     duplicateCount++;
-
+                    // 如果已在自定义模型库中
                     if (dupInfo.inCustom) {
                         const idx = customModels.findIndex(item => {
                             const realId = (item.modelId || item.id || '').trim().toLowerCase();
@@ -949,7 +955,7 @@ try {
                         });
                         if (idx >= 0) {
                             const existingModel = customModels[idx];
-
+                            // 拆分并追加来源渠道（去重）
                             const existingSources = String(existingModel.source || '')
                                 .split(/[,，/]+/)
                                 .map(s => s.trim())
@@ -959,13 +965,13 @@ try {
                             }
                             existingModel.source = existingSources.join(', ');
 
-
+                            // 合并分类
                             const mergedCats = Array.from(new Set([...(existingModel.categories || []), ...(m.categories || [])]));
                             existingModel.categories = mergedCats;
                             existingModel.type = mergedCats.includes('图片') ? 'image' : 'chat';
                         }
                     } else {
-
+                        // 在内置系统模型中，生成自定义覆盖条目并追加来源
                         const uid = typeof createCustomModelUid === 'function' ? createCustomModelUid(customModels) : `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
                         const existingSources = String(dupInfo.existingSource || '官方内置')
                             .split(/[,，/]+/)
@@ -991,7 +997,7 @@ try {
                         });
                     }
                 } else {
-
+                    // 全新模型，直接添加
                     newCount++;
                     const uid = typeof createCustomModelUid === 'function' ? createCustomModelUid(customModels) : `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
                     const categories = m.categories || [m.type === 'image' ? '图片' : '对话'];
@@ -1017,13 +1023,13 @@ try {
                 if (!saveCustomModels(customModels)) return false;
             }
 
-
+            // 清理旧 API 缓存，确保全站模型严格以用户导入保存的 customModels 为准
             window.API_MODELS = [];
             try {
                 localStorage.removeItem('cached_api_models');
             } catch (e) {}
 
-
+            // 刷新全站模型视图与下拉列表
             if (typeof refreshModelViews === 'function') {
                 refreshModelViews();
             } else {
@@ -1050,11 +1056,11 @@ try {
 
         }
 
-
+        // === 动态拉取模型 API 列表 (解析与清洗) ===
         let modelRequest = null;
         async function fetchApiModels(manual = false) {
             if (!syncConfiguration()) return;
-
+            // 如果非手动更新，且已经有缓存好的模型列表，则直接使用缓存，不发起重复请求
             if (!manual && window.API_MODELS && window.API_MODELS.length > 0) {
                 return;
             }
@@ -1130,7 +1136,7 @@ try {
                         const type = inferModelType(id, 'chat');
                         const group = inferModelGroup(id, '其他接口模型');
                         
-
+                        // 清晰度后缀合并 (例如 mj-v6-1k 和 mj-v6-2k 合并为 mj-v6)
                         let baseId = id;
                         if (type === 'image') {
                             const resMatch = id.match(/-(512px|1k|2k|4k)$/i);
@@ -1159,10 +1165,10 @@ try {
                     const fetchedList = Array.from(processedModels.values());
                     
                     if (manual) {
-
+                        // 手动同步：弹出模型导入管理窗口，供用户多选/全选/检视查重后导入
                         openApiModelSyncModal(fetchedList, detectedSource, apiType);
                     } else {
-
+                        // 后台静默加载：更新缓存
                         API_MODELS = fetchedList;
                         try {
                             localStorage.setItem('cached_api_models', JSON.stringify(API_MODELS));
@@ -1219,7 +1225,7 @@ window.checkModelDuplicateStatus = checkModelDuplicateStatus;
 window.normalizeDrawingParams = normalizeDrawingParams;
 window.getModelDrawingParams = getModelDrawingParams;
 
-
+        // === 清空模型缓存列表 ===
         window.clearApiModels = function() {
             try {
                 localStorage.removeItem('cached_api_models');

@@ -1,4 +1,4 @@
-
+// 统一下拉按住展开、拖拽高亮、松开选择交互引擎
 window.KaguyaDropdownHold = (function () {
     const HOLD_BODY_CLASS = 'rb-dropdown-hold-active';
     const DRAG_HOVER_CLASS = 'is-drag-hover';
@@ -67,23 +67,22 @@ window.KaguyaDropdownHold = (function () {
         let suppressTriggerClick = false;
         let suppressResetTimer = null;
 
-        const armSuppressTriggerClick = () => {
-            suppressTriggerClick = true;
-            if (suppressResetTimer) clearTimeout(suppressResetTimer);
-            suppressResetTimer = setTimeout(() => {
-                suppressResetTimer = null;
-                suppressTriggerClick = false;
-            }, TRIGGER_CLICK_RESET_MS);
-        };
-
-        const consumeSuppressTriggerClick = () => {
-            if (!suppressTriggerClick) return false;
+        const resetTriggerClick = () => {
             suppressTriggerClick = false;
-            if (suppressResetTimer) {
-                clearTimeout(suppressResetTimer);
-                suppressResetTimer = null;
-            }
-            return true;
+            clearTimeout(suppressResetTimer);
+            window.removeEventListener('mouseup', expireAfterRelease, true);
+            window.removeEventListener('blur', resetTriggerClick);
+        };
+        const expireAfterRelease = (e) => {
+            if (e.button !== 0) return;
+            window.removeEventListener('mouseup', expireAfterRelease, true);
+            suppressResetTimer = setTimeout(resetTriggerClick, TRIGGER_CLICK_RESET_MS);
+        };
+        const armSuppressTriggerClick = () => {
+            resetTriggerClick();
+            suppressTriggerClick = true;
+            window.addEventListener('mouseup', expireAfterRelease, true);
+            window.addEventListener('blur', resetTriggerClick);
         };
 
         const runDefaultOpen = (e, viaHold) => {
@@ -331,7 +330,8 @@ window.KaguyaDropdownHold = (function () {
         });
 
         trigger.addEventListener('click', (e) => {
-            if (consumeSuppressTriggerClick()) {
+            if (suppressTriggerClick && e.detail !== 0) {
+                resetTriggerClick();
                 e.stopPropagation();
                 e.preventDefault();
                 return;
@@ -355,8 +355,8 @@ window.KaguyaDropdownHold = (function () {
     return { bindTrigger };
 })();
 
-
-
+// 设置下拉控件的绑定和同步
+// 统一的自定义 select 包装与联动逻辑
 window.initAllCustomSelects = function initAllCustomSelects() {
     const selects = document.querySelectorAll('#settings-modal select.form-control');
     selects.forEach(select => {
@@ -428,7 +428,7 @@ window.createCustomSelect = function createCustomSelect(select) {
         const card = container.closest('.settings-group-card');
         if (card) card.classList.add('has-open-select');
 
-
+        // 智能感知可用空间：当下方剩余空间不足且上方空间更大时自动向上展开 (dropup)
         const rect = trigger.getBoundingClientRect();
         const spaceBelow = window.innerHeight - rect.bottom;
         const spaceAbove = rect.top;
@@ -454,8 +454,8 @@ window.createCustomSelect = function createCustomSelect(select) {
         close: closeDropdown
     });
 
-
-
+    // 全局仅注册一次的“点击外部收起”委托：
+    // 避免每个下拉都往 document 挂一份监听，容器被弹窗重建后旧监听还持有已脱离 DOM 的引用
     if (!window.__customSelectOutsideCloseBound) {
         window.__customSelectOutsideCloseBound = true;
         document.addEventListener('click', (e) => {

@@ -98,6 +98,33 @@ internal sealed class UpdateFeed
         throw new HttpRequestException();
     }
 
+    // Development builds can display public release information. It is never an installable offer.
+    internal async Task<(string Version, string Notes)> ReadReleaseInfoAsync(CancellationToken token)
+    {
+        using var response = await client.GetAsync("https://api.github.com/repos/" + Product + "/releases/latest",
+            HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            // The anonymous API quota can be shared by many users. Read only the release tag, never follow the redirect.
+            using var request = new HttpRequestMessage(HttpMethod.Head, BaseUrl + "latest");
+            using var page = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            const string prefix = BaseUrl + "tag/v";
+            if (page.StatusCode != HttpStatusCode.Found || page.Headers.Location is not { IsAbsoluteUri: true } location ||
+                !location.AbsoluteUri.StartsWith(prefix, StringComparison.Ordinal)) throw new HttpRequestException();
+            string version = location.AbsoluteUri[prefix.Length..];
+            if (!VersionStore.ValidVersion(version)) throw new InvalidDataException();
+            return (version, "");
+        }
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxManifest)
+            throw new HttpRequestException();
+        await response.Content.LoadIntoBufferAsync(MaxManifest, token).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+        var root = doc.RootElement;
+        string tag = root.GetProperty("tag_name").GetString() ?? "";
+        if (!tag.StartsWith('v') || !VersionStore.ValidVersion(tag[1..])) throw new InvalidDataException();
+        return (tag[1..], root.TryGetProperty("body", out var notes) ? notes.GetString() ?? "" : "");
+    }
+
     internal async Task<Release> CheckAsync(CancellationToken token)
     {
         using var response = await OpenAsync(BaseUrl + "latest/download/update.json", 0, token).ConfigureAwait(false);

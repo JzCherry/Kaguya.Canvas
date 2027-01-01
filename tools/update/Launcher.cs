@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace KaguyaCanvasHost;
 
-
-
+// Compiled into Canvas. Handles archiving the current executable into Program Cache
+// and performing an atomic in-place swap of the original executable via a helper copy.
 internal static class UpdateHandoff
 {
     internal sealed record SwapRequest(string TargetId, string TargetVersion, string TargetExePath, bool IsUpgrade);
@@ -101,7 +101,7 @@ internal static class UpdateHandoff
             using var parent = Process.GetProcessById(pid);
             if (!parent.HasExited) parent.WaitForExit(15000);
         }
-        catch {
+        catch { // Process already exited.
         }
     }
 
@@ -119,7 +119,7 @@ internal static class UpdateHandoff
             node["Offer"] = null;
             VersionStore.AtomicWrite(settingsPath, System.Text.Encoding.UTF8.GetBytes(node.ToJsonString()));
         }
-        catch {
+        catch { // Non-fatal.
         }
     }
 
@@ -137,6 +137,87 @@ internal static class UpdateHandoff
         catch { return false; }
     }
 
+    private enum Startup { Failed, Ready, Unconfirmed }
+
+    private static Startup LaunchAndVerify(string path, string version)
+    {
+        bool started = false;
+        try
+        {
+            bool legacy = VersionStore.Compare(version, "9.3") < 0;
+            string token = Guid.NewGuid().ToString("N");
+            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, "CanvasSwapReady_" + token);
+            var start = new ProcessStartInfo(path)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = Path.GetDirectoryName(path)!
+            };
+            start.Environment["CANVAS_SWAP_VERIFY"] = token;
+            using var next = Process.Start(start);
+            if (next == null) return Startup.Failed;
+            started = true;
+            var timer = Stopwatch.StartNew();
+            while (!ready.WaitOne(150))
+            {
+                if (next.HasExited) return Startup.Failed;
+                // Only pre-9.3 programs lack the WebView startup handshake.
+                if (legacy && timer.Elapsed.TotalSeconds >= 6) return Startup.Ready;
+                if (timer.Elapsed.TotalSeconds >= 90) return Startup.Unconfirmed;
+            }
+            return Startup.Ready;
+        }
+        catch { return started ? Startup.Unconfirmed : Startup.Failed; }
+    }
+
+    private static bool KeepVersionedFile(VersionStore store, SwapPlan plan)
+    {
+        string original = Path.GetFullPath(plan.OriginalExePath);
+        string history = Path.GetDirectoryName(Path.GetFullPath(plan.BackupExePath)) ?? "";
+        // Older updaters trust the version in a Portable filename when reusing its slot.
+        return string.Equals(original, Path.GetFullPath(plan.TargetExePath), StringComparison.OrdinalIgnoreCase) ||
+            (history != "" && IsInsideDirectory(original, history)) ||
+            (VersionStore.ValidId(plan.CurrentId) && string.Equals(original, store.Exe(plan.CurrentId), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool RestoreOriginal(SwapPlan plan, string oldBak, VersionStore store, string snapshot)
+    {
+        bool fileRestored = oldBak == "";
+        if (!fileRestored)
+        {
+            try
+            {
+                if (File.Exists(oldBak))
+                {
+                    for (int i = 0; i < 20; i++)
+                    {
+                        try
+                        {
+                            File.Replace(oldBak, plan.OriginalExePath, null, true);
+                            fileRestored = true;
+                            break;
+                        }
+                        catch (IOException) when (i < 19) { Thread.Sleep(250); }
+                    }
+                }
+            }
+            catch { }
+        }
+        if (snapshot != "")
+        {
+            try
+            {
+                using var gate = store.Lock("start", 100);
+                store.RestoreRaw(snapshot);
+                if (plan.IsUpgrade) store.Failed = store.Retired = plan.TargetId;
+                store.Notice = plan.TargetId;
+                store.Pending = store.Trial = "";
+                store.Save();
+            }
+            catch { }
+        }
+        return fileRestored && File.Exists(plan.OriginalExePath);
+    }
+
     internal static bool TryRunSwapHelper()
     {
         string? planPath = Environment.GetEnvironmentVariable("CANVAS_SWAP_PLAN");
@@ -146,6 +227,7 @@ internal static class UpdateHandoff
         string newTmp = "";
         string oldBak = "";
         SwapPlan? plan = null;
+        bool replaced = false;
         try
         {
             if (!File.Exists(planPath)) return true;
@@ -167,167 +249,82 @@ internal static class UpdateHandoff
                 throw new InvalidDataException("Target checksum mismatch.");
 
             var store = new VersionStore(plan.StoreRoot);
-            string origDir = Path.GetDirectoryName(Path.GetFullPath(plan.OriginalExePath))!;
-            string historyDir = Path.GetDirectoryName(Path.GetFullPath(plan.BackupExePath)) ?? "";
-            bool samePath = string.Equals(Path.GetFullPath(plan.OriginalExePath), Path.GetFullPath(plan.TargetExePath), StringComparison.OrdinalIgnoreCase);
-            bool inHistory = !string.IsNullOrEmpty(historyDir) && IsInsideDirectory(plan.OriginalExePath, historyDir);
-
-
-            if (samePath || inHistory)
+            bool keepOriginal = KeepVersionedFile(store, plan);
+            if (!keepOriginal)
             {
                 try
                 {
-                    using (store.Lock("start", 100))
+                    newTmp = plan.OriginalExePath + ".kaguya-new-" + Guid.NewGuid().ToString("N") + ".tmp";
+                    oldBak = plan.OriginalExePath + ".kaguya-old-" + Guid.NewGuid().ToString("N") + ".bak";
+                    using (var input = File.OpenRead(plan.TargetExePath))
+                    using (var output = new FileStream(newTmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
                     {
-                        store.Read();
-                        store.ApplySwitched(plan.TargetId, plan.CurrentId, plan.IsUpgrade);
+                        input.CopyTo(output);
+                        output.Flush(true);
                     }
-                    if (!plan.IsUpgrade) ClearAnnouncedOnDowngrade(plan.StoreRoot);
-                }
-                catch { }
-                StartNormal(plan.TargetExePath);
-                return true;
-            }
-
-
-            bool replaced = false;
-            try
-            {
-                newTmp = plan.OriginalExePath + ".kaguya-new-" + Guid.NewGuid().ToString("N") + ".tmp";
-                oldBak = plan.OriginalExePath + ".kaguya-old-" + Guid.NewGuid().ToString("N") + ".bak";
-                using (var input = File.OpenRead(plan.TargetExePath))
-                using (var output = new FileStream(newTmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
-                {
-                    input.CopyTo(output);
-                    output.Flush(true);
-                }
-                if (!string.Equals(FileHash(newTmp), targetHash, StringComparison.Ordinal))
-                    throw new InvalidDataException("Staged checksum mismatch.");
-
-                for (int i = 0; i < 20; i++)
-                {
-                    try
+                    if (!string.Equals(FileHash(newTmp), targetHash, StringComparison.Ordinal))
+                        throw new InvalidDataException("Staged checksum mismatch.");
+                    for (int i = 0; i < 20; i++)
                     {
-                        if (File.Exists(plan.OriginalExePath))
+                        try
+                        {
                             File.Replace(newTmp, plan.OriginalExePath, oldBak, true);
-                        else
-                            File.Move(newTmp, plan.OriginalExePath);
-                        replaced = true;
-                        newTmp = "";
-                        break;
-                    }
-                    catch (IOException) when (i < 19)
-                    {
-                        Thread.Sleep(250);
+                            replaced = true;
+                            newTmp = "";
+                            break;
+                        }
+                        catch (IOException) when (i < 19) { Thread.Sleep(250); }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
-            {
-                TryDelete(newTmp);
-                newTmp = "";
-                replaced = false;
-            }
-
-            if (!replaced)
-            {
-
-                try
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                 {
-                    using (store.Lock("start", 100))
-                    {
-                        store.Read();
-                        store.ApplySwitched(plan.TargetId, plan.CurrentId, plan.IsUpgrade);
-                    }
-                    if (!plan.IsUpgrade) ClearAnnouncedOnDowngrade(plan.StoreRoot);
+                    // If the original is read-only, run the verified cache copy instead.
+                    if (!File.Exists(plan.OriginalExePath)) throw;
                 }
-                catch { }
-                StartNormal(plan.TargetExePath);
-                MessageBox.Show("无法覆盖原程序文件（可能缺少目录权限或文件被占用），已从程序缓存启动 v" + plan.TargetVersion + "。", "Canvas");
-                return true;
             }
 
-
-            string prevSnapshot = "";
+            string snapshot = "";
+            Startup result = Startup.Failed;
             try
             {
                 using (store.Lock("start", 100))
                 {
                     store.Read();
-                    prevSnapshot = store.SnapshotRaw();
+                    snapshot = store.SnapshotRaw();
                     store.ApplySwitched(plan.TargetId, plan.CurrentId, plan.IsUpgrade);
                 }
+                // Never rewrite preferences after the new instance has opened them.
                 if (!plan.IsUpgrade) ClearAnnouncedOnDowngrade(plan.StoreRoot);
+                result = LaunchAndVerify(replaced ? plan.OriginalExePath : plan.TargetExePath, plan.TargetVersion);
             }
-            catch { }
+            catch { /* A failed state write must follow the same rollback path as a failed launch. */ }
 
-
-            string token = Guid.NewGuid().ToString("N");
-            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, "CanvasSwapReady_" + token);
-            var start = new ProcessStartInfo(plan.OriginalExePath)
+            if (result == Startup.Ready)
             {
-                UseShellExecute = false,
-                WorkingDirectory = origDir
-            };
-            start.Environment["CANVAS_SWAP_VERIFY"] = token;
-            using var next = Process.Start(start);
-            bool ok = false;
-            if (next != null)
-            {
-                var sw = Stopwatch.StartNew();
-                while (true)
-                {
-                    if (ready.WaitOne(150)) { ok = true; break; }
-                    if (next.HasExited)
-                    {
-                        ok = store.Running();
-                        break;
-                    }
-                    if (sw.Elapsed.TotalSeconds >= 6)
-                    {
-
-                        ok = true;
-                        break;
-                    }
-                }
+                if (replaced) TryDelete(oldBak);
+                else if (!keepOriginal)
+                    MessageBox.Show("无法覆盖原程序文件，已从程序缓存启动 v" + plan.TargetVersion + "。", "Canvas");
+                return true;
             }
-
-            if (ok)
+            if (result == Startup.Unconfirmed)
             {
-                TryDelete(oldBak);
+                // Never overwrite a running process or discard its recovery copy.
+                MessageBox.Show("尚未收到画布启动确认。请等候，或正常关闭后打开原版本：" + plan.BackupExePath, "Canvas");
                 return true;
             }
 
-
-            try
-            {
-                if (!string.IsNullOrEmpty(oldBak) && File.Exists(oldBak))
-                    File.Replace(oldBak, plan.OriginalExePath, null, true);
-            }
-            catch { }
-            try
-            {
-                using (store.Lock("start", 100))
-                {
-                    if (!string.IsNullOrEmpty(prevSnapshot)) store.RestoreRaw(prevSnapshot);
-                    else store.Read();
-                    if (plan.IsUpgrade) store.Failed = store.Retired = plan.TargetId;
-                    store.Notice = plan.TargetId;
-                    store.Pending = "";
-                    store.Trial = "";
-                    store.Save();
-                }
-            }
-            catch { }
-            StartNormal(plan.OriginalExePath);
-            MessageBox.Show("未能切换到 v" + plan.TargetVersion + "，已自动恢复原版本。", "Canvas");
+            bool restored = RestoreOriginal(plan, replaced ? oldBak : "", store, snapshot);
+            bool reopened = restored && StartNormal(plan.OriginalExePath);
+            MessageBox.Show("未能切换到 v" + plan.TargetVersion + (reopened
+                ? "，已恢复并重新启动原版本。"
+                : "，请手动打开原版本：" + plan.BackupExePath), "Canvas");
             return true;
         }
         catch
         {
-            if (plan != null && !string.IsNullOrEmpty(plan.OriginalExePath) && File.Exists(plan.OriginalExePath))
+            if (!replaced && plan != null && File.Exists(plan.OriginalExePath))
                 StartNormal(plan.OriginalExePath);
-            MessageBox.Show("未能切换版本，已保留原程序文件。", "Canvas");
+            MessageBox.Show("未能完成版本切换，请检查原版本文件。" + (string.IsNullOrEmpty(plan?.BackupExePath) ? "" : "\n原版本备份：" + plan.BackupExePath), "Canvas");
             return true;
         }
         finally
@@ -347,7 +344,7 @@ internal static class UpdateHandoff
             string backupPath = HistoryExePath(tempDir, currentVersion);
             string currentHash = VersionStore.ValidId(currentId) ? currentId.Split('-')[1] : FileHash(origExePath);
 
-
+            // Archive current running executable into program cache VersionHistory directory.
             if (!string.Equals(Path.GetFullPath(origExePath), Path.GetFullPath(backupPath), StringComparison.OrdinalIgnoreCase))
             {
                 bool backupValid = false;
@@ -360,7 +357,7 @@ internal static class UpdateHandoff
                     CopyAtomic(origExePath, backupPath, currentHash);
             }
 
-
+            // Ensure target executable path exists and is valid.
             if (!File.Exists(request.TargetExePath) || !IsValidX64Pe(request.TargetExePath))
                 throw new InvalidDataException("Target executable missing or invalid.");
 
@@ -393,12 +390,13 @@ internal static class UpdateHandoff
         catch
         {
             TryDelete(planPath);
-            StartNormal(origExePath);
-            MessageBox.Show("未能启动版本切换流程，已保留并重新打开原版本。", "Canvas");
+            MessageBox.Show(StartNormal(origExePath)
+                ? "未能启动版本切换流程，已重新启动原版本。"
+                : "未能启动版本切换流程，请手动打开原版本：" + origExePath, "Canvas");
         }
     }
 
-
+    // Legacy handoff kept for compatibility with older update callers.
     internal static bool Open(VersionStore store, string target)
     {
         string token = Guid.NewGuid().ToString("N");

@@ -1,5 +1,5 @@
-
-
+// 每个调用独立记录结果，页面只在最后一次调用结束时合并通知。
+// 一个任务可同时返回图片和错误，任务数、请求数、图片数和落盘数分开计算。
 const generationResults = (() => {
     const counts = () => ({
         totalTasks: 0, completedTasks: 0, failedTasks: 0, partialTasks: 0,
@@ -170,7 +170,7 @@ const generationResults = (() => {
         scheduleHistorySidebarRefreshIdle();
     }
 
-
+    // 一条请求可能产生多个结果。失败位置也须保留，以便按原格重试。
     function parseGenerationResults(settledResults, apiType, prompt, submittedTasks) {
         const validResults = [];
         const errorMsgs = [];
@@ -183,9 +183,11 @@ const generationResults = (() => {
             const start = validResults.length;
             if (res.status === 'fulfilled') {
                 const data = res.value;
-                const respItems = apiType === 'gemini'
+                const rawItems = apiType === 'gemini'
                     ? extractGeminiResultItems(data)
                     : createImageResultItems(data, prompt);
+                const imageItems = rawItems.filter(item => item && item.type === 'image');
+                const respItems = imageItems.length > 0 ? imageItems : rawItems;
                 if (respItems.length > 0) {
                     if (apiType === 'local-agent' && data.lovartProject) respItems[0].lovartProject = data.lovartProject;
                     validResults.push(...respItems);
@@ -361,11 +363,18 @@ const generationResults = (() => {
     function downloadGenerationResults({ validResults, outputFolderNode, node, task, tIdx }) {
         if (validResults.length > 0 && storageConfig.autoDownload && !outputFolderNode) {
             const folderPrefix = getDownloadFilenamePrefix();
-            const targetDirectory = storageConfig.autoDownloadPath || '';
+            const targetDirectory = typeof window.getEffectiveAutoDownloadPath === 'function'
+                ? window.getEffectiveAutoDownloadPath()
+                : (storageConfig.autoDownloadPath || '').trim();
             let dlCount = 0, requested = 0, dlFail = 0;
             const dlTasks = validResults.map((res, idx) => {
                 if (res.type !== 'image') return Promise.resolve();
-                return fetchImageBlob(res.url).then(blob => {
+                return fetchImageBlob(res.url).catch(err => {
+                    if (res.fallbackUrl && res.fallbackUrl !== res.url) {
+                        return fetchImageBlob(res.fallbackUrl);
+                    }
+                    throw err;
+                }).then(blob => {
                     const ext = typeof getImageExtensionFromBlob === 'function'
                         ? getImageExtensionFromBlob(blob, node.imageFormat || 'png')
                         : (node.imageFormat || 'png');
@@ -397,14 +406,33 @@ const generationResults = (() => {
 
     async function cacheImageResultForWorkspace(result, options = {}) {
         if (!result || result.type !== 'image' || !result.url || typeof registerWorkspaceImageBlobFromUrl !== 'function') return result;
+        const tryCacheUrl = (targetUrl) => registerWorkspaceImageBlobFromUrl(targetUrl, {
+            imageRef: result.imageRef || '',
+            resources: options.resources, signal: options.signal,
+            prefix: options.prefix || 'gen',
+            filename: result.filename || '',
+            onProgress: options.onProgress
+        });
         try {
-            const imageRef = await registerWorkspaceImageBlobFromUrl(result.url, {
-                imageRef: result.imageRef || '',
-                resources: options.resources, signal: options.signal,
-                prefix: options.prefix || 'gen',
-                filename: result.filename || '',
-                onProgress: options.onProgress
-            });
+            let imageRef = '';
+            let lastErr = null;
+            try {
+                imageRef = await tryCacheUrl(result.url);
+            } catch (primaryErr) {
+                lastErr = primaryErr;
+            }
+            const canUseFallback = !imageRef
+                && result.fallbackUrl
+                && result.fallbackUrl !== result.url
+                && !options.signal?.aborted;
+            if (canUseFallback) {
+                try {
+                    imageRef = await tryCacheUrl(result.fallbackUrl);
+                    if (imageRef) lastErr = null;
+                } catch (fallbackErr) {
+                    lastErr = fallbackErr;
+                }
+            }
             if (imageRef) {
                 result.imageRef = imageRef;
                 result.sourceKind = result.sourceKind || 'generated';
@@ -417,6 +445,8 @@ const generationResults = (() => {
                         result.bytes = Number(resObj.size) || 0;
                     }
                 }
+            } else if (lastErr) {
+                throw lastErr;
             } else {
                 result.downloadError = true;
                 result.downloadErrorMsg = '未生成有效的资源引用';
@@ -433,7 +463,7 @@ const generationResults = (() => {
         if (!result || result.downloadError || result.type !== 'image' || !result.url || typeof buildCanvasPreviewImage !== 'function') return result;
         try {
             const meta = {};
-
+            // 优先从已缓存的本地 Workspace 资源生成缩略图，避免二次请求外网造成超时
             const sourceForThumb = cachedBlob || (result.imageRef && typeof getWorkspaceImageFullUrl === 'function' ? getWorkspaceImageFullUrl(result.imageRef) : '') || result.url;
             const thumb = await buildCanvasPreviewImage(sourceForThumb, null, meta);
             result.thumb = thumb && thumb !== sourceForThumb && thumb !== result.url ? thumb : '';
@@ -449,7 +479,7 @@ const generationResults = (() => {
         return result;
     }
 
-
+    // 一个任务可能返回多张图。先准备完整组，失败或取消时不占用原画布的资源和预览格。
     async function prepareRecovery(items, { taskId, targetIndex, signal, canWrite, progress }) {
         const staged = new Map();
         for (const [index, item] of items.entries()) {

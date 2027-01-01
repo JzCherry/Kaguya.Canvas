@@ -67,7 +67,7 @@ function shouldIgnoreNodeAutoSizeChild(child) {
         || child.classList.contains('node-resize-handle');
 }
 
-
+// 这些节点从不按内容改尺寸，创建时也不必为它们常驻观察器。
 function usesNodeContentAutoSize(node) {
     return node && node.type !== 'preview' && node.type !== 'compare' && node.type !== 'image' &&
         node.type !== 'sketch' && node.type !== 'text';
@@ -81,7 +81,7 @@ function canRunNodeAutoSize(el, node) {
     if (node && node.type === 'folder' && node.folderManualSize) return false;
     if (el.classList.contains('model-dropdown-open') || el.classList.contains('param-dropdown-open')) return false;
 
-
+    // 当用户正在当前节点的输入框（如提示词富文本框）内打字或输入法合成时，坚决不进行动态尺寸重排，防止破坏光标与输入法锚点
     const activeEl = document.activeElement;
     if (activeEl && el.contains(activeEl)) {
         const isEditing = activeEl.isContentEditable ||
@@ -97,13 +97,18 @@ function canRunNodeAutoSize(el, node) {
 function measureNodeAutoContentSize(el, node) {
     const minSize = getNodeAutoSizeMinSize(node);
     const style = window.getComputedStyle(el);
+    const paddingTop = parseFloat(style.paddingTop) || 0;
     const paddingRight = parseFloat(style.paddingRight) || 0;
     const paddingBottom = parseFloat(style.paddingBottom) || 0;
+    const rowGap = parseFloat(style.rowGap) || 0;
     const borderX = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
     const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
 
     let neededW = minSize.w;
     let neededH = minSize.h;
+    const isAiNode = !!(node && node.type === 'ai');
+    let aiFlowContentH = 0;
+    let aiFlowChildCount = 0;
 
     Array.from(el.children).forEach(child => {
         if (shouldIgnoreNodeAutoSizeChild(child)) return;
@@ -111,15 +116,32 @@ function measureNodeAutoContentSize(el, node) {
         if (childStyle.display === 'none' || childStyle.visibility === 'hidden') return;
         if (child.closest('.ms-dropdown.show, .ai-param-menu.open .ai-param-options')) return;
 
+        if (isAiNode) {
+            if (childStyle.position === 'absolute' || childStyle.position === 'fixed') return;
+            const childW = Math.max(child.offsetWidth || 0, child.scrollWidth || 0);
+            let flowH = child.offsetHeight || 0;
+            if (child.classList.contains('node-ai-prompt')) {
+                const overflowY = Math.max(0, (child.scrollHeight || 0) - (child.clientHeight || 0));
+                const minPromptH = parseFloat(childStyle.minHeight) || 72;
+                flowH = Math.max(flowH + overflowY, minPromptH);
+            }
+            const marginTop = parseFloat(childStyle.marginTop) || 0;
+            const marginBottom = parseFloat(childStyle.marginBottom) || 0;
+            aiFlowContentH += marginTop + flowH + marginBottom;
+            aiFlowChildCount++;
+            neededW = Math.max(neededW, child.offsetLeft + childW + paddingRight + borderX);
+            return;
+        }
+
         let childW = Math.max(child.offsetWidth || 0, child.scrollWidth || 0);
         let childH = Math.max(child.offsetHeight || 0, child.scrollHeight || 0);
 
-
+        // AI 提示词高度测量：直接读取 scrollHeight 即可，绝不在运行时强行篡改 child.style.flex 和 child.style.height
         if (node && node.type === 'ai' && child.classList.contains('node-ai-prompt')) {
             childH = Math.max(child.scrollHeight || 0, parseFloat(childStyle.minHeight) || 72);
         }
 
-
+        // Avoid flex stretch feedback loop for folder node card
         if (node && node.type === 'folder' && child.classList.contains('folder-node-card')) {
             let cardContentH = 0;
             const gap = parseFloat(childStyle.gap) || 0;
@@ -138,7 +160,7 @@ function measureNodeAutoContentSize(el, node) {
             childH = cardContentH;
         }
 
-
+        // Avoid flex stretch feedback loop for chat container
         if (node && node.type === 'chat' && child.classList.contains('chat-container')) {
             let containerH = 0;
             const gap = parseFloat(childStyle.gap) || 0;
@@ -162,7 +184,7 @@ function measureNodeAutoContentSize(el, node) {
             childH = containerH;
         }
 
-
+        // Avoid flex stretch feedback loop for camera container
         if (node && node.type === 'camera' && child.classList.contains('camera-node-container')) {
             let containerH = 0;
             const gap = parseFloat(childStyle.gap) || 10;
@@ -184,6 +206,11 @@ function measureNodeAutoContentSize(el, node) {
         neededW = Math.max(neededW, child.offsetLeft + childW + paddingRight + borderX);
         neededH = Math.max(neededH, child.offsetTop + childH + paddingBottom + borderY);
     });
+
+    if (isAiNode && aiFlowChildCount > 0) {
+        const aiFlowGapH = aiFlowChildCount > 1 ? rowGap * (aiFlowChildCount - 1) : 0;
+        neededH = Math.max(neededH, paddingTop + aiFlowContentH + aiFlowGapH + paddingBottom + borderY);
+    }
 
     let resultH = Math.ceil(neededH);
     if (node && node.type === 'folder' && el.querySelector('.folder-preview-panel')) {
@@ -209,10 +236,10 @@ function applyNodeAutoSize(node, el, measuredSize) {
         ? currentW
         : Math.min(Math.max(currentW, contentMinSize.w), maxSize.w);
     
-
+    // 默认保持单向递增高度自适应，防止节点被自动缩小折叠
     let nextH = Math.min(Math.max(currentH, contentMinSize.h), maxSize.h);
 
-
+    // 对于 folder、ai、chat 和 camera 节点，保留其双向高度自适应以平滑适应内容折叠/展开/面板收起
     if (node.type === 'folder' || node.type === 'ai' || node.type === 'chat' || node.type === 'camera') {
         const minSize = getNodeAutoSizeMinSize(node);
         nextH = Math.min(Math.max(contentMinSize.h, minSize.h), maxSize.h);
@@ -239,7 +266,7 @@ function applyNodeAutoSize(node, el, measuredSize) {
     return true;
 }
 
-
+// 两类尺寸任务都以当前画布为准。批量处理只建一次索引，不保留已经移除的节点对象。
 function takeNodeSizeBatch(queue) {
     const nodes = window.state?.nodes || [];
     const byId = queue.size > 1 ? indexCanvasNodes(nodes) : null;
@@ -266,7 +293,7 @@ let nodeAutoSizeRafId = null;
 function runPendingNodeAutoSizes() {
     nodeAutoSizeRafId = null;
     const tasks = takeNodeSizeBatch(NODE_AUTOSIZE_PENDING);
-
+    // 先统一测量再写尺寸。全部写完后才刷新连线和导航，避免绘制中间状态。
     for (const task of tasks) {
         if (canRunNodeAutoSize(task.el, task.node)) {
             task.measuredSize = measureNodeAutoContentSize(task.el, task.node);
@@ -284,7 +311,7 @@ function scheduleNodeAutoSize(nodeOrId, el = null) {
     if (!nodeId) return;
     NODE_AUTOSIZE_PENDING.set(nodeId, el || document.getElementById(nodeId));
 
-
+    // Schedule batch execution in next animation frame
     if (nodeAutoSizeRafId === null) {
         nodeAutoSizeRafId = requestAnimationFrame(runPendingNodeAutoSizes);
     }
@@ -317,7 +344,7 @@ function observeNodeContentSize(el, node) {
             childList: true,
             subtree: true,
             characterData: true,
-            attributes: false
+            attributes: false // Disable attributes observation to prevent infinite loop triggers when self style.width/height is modified and drag performance issue
         });
     }
 
@@ -329,7 +356,7 @@ function observeNodeContentSize(el, node) {
 function disconnectNodeAutoSize(el, nodeId) {
     const id = nodeId || el?.id;
     if (id) {
-
+        // 只撤销属于当前元素的任务，旧视图退出不能取消新视图中同编号的任务。
         for (const queue of [NODE_AUTOSIZE_PENDING, AI_PROMPT_AUTOGROW_PENDING]) {
             const target = queue.get(id);
             if (!el || !target || target === el) queue.delete(id);
@@ -341,7 +368,7 @@ function disconnectNodeAutoSize(el, nodeId) {
             if (obs.initialFrame != null) cancelAnimationFrame(obs.initialFrame);
             obs.resizeObserver?.disconnect();
             obs.mutationObserver?.disconnect();
-
+            // 观察者之外，捕获阶段的 input / load 监听同样需要撤销，否则回调闭包会一直持有旧节点
             if (typeof obs.schedule === 'function') {
                 el.removeEventListener('input', obs.schedule, true);
                 el.removeEventListener('load', obs.schedule, true);
@@ -408,6 +435,14 @@ function applyAiPromptGrowth(node, el) {
     const finalH = hasHeightGrow ? nextH : currentH;
     node.width = finalW;
     node.height = finalH;
+    const minSize = getNodeAutoSizeMinSize(node);
+    const autoSizeMax = getNodeAutoSizeMaxSize(node);
+    if (hasWidthGrow) {
+        node.contentMinWidth = Math.min(Math.max(Number(node.contentMinWidth) || minSize.w, finalW), autoSizeMax.w);
+    }
+    if (hasHeightGrow) {
+        node.contentMinHeight = Math.min(Math.max(Number(node.contentMinHeight) || minSize.h, finalH), autoSizeMax.h);
+    }
     el.style.width = `${finalW}px`;
     el.style.height = `${finalH}px`;
     window.invalidateEdgePortSizeCache?.(node.id);
@@ -431,7 +466,7 @@ function runPendingAiPromptAutoGrows() {
 
 function scheduleAiPromptAutoGrow(nodeOrId, el = null) {
     const nodeId = typeof nodeOrId === 'string' ? nodeOrId : nodeOrId?.id;
-
+    // 粘贴后的下一帧可能已换成同编号的新节点，旧回调不能覆盖新输入的任务。
     if (!nodeId || (el && !el.isConnected)) return;
     AI_PROMPT_AUTOGROW_PENDING.set(nodeId, el || document.getElementById(nodeId));
 

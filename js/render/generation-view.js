@@ -1,4 +1,4 @@
-
+// 生图只提交状态和结果。计时、增量刷新与页面提示只影响当前视图。
 function yieldToPaintFrame() {
     return new Promise(resolve => {
         let done = false;
@@ -25,7 +25,7 @@ const generationView = (() => {
         return owner && owner === CanvasDocument.active && node && owner.owns(node);
     }
 
-
+    // 先提交业务结果，再更新视图。显示失败不能让已经发出的请求进入失败重试。
     function display(action) {
         try { return action(); }
         catch (error) { console.warn('生图视图更新失败', error?.name); }
@@ -93,8 +93,8 @@ const generationView = (() => {
         if (index == null) stitch(owner, preview);
     }
 
-
-
+    // 生成计时器：仅在画布上确有节点处于生成态时才逐秒轮转。
+    // 原实现是常驻 setInterval，即使画布空闲也会每秒遍历全部节点并做多次 DOM 查询。
     let generationTickTimer = null;
     let generationTickDeferredDuringInteraction = false;
 

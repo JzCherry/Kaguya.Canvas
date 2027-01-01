@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace KaguyaCanvasHost
 {
-
+    // Bind verification and deletion to the same exclusive handle.
     internal static class ManagedFiles
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -89,7 +89,7 @@ namespace KaguyaCanvasHost
             if (!SetFileInformationByHandle(stream.SafeFileHandle, 4, ref flag, 1)) throw new IOException();
         }
 
-
+        // Keep an interrupted write disposable until its data is on disk.
         internal static void WriteNew(string path, Action<FileStream> write, bool durable = true)
         {
             Plain(Path.GetDirectoryName(path));
@@ -130,7 +130,7 @@ namespace KaguyaCanvasHost
 
         internal static void PreserveDamaged(string path)
         {
-
+            // Keep the original contents out of all automatic cleanup patterns.
             using (Exclusive(path)) { }
             File.Move(path, path + ".damaged-" + Guid.NewGuid().ToString("N"));
         }

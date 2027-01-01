@@ -1,4 +1,4 @@
-
+// 本机开关不跟随工程、API 预设或配置备份。模型引用随节点保存。
 window.localAgent = (() => {
     const group = '本地 Agent';
     const clients = [
@@ -54,7 +54,7 @@ window.localAgent = (() => {
 
     const queue = [];
     const active = new Set();
-
+    // 同时只把运行中的附件交给桌面。等待项共享分支引用，不复制整批 base64。
     const capacity = Math.max(2, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
     function pump() {
         while (queue.length && active.size < capacity) {
@@ -157,7 +157,7 @@ window.localAgent = (() => {
             }, { once: true });
             signal?.addEventListener('abort', stop, { once: true });
             if (job.queued) progress?.({ type: 'local-wait' });
-
+            // 对话与反推可以穿插在批量绘图之间，不打乱已经分配的预览格。
             const firstImage = action === 'image' ? -1 : queue.findIndex(item => item.action === 'image');
             if (firstImage < 0) queue.push(job);
             else queue.splice(firstImage, 0, job);

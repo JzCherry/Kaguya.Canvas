@@ -1,4 +1,4 @@
-
+// === 图片处理节点：格式转换 / 分辨率调整 / 压缩 ===
 const IMAGE_PROCESSOR_FORMATS = {
     keep: { label: '保持', mime: '', ext: '' },
     png: { label: 'PNG', mime: 'image/png', ext: 'png' },
@@ -19,7 +19,7 @@ const IMAGE_PROCESSOR_ASPECTS = {
 };
 
 const imageProcessorScheduledTasks = new WeakMap();
-
+// 单条预设只用于首次读入旧数据。保存和删除只写列表，空列表也有效。
 const IMAGE_PROCESSOR_PRESET_KEY = 'kaguya.imageProcessorPreset.v1';
 const IMAGE_PROCESSOR_PRESET_LIST_KEY = 'kaguya.imageProcessorPresetList.v1';
 const IMAGE_PROCESSOR_MAX_CANVAS_PIXELS = 80 * 1000 * 1000;
@@ -228,14 +228,14 @@ function resolveImageProcessorSize(node, sourceW, sourceH) {
     const inputH = Math.max(0, parseInt(node?.processorHeight, 10) || 0);
     const lockRatio = node?.processorLockRatio !== false;
 
-
+    // 两者都为 0，保持原尺寸
     if (!inputW && !inputH) {
         return { width: sw, height: sh };
     }
 
     const ratio = sw / sh;
 
-
+    // 只有宽输入
     if (inputW && !inputH) {
         return {
             width: inputW,
@@ -243,7 +243,7 @@ function resolveImageProcessorSize(node, sourceW, sourceH) {
         };
     }
 
-
+    // 只有高输入
     if (!inputW && inputH) {
         return {
             width: lockRatio ? Math.max(1, Math.round(inputH * ratio)) : sw,
@@ -251,12 +251,12 @@ function resolveImageProcessorSize(node, sourceW, sourceH) {
         };
     }
 
-
+    // 宽高都有输入且未锁定比例：自由缩放
     if (!lockRatio) {
         return { width: inputW, height: inputH };
     }
 
-
+    // 宽高都有输入且锁定比例：适应尺寸 (contain fit)
     const scale = Math.min(inputW / sw, inputH / sh);
     return {
         width: Math.max(1, Math.round(sw * scale)),
@@ -444,7 +444,7 @@ async function encodeImageProcessorCanvasToMaxSize(canvas, mime, targetBytes, pr
     if (requestedMime === 'image/png') {
         const res = await encodeImageProcessorPngAtCurrentSize(canvas, targetBytes, preferredQuality);
         if (res.reached || res.blob.size <= targetBytes) return res;
-
+        // 若PNG无法单纯通过画质压缩至目标大小，进行等比缩小重试
         const scales = [0.8, 0.6, 0.45, 0.3];
         for (const s of scales) {
             const scaledCanvas = document.createElement('canvas');
@@ -489,7 +489,7 @@ async function encodeImageProcessorCanvasToMaxSize(canvas, mime, targetBytes, pr
         return { ...minQualityFallback, quality: 0.01, reached: true };
     }
 
-
+    // 若最低质量仍超出目标体积，使用阶梯缩小分辨率逼近目标
     const scales = [0.8, 0.6, 0.45, 0.3];
     for (const s of scales) {
         await waitImageProcessorFrame();
@@ -623,7 +623,7 @@ function getImageProcessorPresetList() {
         const preset = raw ? JSON.parse(raw) : null;
         return preset && typeof preset === 'object' ? [{ id: 'legacy', name: '常用参数', params: getImageProcessorPresetFields(preset) }] : [];
     } catch (e) {
-        return [];
+        return []; // 无法读取时不推断旧列表的内容。
     }
 }
 
@@ -639,7 +639,7 @@ function findImageProcessorPresetMatch(node) {
 function deleteImageProcessorPreset(presetId) {
     const list = getImageProcessorPresetList().filter(item => item.id !== presetId);
     localStorage.setItem(IMAGE_PROCESSOR_PRESET_LIST_KEY, JSON.stringify(list));
-
+    window.scheduleGDriveAutoBackup?.();
 }
 
 function toggleImageProcessorPreset(node) {
@@ -684,6 +684,7 @@ function saveImageProcessorPreset(node) {
         });
         const nextList = list.slice(0, 8);
         localStorage.setItem(IMAGE_PROCESSOR_PRESET_LIST_KEY, JSON.stringify(nextList));
+        window.scheduleGDriveAutoBackup?.();
 
         showToast('图片处理参数已收藏');
     } catch (e) {
@@ -848,12 +849,12 @@ function shouldImageProcessorPassThrough(format, requestedMime, sourceInfo, targ
     const resizeNeeded = !!(targetSize.width !== sourceW || targetSize.height !== sourceH);
     if (conversionNeeded || resizeNeeded) return false;
 
-
+    // 限制体积模式：原图本已在目标体积内，不需要压缩
     if (mode === 'target' && targetBytes > 0) {
         return Number(sourceInfo.sourceBytes) > 0 && Number(sourceInfo.sourceBytes) <= targetBytes;
     }
 
-
+    // 普通与高品质压缩模式：只要质量小于 100 就绝不透传
     if (Number(quality) < 100) return false;
 
     return !(Number(targetBytes) > 0);
@@ -969,7 +970,7 @@ function estimateImageProcessorRow(sourceInfo, node) {
     const origDim = hasSourceDim ? `${sourceW}*${sourceH}` : '—';
     const outDim = hasSourceDim ? `${targetSize.width}*${targetSize.height}` : '—';
 
-
+    // 优先匹配实际已经处理出来的真实结果
     const realResult = processorRuns.get(node)?.get(sourceInfo.id || sourceInfo.node?.id) ||
         (node?.processorResults || []).find(r =>
         (r.sourceId && r.sourceId === (sourceInfo.id || sourceInfo.node?.id)) ||
@@ -990,7 +991,7 @@ function estimateImageProcessorRow(sourceInfo, node) {
         };
     }
 
-
+    // 尚未处理时：根据压缩模式与分辨率进行科学预估
     let afterBytes = 0;
     let afterText = '—';
     let ratioText = '—';
@@ -1032,7 +1033,7 @@ function estimateImageProcessorRow(sourceInfo, node) {
     };
 }
 
-
+// 处理中的逐张预览只给当前节点绘制使用，存档、撤销和下游只读取完整批次。
 const processorRuns = new WeakMap();
 
 async function runImageProcessorNode(node, options = {}) {
@@ -1069,7 +1070,7 @@ async function runImageProcessorNode(node, options = {}) {
     const signature = getImageProcessorSignature(node, sourceInfos);
     if (!options.force && node.processorSourceSignature === signature && node.processorResultUrl) return node.processorResultUrl;
 
-
+    // 原图补读使用独立地址，保留输入签名。后台批次只能使用启动时的原件。
     const source = { filePath: window.captureImageSource().filePath, images: new Map() };
     for (const info of sourceInfos) {
         const input = info.node;
@@ -1085,7 +1086,7 @@ async function runImageProcessorNode(node, options = {}) {
         .map(edge => owner.findNode(edge.target))
         .filter(target => target?.type === 'folder')
         .map(folder => ({ folder, target: { ...folder } }));
-
+    // 只跟踪本批勾选的分支。合并旧结果时仍按提交时实际连着的输入排序。
     const selected = input => !selectedIds || selectedIds.has(input.id);
     const inputs = getImageProcessorInputNodes(node, owner).filter(selected);
     let currentInputs;
@@ -1094,9 +1095,9 @@ async function runImageProcessorNode(node, options = {}) {
         currentInputs = getImageProcessorInputNodes(node, owner);
         const now = currentInputs.filter(selected);
         if (now.length !== inputs.length || now.some((source, i) => source !== inputs[i])) return false;
-
+        // 解析输出地址会读取活动画布的资源表，不能对后台任务使用另一页的地址。
         if (!foreground()) return true;
-
+        // 逐张处理只解析当前图片，整批提交前再核对全部已选原图。
         const unchanged = item => getNodeOutputImageUrl(item.node) === item.url;
         return finishing ? sourceInfos.every(unchanged) : unchanged(info);
     };
@@ -1166,7 +1167,7 @@ async function runImageProcessorNode(node, options = {}) {
             if (!stillCurrent(currentInfo, i === sourceInfos.length - 1)) return '';
             results.push(result);
 
-
+            // 每张图片处理完毕，立即将当前项成果合并并推送，实现逐行即时反馈
             const donePercent = Math.round(((i + 1) / sourceInfos.length) * 100);
             node.processorProgress.percent = donePercent;
             node.processorProgress.buttonText = `处理中 ${i + 1}/${sourceInfos.length} (${donePercent}%)`;
@@ -1180,7 +1181,7 @@ async function runImageProcessorNode(node, options = {}) {
         }
         const first = results[0];
 
-
+        // 保留未勾选的旧结果，按输入连线顺序一次性提交。
         const merged = new Map((node.processorResults || []).map(item => [item.sourceId, item]));
         for (const [id, result] of staged) merged.set(id, result);
         const available = new Set(allSourceInfos.map(info => info.node));
@@ -1207,7 +1208,7 @@ async function runImageProcessorNode(node, options = {}) {
             return first.url;
         }
         let savedToFolderCount = 0, failedToFolderCount = 0;
-
+        // 只有主动点击处理才允许写目录。读图、接预览和恢复工程也会通过这里计算。
         if (options.outputToFolder && connectedFolderNodes.length > 0 && results.length > 0) {
             node.processorProgress = {
                 current: sourceInfos.length,
@@ -1261,7 +1262,7 @@ async function runImageProcessorNode(node, options = {}) {
         if (!live()) return first.url;
 
 
-
+        // 若提前连接了文件夹节点，则直接输出到目标文件夹，不再在画布中创建多余的预览节点
         const hasConnectedFolder = connectedFolderNodes.length > 0;
         const shouldCreatePreview = !hasConnectedFolder && !!options.createPreview;
         updateConnectedPreviewNodesFromImageProcessor(node, { graph: owner, createIfMissing: shouldCreatePreview });
@@ -1505,7 +1506,7 @@ function bindImageProcessorNode(el, node) {
         });
     });
 
-
+    // 压缩模式切换 (normal / high / target)
     el.querySelectorAll('input[type="radio"]').forEach(radio => {
         radio.addEventListener('change', e => {
             if (e.target.checked) {
@@ -1515,7 +1516,7 @@ function bindImageProcessorNode(el, node) {
         });
     });
 
-
+    // 目标体积数值与单位
     const targetInput = el.querySelector('.processor-target-input');
     if (targetInput) {
         targetInput.addEventListener('input', e => {
@@ -1535,7 +1536,7 @@ function bindImageProcessorNode(el, node) {
         });
     }
 
-
+    // 宽高锁定比例复选框
     const lockRatioCb = el.querySelector('.processor-lock-ratio-checkbox');
     if (lockRatioCb) {
         lockRatioCb.addEventListener('change', e => {
@@ -1547,7 +1548,7 @@ function bindImageProcessorNode(el, node) {
         });
     }
 
-
+    // 表格全选与反选/清空
     const selectAllCb = el.querySelector('.processor-select-all-checkbox');
     if (selectAllCb) {
         selectAllCb.addEventListener('change', e => {
@@ -1581,7 +1582,7 @@ function bindImageProcessorNode(el, node) {
         });
     }
 
-
+    // 表格单行勾选
     el.querySelectorAll('.processor-item-checkbox').forEach(cb => {
         cb.addEventListener('change', e => {
             const sid = cb.dataset.sourceId;
@@ -1610,12 +1611,12 @@ function bindImageProcessorNode(el, node) {
 const _compressedRefBlobCache = new WeakMap();
 
 function detectImageHasAlphaFast(sourceDrawable, sourceMimeHint, targetW, targetH) {
-
+    // JPEG 源码绝无透明通道，零开销直接跳过像素回读
     if (typeof sourceMimeHint === 'string' && (/^data:image\/jpe?g;/i.test(sourceMimeHint) || /^image\/jpe?g$/i.test(sourceMimeHint))) {
         return false;
     }
     try {
-
+        // 使用 64x64 极小离屏探针画布检测透明度，避免 1000x1000 4MB 同步 GPU->CPU 回读卡顿主线程
         const probeW = Math.max(1, Math.min(64, targetW));
         const probeH = Math.max(1, Math.min(64, targetH));
         const probeCanvas = document.createElement('canvas');
@@ -1638,7 +1639,7 @@ function encodeCanvasToDataUrlAsync(canvas, mime, quality) {
     return new Promise((resolve) => {
         if (typeof canvas.toBlob === 'function') {
             try {
-
+                // canvas.toBlob 在 Chromium 后台线程池异步编码，避免 canvas.toDataURL 同步卡死主线程动画
                 canvas.toBlob((blob) => {
                     if (!blob) {
                         try { resolve(canvas.toDataURL(mime, quality)); } catch (_) { resolve(''); }
@@ -1685,7 +1686,7 @@ async function compressRefImageForDrawing(input) {
         let originalDataUrl = isBlobInput ? null : input;
         const mimeHint = isBlobInput ? (input.type || '') : input;
 
-
+        // 优先使用 createImageBitmap 在 Chromium 后台解码线程完成 4K PNG/JPEG 解码，彻底避免 new Image() + drawImage 同步卡死主线程
         let drawable = null;
         let sourceW = 1;
         let sourceH = 1;
@@ -1715,7 +1716,7 @@ async function compressRefImageForDrawing(input) {
             sourceH = img.naturalHeight || img.height || 1;
         }
 
-
+        // 如果文件体积本来就很小（约小于 200KB），且分辨率未超出最大限制，则无需重压缩
         const approxByteSize = sourceBlob ? sourceBlob.size : Math.floor((originalDataUrl?.length || 0) * 0.75);
         if (sourceW <= maxSize && sourceH <= maxSize && approxByteSize < 200000) {
             const directUrl = originalDataUrl || await readBlobToDataUrlAsync(sourceBlob);
@@ -1747,7 +1748,7 @@ async function compressRefImageForDrawing(input) {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             if (!hasAlpha) {
-
+                // 不含透明通道直接垫白底单次绘制，避免二次重绘
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(0, 0, targetW, targetH);
             }
@@ -1764,7 +1765,7 @@ async function compressRefImageForDrawing(input) {
             compressedDataUrl = await encodeCanvasToDataUrlAsync(canvas, 'image/jpeg', 0.8);
         }
 
-
+        // 确保压缩后的数据确实更小，否则回退原图
         const origDataUrlLen = originalDataUrl ? originalDataUrl.length : Math.ceil((sourceBlob?.size || 0) * 1.34) + 32;
         if (compressedDataUrl && compressedDataUrl.length < origDataUrlLen) {
             if (isBlobInput) _compressedRefBlobCache.set(input, compressedDataUrl);

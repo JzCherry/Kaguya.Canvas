@@ -1,8 +1,9 @@
-
+// 辉夜姬.Canvas - 参考图预处理、图床上传、提示词反推与网络重试传输层 (api-transport.js)
 
         function getApiPlatformName(baseUrl = aiConfig.baseUrl, apiType = aiConfig.apiType) {
             if (isTangguoBaseUrl(baseUrl)) return '糖果 API';
             if (isMookoBaseUrl(baseUrl)) return '木瓜 API';
+            if (window.yanzuAdapter?.isYanzuBaseUrl?.(baseUrl)) return '彦祖 API';
             const endpoint = normalizeOpenAICompatBaseUrl(baseUrl || '');
             try {
                 const host = new URL(endpoint).hostname.toLowerCase();
@@ -37,6 +38,10 @@
                 }
                 if (!url) return;
                 const item = { type: 'image', url };
+                const fallbackUrl = String(block.fallbackUrl || block.fallbackUri || block.fallback_uri || '').trim();
+                if (fallbackUrl && fallbackUrl !== url) {
+                    item.fallbackUrl = fallbackUrl;
+                }
                 if (cost != null) {
                     item.cost = cost;
                 }
@@ -76,9 +81,20 @@
             const processBlocks = (blocks) => {
                 if (!Array.isArray(blocks)) return;
                 blocks.forEach(block => {
-                    if (!block) return;
+                    if (!block || block.thought === true) return;
                     if (block.type === 'image' && (block.data || block.url || block.uri)) {
                         pushGeminiImageBlock(block);
+                    } else if (block.fileData || block.file_data) {
+                        const fileData = block.fileData || block.file_data;
+                        const fileUri = String(fileData?.fileUri || fileData?.file_uri || '').trim();
+                        const fallbackUri = String(fileData?.fallbackUri || fileData?.fallback_uri || '').trim();
+                        if (fileUri || fallbackUri) {
+                            pushGeminiImageBlock({
+                                mimeType: fileData?.mimeType || fileData?.mime_type || 'image/png',
+                                url: fileUri || fallbackUri,
+                                fallbackUrl: fileUri && fallbackUri && fallbackUri !== fileUri ? fallbackUri : ''
+                            });
+                        }
                     } else if (block.type === 'text' && block.text && block.text.trim()) {
                         pushGeminiTextOrImages(block.text);
                     }
@@ -101,15 +117,37 @@
 
             const parts = data?.candidates?.[0]?.content?.parts || [];
             parts.forEach(part => {
+                if (!part || part.thought === true) return;
                 const inlineData = part.inlineData || part.inline_data;
                 if (inlineData?.data) {
                     pushGeminiImageBlock(inlineData);
+                    return;
+                }
+                const fileData = part.fileData || part.file_data;
+                const fileUri = String(fileData?.fileUri || fileData?.file_uri || '').trim();
+                const fallbackUri = String(fileData?.fallbackUri || fileData?.fallback_uri || '').trim();
+                if (fileUri || fallbackUri) {
+                    pushGeminiImageBlock({
+                        mimeType: fileData?.mimeType || fileData?.mime_type || 'image/png',
+                        url: fileUri || fallbackUri,
+                        fallbackUrl: fileUri && fallbackUri && fallbackUri !== fileUri ? fallbackUri : ''
+                    });
                     return;
                 }
                 if (part.text && part.text.trim()) {
                     pushGeminiTextOrImages(part.text);
                 }
             });
+            if (results.length === 0 && Array.isArray(data?.data)) {
+                data.data.forEach(item => {
+                    if (!item || typeof item !== 'object') return;
+                    if (item.b64_json) {
+                        pushGeminiImageBlock({ mimeType: item.mime_type || item.mimeType || 'image/png', data: item.b64_json, fallbackUrl: item.fallback_url || item.fallbackUrl });
+                    } else if (item.url || item.uri) {
+                        pushGeminiImageBlock({ mimeType: item.mime_type || item.mimeType || 'image/png', url: item.url || item.uri, fallbackUrl: item.fallback_url || item.fallbackUrl });
+                    }
+                });
+            }
             return results;
         }
 
@@ -139,12 +177,12 @@
                 : modelRef;
         }
 
-
+        // 模型可用同一服务的两种接口。设置切换、任务取回和其他凭据仍各自核对原协议。
         function canUseGlobalModelKey(baseUrl, apiType, globalUrl, globalType) {
             if (apiType === globalType) {
                 if (serviceTarget(baseUrl, apiType) === serviceTarget(globalUrl, globalType)) return true;
                 if (!['openai', 'gemini'].includes(apiType)) return false;
-
+                // 仅消除相应请求构造器认可的末尾路径。保留协议、端口和租户前缀。
                 const endpoint = address => {
                     const raw = String(address || '').trim().replace(/\/+$/, '');
                     if (!modelServiceRoot(raw)) return null;
@@ -172,7 +210,7 @@
             return modelConnection(modelId, getCustomModelByRefForApi(modelId), fallback);
         }
 
-
+        // 只在这次任务取回中复用本机模型列表。服务匹配后仍以实时配置复核。
         function recoveryApiConfigs() {
             if (!syncConfiguration()) return [];
             const models = getCustomModels();
@@ -209,7 +247,7 @@
             return { apiType, apiKey, baseUrl, modelId: getCustomModelRealId(customModel) || modelId, keyError };
         }
 
-
+        // 核心：动态获取生效的 API KEY
         function getEffectiveKey(modelId, fallbackGlobalKey) {
             return getEffectiveApiConfig(modelId, { apiKey: fallbackGlobalKey }).apiKey;
         }
@@ -239,8 +277,8 @@
                         const sourceW = img.naturalWidth || img.width || 1;
                         const sourceH = img.naturalHeight || img.height || 1;
                         
-
-
+                        // 估算原始 DataURL 的大概字节大小，Base64 长度大约是实际字节数的 1.33 倍
+                        // 如果分辨率已经小于等于最大限制，且文件体积本来就很小（约小于 200KB），则不需要压缩，直接返回原图
                         const isSmallImage = src.length < 270000;
                         if (sourceW <= maxSize && sourceH <= maxSize && isSmallImage) {
                             resolve(src);
@@ -261,7 +299,7 @@
                             }
                         }
                         
-
+                        // 使用 64x64 极小探针画布检测透明像素（JPEG 直接跳过），杜绝大图同步 GPU 回读阻塞动画
                         let hasAlpha = false;
                         if (!/^data:image\/jpe?g;/i.test(src)) {
                             try {
@@ -325,7 +363,7 @@
                             compressedDataUrl = await encodeAsync('image/jpeg', 0.8);
                         }
                         
-
+                        // 确保压缩后的数据确实更小，否则使用原图
                         if (compressedDataUrl && compressedDataUrl.length < src.length) {
                             resolve(compressedDataUrl);
                         } else {
@@ -371,7 +409,7 @@
         async function prepareGenerationReferenceImageUrl(url, source = null) {
             if (!url) return '';
 
-
+            // 1. 文件夹参考图特殊处理
             if (typeof url === 'object' && url.type === 'folder-image') {
                 if (typeof readFolderImageAsDataUrl !== 'function') {
                     throw new Error('无法读取文件夹参考图，请重新选择文件夹后再生成');
@@ -379,7 +417,7 @@
                 return readFolderImageAsDataUrl(url);
             }
 
-
+            // 提取结构化元数据
             const refObj = (typeof url === 'object' && url !== null) ? url : null;
             const imageRef = refObj?.imageRef || (typeof url === 'string' && (source ? source.images : window.canvasImageResources)?.has(url) ? url : '');
             const fallbackThumb = refObj?.thumb || '';
@@ -387,12 +425,12 @@
                 ? (typeof getReferenceImageUrl === 'function' ? getReferenceImageUrl(refObj) : (refObj.url || refObj.thumb || ''))
                 : String(url || '').trim();
 
-
+            // 2. 若直接是 data:image/，直接返回
             if (rawUrl && rawUrl.startsWith('data:image/') && (!imageRef || rawUrl !== fallbackThumb)) {
                 return rawUrl;
             }
 
-
+            // 3. 核心优先级：优先通过 imageRef 从物理临时暂存区 / 工作区资源中恢复 Blob（即使当前会话中的 ObjectURL 失效）
             if (imageRef && typeof getWorkspaceImageBlob === 'function') {
                 try {
                     const dataUrl = await window.readWorkspaceOriginal(imageRef, source, readBlobAsDataUrlForApi);
@@ -402,7 +440,7 @@
                 }
             }
 
-
+            // 4. 尝试从 URL (fetchImageBlob) 中获取
             if (imageRef) throw new Error('无法读取发起画布的原图，请检查参考图后重试');
             if (rawUrl) {
                 try {
@@ -423,7 +461,7 @@
                 }
             }
 
-
+            // 若原本不是 blob: 开头的普通网络 URL，直接返回原网络 URL 供生图使用
             if (rawUrl && !rawUrl.startsWith('blob:') && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://'))) {
                 return rawUrl;
             }
@@ -438,7 +476,7 @@
             } catch (e) {}
             const arr = String(dataUrl || '').split(',');
             if (arr.length < 2) throw new Error('参考图数据格式异常，无法上传');
-
+            // 畸形 data URL（缺少冒号或分号）下 match 返回 null，直接取 [1] 会抛 TypeError
             const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/png';
             const bstr = atob(arr[1]);
             let n = bstr.length;
@@ -619,7 +657,7 @@
                         throwIfSignalAborted(signal);
                     }
                     let dataUrl = '';
-
+                    // 开启压缩时优先直接拿原始 Blob 交给 createImageBitmap 离线程解码压缩，彻底省去十几 MB 的原始 Base64 编解码中转
                     if (node && node.compressRefEnabled && typeof window.compressRefImageForDrawing === 'function') {
                         const rawBlob = await resolveReferenceImageBlobFast(ref, source);
                         throwIfSignalAborted(signal);
@@ -862,7 +900,7 @@
                 if (streamedData) {
                     data = streamedData;
                 } else {
-
+                    // 如果是纯文本且看起来像 URL，包装成标准格式
                     if (rawText.trim().startsWith('http')) {
                         return { data: [{ url: rawText.trim() }] };
                     }
@@ -870,7 +908,7 @@
                 }
             }
 
-
+            // null 是本机转发未启动的标记。服务端确实返回 null 时不能再换通道提交。
             if (ok && data === null) throw new Error('服务返回空结果，未确认任务是否受理。请先核对服务端记录。');
             const firstArrayError = Array.isArray(data) ? (data[0]?.error?.message || data[0]?.error || data[0]?.message) : null;
             if (!ok || data?.error || firstArrayError) {
@@ -880,7 +918,10 @@
                     || data?.message
                     || data?.detail
                     || (rawText && rawText.trim() ? `HTTP ${status}: ${rawText.trim().slice(0, 300)}` : `HTTP ${status}`);
-                throw new Error(typeof errMsg === 'object' ? JSON.stringify(errMsg) : errMsg);
+                const err = new Error(typeof errMsg === 'object' ? JSON.stringify(errMsg) : errMsg);
+                err.status = status;
+                err.responseData = data;
+                throw err;
             }
             return data;
         }
@@ -909,10 +950,59 @@
             return btoa(binary);
         }
 
+        const LOCAL_HTTP_PROXY_MAX_PER_PORT = 6;
+        const localHttpProxyInFlight = new Map();
+        let localHttpProxyRrCursor = 0;
+
+        function getLocalHttpProxyPorts() {
+            const rawPool = window.__KAGUYA_HTTP_PROXY_PORTS__;
+            if (Array.isArray(rawPool) && rawPool.length > 0) {
+                const valid = rawPool
+                    .map(p => Number(p))
+                    .filter(p => Number.isInteger(p) && p > 0 && p <= 65535);
+                if (valid.length > 0) return valid;
+            }
+            const fallback = Number(window.__KAGUYA_HTTP_PORT__);
+            return (Number.isInteger(fallback) && fallback > 0 && fallback <= 65535) ? [fallback] : [];
+        }
+
+        function acquireLocalHttpProxyPort() {
+            const ports = getLocalHttpProxyPorts();
+            if (ports.length === 0) return null;
+            let bestPort = ports[0];
+            let bestCount = Infinity;
+            const startIdx = localHttpProxyRrCursor % ports.length;
+            for (let i = 0; i < ports.length; i++) {
+                const idx = (startIdx + i) % ports.length;
+                const candidate = ports[idx];
+                const inFlight = localHttpProxyInFlight.get(candidate) || 0;
+                if (inFlight < bestCount) {
+                    bestCount = inFlight;
+                    bestPort = candidate;
+                    localHttpProxyRrCursor = (idx + 1) % ports.length;
+                    if (bestCount === 0) break;
+                }
+            }
+            // 多端口池满载时在发出 fetch 前溢出至 nativeBridge 通道，避免撞上单端口队列或全局连接池上限
+            if (ports.length > 1 && bestCount >= LOCAL_HTTP_PROXY_MAX_PER_PORT) {
+                return null;
+            }
+            localHttpProxyInFlight.set(bestPort, bestCount + 1);
+            return bestPort;
+        }
+
+        function releaseLocalHttpProxyPort(port) {
+            if (!port) return;
+            const next = (localHttpProxyInFlight.get(port) || 0) - 1;
+            if (next <= 0) localHttpProxyInFlight.delete(port);
+            else localHttpProxyInFlight.set(port, next);
+        }
+
         async function fetchViaLocalHttpProxy(endpoint, fetchOptions, timeoutMs, onResponse) {
-            const port = window.__KAGUYA_HTTP_PORT__;
             const token = window.__KAGUYA_HTTP_TOKEN__;
-            if (!port || !token) return null;
+            if (!token) return null;
+            const port = acquireLocalHttpProxyPort();
+            if (!port) return null;
 
             const proxyUrl = `http://127.0.0.1:${port}/http-proxy`;
             const body = fetchOptions?.body;
@@ -969,7 +1059,7 @@
                     return parseAITextResponse(status, ok, textResponse);
                 }
 
-
+                // 代理层自身返回的上游传输异常（如 SSL 握手中断 / 超时 / DNS 失败）
                 let proxyErrMsg = `HTTP ${proxyRes.status}`;
                 try {
                     const errJson = await proxyRes.json();
@@ -981,13 +1071,14 @@
                     if (externalSignal?.aborted) throw createAbortError();
                     throw new Error(`请求超时，已等待 ${Math.round(timeoutMs / 1000)} 秒`);
                 }
-
+                // 本机转发没有返回时，上游可能已经接单。提交不能再换通道发一次。
                 if (reachedLocalProxy || String(fetchOptions?.method).toUpperCase() === 'POST') {
                     throw err;
                 }
-
+                // 仅当本地代理端口不可达（例如旧版壳）时，才回退至 nativeBridge postMessage 通道
                 return null;
             } finally {
+                releaseLocalHttpProxyPort(port);
                 clearTimeout(timer);
                 if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
             }
@@ -996,8 +1087,8 @@
         async function fetchNativeAIResult(endpoint, fetchOptions, timeoutMs, onResponse) {
             throwIfSignalAborted(fetchOptions?.signal);
 
-
-            if (window.__KAGUYA_HTTP_PORT__ && window.__KAGUYA_HTTP_TOKEN__) {
+            // 优先走本地流式 HTTP 代理通道：彻底绕过 WebView2 postMessage 二次 JSON 转义与 COM UI 线程大字符串拷贝，零卡顿提交
+            if ((window.__KAGUYA_HTTP_PORT__ || window.__KAGUYA_HTTP_PROXY_PORTS__?.length) && window.__KAGUYA_HTTP_TOKEN__) {
                 const proxiedResult = await fetchViaLocalHttpProxy(endpoint, fetchOptions, timeoutMs, onResponse);
                 if (proxiedResult !== null) {
                     return proxiedResult;
@@ -1081,7 +1172,7 @@
             return cleanMsg.length > 70 ? cleanMsg.substring(0, 67) + '...' : cleanMsg || '生成请求失败';
         }
 
-
+        // === 异步并发 API 请求核心 ===
         function isSslHandshakeError(error) {
             if (!error) return false;
             let message = typeof error === 'string' ? error : (error.message || error.error || JSON.stringify(error));
@@ -1240,7 +1331,7 @@
 
                     throwIfSignalAborted(fetchOptions?.signal);
 
-
+                    // 提交没有服务端去重保证。即使异常看起来像握手失败，也无法证明没有受理。
                     if (submitting) {
                         if (!receivedResponse) {
                             throw new Error('未确认任务是否受理，未自动重发。请先核对服务端记录。' + (lastError.message || ''));
@@ -1294,7 +1385,7 @@
                         }
                     }
 
-
+                    // 2. 按调用方配置重试查询。提交请求已在上方退出。
                     const shouldStandardRetry = standardAttempt < standardRetryCount && isRetryableAIRequestError(lastError);
                     if (!shouldStandardRetry) {
                         throw lastError;

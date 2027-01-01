@@ -99,7 +99,7 @@ namespace KaguyaCanvasHost
             try { ManagedFiles.RemoveChecked(path,hash,true); }
             catch (InvalidDataException)
             {
-
+                // A power cut can leave an unverifiable file. Never replace it.
                 path += ".retry";
                 if (File.Exists(path)) ManagedFiles.RemoveChecked(path,hash,true);
             }
@@ -125,7 +125,7 @@ namespace KaguyaCanvasHost
             if (damaged.Remove(StateFile)) ManagedFiles.PreserveDamaged(StateFile);
             AtomicWrite(StateFile, Encoding.ASCII.GetBytes(string.Join("\n",
                 Current, Previous, Pending, Failed, Trial, Notice, Retired) + "\n"));
-
+            // An interrupted trial must never become a trusted recovery target.
             if (Current == "") return;
             var backup = new[] { Current, Previous, "", Failed, "", Notice, "" };
             try
@@ -203,7 +203,7 @@ namespace KaguyaCanvasHost
             }
             else
             {
-
+                // Keep state compatible with older v9.0/v9.1/v9.2 VersionStore invariants.
                 Current = targetId;
                 Previous = "";
                 if (Failed != "" && !Newer(targetId, Failed)) Failed = "";
@@ -211,7 +211,7 @@ namespace KaguyaCanvasHost
             if (Previous != "" && !Newer(Current, Previous)) Previous = "";
             Save();
         }
-
+        // Only the executable actually running can confirm a version. Never copy the original.
         internal bool Confirm(string id, bool trial)
         {
             Validate(id);
@@ -312,7 +312,7 @@ namespace KaguyaCanvasHost
                 bool isRetired = id == Retired;
                 if (!isRetired)
                 {
-
+                    // Preserve archived historical versions; only reclaim leftover .staging temp files.
                     try
                     {
                         foreach (var path in new[] { Exe(id) + ".staging.retry", Exe(id) + ".staging" })
